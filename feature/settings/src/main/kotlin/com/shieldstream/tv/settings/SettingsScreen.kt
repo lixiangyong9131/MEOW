@@ -88,9 +88,7 @@ import com.shieldstream.tv.ui.theme.AppColors
 import kotlinx.coroutines.launch
 
 private enum class SettingsSectionTab(@param:StringRes val labelRes: Int) {
-    SOURCES(StringsR.string.settings_cat_sources),
-    APPEARANCE(StringsR.string.settings_home),
-    PLAYBACK(StringsR.string.settings_playback),
+    SOURCES(StringsR.string.settings_cms_sources_title),
     SYSTEM(StringsR.string.settings_about),
 }
 
@@ -334,235 +332,42 @@ private fun NetflixSettingsLayout(
                 ) { currentTab ->
                     LazyColumn(
                         state = listState,
-                        contentPadding = PaddingValues(horizontal = 56.dp, vertical = 38.dp),
+                        contentPadding = PaddingValues(horizontal = 44.dp, vertical = 30.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         item(key = "pane_header") {
-                            Column(Modifier.padding(bottom = 8.dp)) {
+                            Column(Modifier.padding(bottom = 6.dp)) {
                                 Text(
                                     text = localizedStringResource(currentTab.labelRes),
-                                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                                     color = Color.White,
                                 )
-                                Spacer(Modifier.height(10.dp))
+                                Spacer(Modifier.height(8.dp))
                                 Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.10f)))
                             }
                         }
 
                         when (currentTab) {
-                        SettingsSectionTab.SOURCES -> {
-                            item(key = "sec_cms_sources") { SectionTitle(localizedStringResource(StringsR.string.settings_cms_sources_title)) }
-                            item(key = "cms_sources_entry") {
-                                CmsSourcesEntryCard(
-                                    enabledCount = cmsEnabledCount,
-                                    totalCount = cmsTotalCount,
-                                    onClick = onOpenCmsSources,
-                                    modifier = Modifier.focusRequester(contentFirstRequester),
-                                )
-                            }
-                            item(key = "sec_debrid") { SectionTitle(localizedStringResource(StringsR.string.settings_debrid_service)) }
-                            item(key = "debrid_selector") {
-                                DebridSelectorCard(
-                                    active = state.debrid,
-                                    onChange = onDebrid,
-                                )
-                            }
-                            item(key = "debrid_key") {
-                                ServiceCard(
-                                    ui = debridUi,
-                                    onClick = {
-                                        lastEdited = debridUi.service
-                                        onEditKey(debridUi.service)
-                                    },
-                                    modifier = Modifier.focusRequester(serviceRequesters.getValue(debridUi.service)),
-                                )
-                            }
-                            item(key = "debrid_hint") {
-                                Text(
-                                    if (state.debrid.viaTorrentio && state.debrid.supportsDirectMagnetResolution) {
-                                        localizedStringResource(StringsR.string.settings_native_debrid_explanation, state.debrid.title)
-                                    } else if (state.debrid.viaTorrentio) {
-                                        localizedStringResource(StringsR.string.settings_torrentio_debrid_explanation, state.debrid.title)
-                                    } else {
-                                        localizedStringResource(StringsR.string.settings_real_debrid_connects_directly_from_the_shield)
-                                    },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = SettingsMuted,
-                                    modifier = Modifier.padding(start = 4.dp, top = 2.dp),
-                                )
-                            }
-                            item(key = "sec_other_services") { SectionTitle(localizedStringResource(StringsR.string.settings_other_services)) }
-                            items(otherServices, key = { it.service.name }) { ui ->
-                                ServiceCard(
-                                    ui = ui,
-                                    onClick = {
-                                        lastEdited = ui.service
-                                        onEditKey(ui.service)
-                                    },
-                                    modifier = Modifier.focusRequester(serviceRequesters.getValue(ui.service)),
-                                )
-                            }
-                            item(key = "other_services_hint") {
-                                Text(
-                                    localizedStringResource(StringsR.string.settings_torrentio_sources_opensubtitles_and_podnapisi_subtitles_don),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = SettingsMuted,
-                                    modifier = Modifier.padding(start = 4.dp, top = 2.dp),
-                                )
-                            }
-                            item(key = "sec_finders") { SectionTitle(localizedStringResource(StringsR.string.settings_source_finders)) }
-                            items(providerSections.distinctBy { it.second }, key = { "provider_${it.first.name}" }) { (provider, section) ->
-                                val enabled = providerSections.filter { it.second == section }.all { it.first in providers }
-                                ProviderCard(provider, enabled = enabled, onClick = { onToggleProvider(provider) })
-                            }
-                            if (brokenSourceCount > 0) {
-                                item(key = "broken_sources") {
-                                    BrokenSourcesCard(count = brokenSourceCount, onRestore = onRestoreBrokenSources)
-                                }
-                            }
-                            item(key = "sec_exclusions") { SectionTitle(localizedStringResource(StringsR.string.settings_source_exclusions)) }
-                            item(key = "exclusions_hint") {
-                                Text(
-                                    localizedStringResource(StringsR.string.settings_source_exclusions_summary),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = SettingsMuted,
-                                    modifier = Modifier.padding(start = 4.dp, top = 2.dp),
-                                )
-                            }
-                            item(key = "excluded-quality-header") {
-                                SourceExclusionGroupCard(
-                                    title = localizedStringResource(StringsR.string.settings_quality),
-                                    summary = acceptedSummary(
-                                        acceptedLabels = Quality.entries.filterNot { it in sourceExclusions.qualities }.map { qualityLabel(it) },
-                                        acceptsAll = sourceExclusions.qualities.isEmpty(),
-                                    ),
-                                    expanded = qualityExclusionsExpanded,
-                                    onClick = { qualityExclusionsExpanded = !qualityExclusionsExpanded },
-                                )
-                            }
-                            if (qualityExclusionsExpanded) {
-                                items(Quality.entries, key = { "excluded-quality:${it.name}" }) { quality ->
-                                    SourceExclusionCard(
-                                        label = qualityLabel(quality),
-                                        excluded = quality in sourceExclusions.qualities,
-                                        onClick = { onToggleQuality(quality) },
+                            SettingsSectionTab.SOURCES -> {
+                                item(key = "cms_sources_entry") {
+                                    CmsSourcesEntryCard(
+                                        enabledCount = cmsEnabledCount,
+                                        totalCount = cmsTotalCount,
+                                        onClick = onOpenCmsSources,
+                                        modifier = Modifier.focusRequester(contentFirstRequester),
                                     )
                                 }
                             }
-                            item(key = "excluded-hdr-header") {
-                                SourceExclusionGroupCard(
-                                    title = localizedStringResource(StringsR.string.settings_video_features),
-                                    summary = acceptedSummary(
-                                        acceptedLabels = HdrType.entries.filterNot { it in sourceExclusions.hdrTypes }.map { it.label },
-                                        acceptsAll = sourceExclusions.hdrTypes.isEmpty(),
-                                    ),
-                                    expanded = videoExclusionsExpanded,
-                                    onClick = { videoExclusionsExpanded = !videoExclusionsExpanded },
-                                )
-                            }
-                            if (videoExclusionsExpanded) {
-                                items(HdrType.entries, key = { "excluded-hdr:${it.name}" }) { hdrType ->
-                                    SourceExclusionCard(
-                                        label = hdrType.label,
-                                        excluded = hdrType in sourceExclusions.hdrTypes,
-                                        onClick = { onToggleHdrType(hdrType) },
-                                    )
+
+                            SettingsSectionTab.SYSTEM -> {
+                                item(key = "about") {
+                                    Box(Modifier.focusRequester(contentFirstRequester)) { AboutCard() }
                                 }
+                                item(key = "update") { UpdateCard() }
                             }
-                            item(key = "excluded-audio-header") {
-                                SourceExclusionGroupCard(
-                                    title = localizedStringResource(StringsR.string.settings_audio_codecs),
-                                    summary = acceptedSummary(
-                                        acceptedLabels = AudioCodec.entries.filterNot { it in sourceExclusions.audioCodecs }.map { it.label },
-                                        acceptsAll = sourceExclusions.audioCodecs.isEmpty(),
-                                    ),
-                                    expanded = audioExclusionsExpanded,
-                                    onClick = { audioExclusionsExpanded = !audioExclusionsExpanded },
-                                )
-                            }
-                            item(key = "audio_exclusions_hint") {
-                                Text(
-                                    localizedStringResource(StringsR.string.settings_audio_codec_exclusions_summary),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = SettingsMuted,
-                                    modifier = Modifier.padding(start = 4.dp),
-                                )
-                            }
-                            if (audioExclusionsExpanded) {
-                                items(AudioCodec.entries, key = { "excluded-audio:${it.name}" }) { codec ->
-                                    SourceExclusionCard(
-                                        label = codec.label,
-                                        excluded = codec in sourceExclusions.audioCodecs,
-                                        onClick = { onToggleAudioCodec(codec) },
-                                    )
-                                }
-                            }
-                        }
-
-                        SettingsSectionTab.APPEARANCE -> {
-                            item(key = "home_row_limit") {
-                                Box(Modifier.focusRequester(contentFirstRequester)) { HomeRowLimitCard() }
-                            }
-                            item(key = "lightweight") { LightweightModeCard() }
-                            item(key = "intro_always") { IntroAlwaysCard() }
-                            item(key = "soft_backdrops") { SoftBackdropsCard() }
-                            item(key = "high_res_backdrops") { HighResBackdropsCard() }
-                            item(key = "sec_language") { SectionTitle("Idioma · Language") }
-                            item(key = "language") { LanguageCard(current = state.language, onApply = onLanguage) }
-                        }
-
-                        SettingsSectionTab.PLAYBACK -> {
-                            item(key = "play_priority") {
-                                Box(Modifier.focusRequester(contentFirstRequester)) { PlaybackPriorityCard() }
-                            }
-                            item(key = "preferred_quality") { PreferredQualityCard() }
-                            item(key = "switch_picked") { SwitchPickedSourceCard() }
-                            item(key = "smart_ad_filter") { SmartAdFilterCard() }
-                            item(key = "frame_rate") { MatchContentFrameRateCard(enabled = matchContentFrameRate, onChange = onMatchContentFrameRate) }
-                            item(key = "exp_sync") { ExperimentalSyncCard(enabled = state.experimentalSubtitleSync, onChange = onExperimentalSync) }
-                            item(key = "device_opt") {
-                                DeviceOptimizationCard(
-                                    optimization = state.optimization,
-                                    capabilities = state.capabilities,
-                                    memoryProfile = state.memoryProfile,
-                                    onChange = onDeviceOptimization,
-                                )
-                            }
-                            item(key = "seek_mode") {
-                                SeekModeCard(
-                                    thumbnails = state.seekThumbnails,
-                                    enabled = state.optimization == DeviceOptimization.CUSTOM,
-                                    onChange = onSeekMode,
-                                )
-                            }
-                            item(key = "auto_next") { AutoNextCard() }
-                            item(key = "auto_skip") { AutoSkipIntroCard() }
-                            item(key = "show_cast") { ShowCastCard() }
-                            item(key = "tracks_style") { TracksPanelStyleCard() }
-                            item(key = "download_storage") { DownloadStorageCard() }
-                            item(key = "episode_notif") { EpisodeNotificationsCard() }
-                            item(key = "buffer") {
-                                BufferCard(
-                                    seconds = state.bufferSeconds,
-                                    enabled = state.optimization == DeviceOptimization.CUSTOM,
-                                    onChange = onBuffer,
-                                )
-                            }
-                        }
-
-                        SettingsSectionTab.SYSTEM -> {
-                            item(key = "about") {
-                                Box(Modifier.focusRequester(contentFirstRequester)) { AboutCard() }
-                            }
-                            item(key = "update") { UpdateCard() }
-                            if (showRequests) {
-                                item(key = "family_requests") { FamilyRequestsCard(count = pendingRequestCount, onClick = onOpenRequests) }
-                            }
-                            item(key = "phone_config") { PhoneConfigCard(onClick = onOpenPhoneConfig) }
                         }
                     }
-                }
             }
         }
     }

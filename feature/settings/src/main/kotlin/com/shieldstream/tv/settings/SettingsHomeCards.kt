@@ -354,16 +354,16 @@ internal fun AboutCard() {
             Column(Modifier.weight(1f)) {
                 Text(
                     if (testing) localizedStringResource(StringsR.string.settings_bambi_testing) else "MEOW",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = Color.White,
                 )
                 Text(
                     localizedStringResource(StringsR.string.settings_catalog_by_tmdb_sources_from_torrentio_playback),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall,
                     color = SettingsMuted,
                 )
             }
-            Text(localizedStringResource(StringsR.string.settings_version, version), style = MaterialTheme.typography.titleMedium, color = SettingsMuted)
+            Text(localizedStringResource(StringsR.string.settings_version, version), style = MaterialTheme.typography.bodyMedium, color = SettingsMuted)
         }
     }
 }

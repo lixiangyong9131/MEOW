@@ -216,15 +216,18 @@ fun UpdateCard(viewModel: UpdateViewModel = hiltViewModel()) {
                     else -> Unit
                 }
             }
-            .padding(horizontal = 24.dp, vertical = 18.dp),
+            .padding(horizontal = 18.dp, vertical = 14.dp),
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            if (subtitle.isNotEmpty()) Text(subtitle, color = Muted, fontSize = 15.sp)
+            Text(title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            if (subtitle.isNotEmpty()) {
+                Spacer(Modifier.height(2.dp))
+                Text(subtitle, color = Muted, fontSize = 13.sp)
+            }
         }
         if (state !is UpdateState.Unsupported) {
             Spacer(Modifier.width(16.dp))
-            Text("OK ›", color = Muted, fontSize = 16.sp)
+            Text("OK ›", color = Muted, fontSize = 14.sp)
         }
     }
 }

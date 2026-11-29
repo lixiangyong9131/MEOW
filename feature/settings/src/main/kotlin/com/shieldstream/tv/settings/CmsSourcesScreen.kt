@@ -410,15 +410,17 @@ private fun CmsSourceCard(
                     color = if (source.enabled) SettingsGreen else SettingsAmber,
                 )
             }
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = source.url,
-                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                color = if (source.enabled) SettingsMuted else Color.White.copy(alpha = 0.36f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = 21.dp),
-            )
+            if (!source.builtIn) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = source.url,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = if (source.enabled) SettingsMuted else Color.White.copy(alpha = 0.36f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 21.dp),
+                )
+            }
         }
     }
 }
