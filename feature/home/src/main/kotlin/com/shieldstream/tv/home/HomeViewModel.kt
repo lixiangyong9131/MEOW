@@ -629,10 +629,16 @@ class HomeViewModel @Inject constructor(
 
     private fun labelFor(entry: ContinueEntry): String {
         val remaining = formatRemaining(entry.progress.remainingMs)
-        return if (entry.type == MediaType.TV) {
-            texts.get(StringsR.string.home_continue_episode_remaining, entry.season.toString(), entry.episode.toString(), remaining)
-        } else {
-            texts.get(StringsR.string.home_remaining, remaining)
+        return when {
+            entry.type == MediaType.TV && (entry.season ?: 0) > 1 ->
+                texts.get(StringsR.string.home_continue_episode_remaining, entry.season.toString(), entry.episode.toString(), remaining)
+            entry.type == MediaType.TV ->
+                if (com.shieldstream.tv.model.Lang.current == com.shieldstream.tv.model.AppLanguage.ES) {
+                    "Ep. ${entry.episode} · $remaining"
+                } else {
+                    "第${entry.episode}集 · $remaining"
+                }
+            else -> texts.get(StringsR.string.home_remaining, remaining)
         }
     }
 
