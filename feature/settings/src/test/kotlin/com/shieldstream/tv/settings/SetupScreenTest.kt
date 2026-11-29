@@ -72,7 +72,7 @@ class SetupScreenTest {
     fun `welcome renders Chinese default text`() {
         renderStep(SetupStep.WELCOME, AppLanguage.EN)
 
-        composeRule.onNodeWithText("让我们准备好 Bambi").assertExists()
+        composeRule.onNodeWithText("让我们准备好 MEOW").assertExists()
         composeRule.onNodeWithText("语言、音频与字幕").assertExists()
         composeRule.onNodeWithText("开始").assertExists()
         composeRule.onNodeWithText("稍后").assertExists()

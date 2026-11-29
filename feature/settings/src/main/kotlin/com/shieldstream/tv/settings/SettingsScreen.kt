@@ -1,6 +1,16 @@
 package com.shieldstream.tv.settings
 
 import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -13,7 +23,9 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -38,16 +50,21 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.shieldstream.tv.ui.R as UiR
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.shieldstream.tv.domain.ApiService
 import com.shieldstream.tv.domain.DebridService
@@ -228,47 +245,65 @@ private fun NetflixSettingsLayout(
             },
     ) {
         // Left Netflix TV Settings Sidebar
+        val tabIndex = SettingsSectionTab.entries.indexOf(activeTab).coerceAtLeast(0)
+        val tabIndicatorY by animateDpAsState(
+            targetValue = (tabIndex * 54 + 14).dp,
+            animationSpec = tween(220),
+            label = "settingsTabIndicatorY",
+        )
         Column(
             modifier = Modifier
-                .width(300.dp)
+                .width(280.dp)
                 .fillMaxHeight()
                 .background(Color(0xFF09090B))
-                .padding(start = 32.dp, end = 20.dp, top = 40.dp, bottom = 32.dp),
+                .padding(start = 28.dp, end = 18.dp, top = 36.dp, bottom = 32.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier
-                        .width(4.dp)
-                        .height(22.dp)
-                        .background(AppColors.Accent, RoundedCornerShape(2.dp)),
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 6.dp)) {
+                Image(
+                    painter = painterResource(UiR.drawable.blackcat_logo),
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(6.dp)),
                 )
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(10.dp))
                 Text(
-                    text = localizedStringResource(StringsR.string.settings_settings),
-                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                    text = "MEOW",
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 1.5.sp,
+                    ),
                     color = Color.White,
                 )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "· ${localizedStringResource(StringsR.string.settings_settings)}",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = SettingsMuted,
+                )
             }
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = localizedStringResource(StringsR.string.settings_service_keys_playback_and_app_version),
-                style = MaterialTheme.typography.bodySmall,
-                color = SettingsMuted,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = 16.dp),
-            )
             Spacer(Modifier.height(28.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                SettingsSectionTab.entries.forEach { tab ->
-                    SettingsNavTabRow(
-                        label = localizedStringResource(tab.labelRes),
-                        selected = tab == activeTab,
-                        onFocused = { activeTab = tab },
-                        onEnterPane = { scope.launch { contentFirstRequester.requestFocusWithRetry() } },
-                        modifier = Modifier.focusRequester(railRequesters.getValue(tab)),
-                    )
+            Box {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SettingsSectionTab.entries.forEach { tab ->
+                        SettingsNavTabRow(
+                            label = localizedStringResource(tab.labelRes),
+                            selected = tab == activeTab,
+                            onFocused = { activeTab = tab },
+                            onEnterPane = { scope.launch { contentFirstRequester.requestFocusWithRetry() } },
+                            modifier = Modifier.focusRequester(railRequesters.getValue(tab)),
+                        )
+                    }
                 }
+                Box(
+                    Modifier
+                        .offset(x = 12.dp, y = tabIndicatorY)
+                        .width(3.dp)
+                        .height(20.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(SettingsRed),
+                )
             }
             Spacer(Modifier.weight(1f))
             Text(
@@ -290,25 +325,32 @@ private fun NetflixSettingsLayout(
                 .onFocusChanged { rightPaneFocused = it.hasFocus },
         ) {
             ProvideMinimalScroll(margin = 48.dp) {
-                LazyColumn(
-                    state = listState,
-                    contentPadding = PaddingValues(horizontal = 56.dp, vertical = 38.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    item(key = "pane_header") {
-                        Column(Modifier.padding(bottom = 8.dp)) {
-                            Text(
-                                text = localizedStringResource(activeTab.labelRes),
-                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                                color = Color.White,
-                            )
-                            Spacer(Modifier.height(10.dp))
-                            Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.10f)))
+                AnimatedContent(
+                    targetState = activeTab,
+                    transitionSpec = {
+                        (fadeIn(tween(180)) + slideInVertically(tween(180)) { 18 }) togetherWith fadeOut(tween(110))
+                    },
+                    label = "settingsTabContent",
+                ) { currentTab ->
+                    LazyColumn(
+                        state = listState,
+                        contentPadding = PaddingValues(horizontal = 56.dp, vertical = 38.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        item(key = "pane_header") {
+                            Column(Modifier.padding(bottom = 8.dp)) {
+                                Text(
+                                    text = localizedStringResource(currentTab.labelRes),
+                                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White,
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.10f)))
+                            }
                         }
-                    }
 
-                    when (activeTab) {
+                        when (currentTab) {
                         SettingsSectionTab.SOURCES -> {
                             item(key = "sec_cms_sources") { SectionTitle(localizedStringResource(StringsR.string.settings_cms_sources_title)) }
                             item(key = "cms_sources_entry") {
@@ -518,13 +560,13 @@ private fun NetflixSettingsLayout(
                                 item(key = "family_requests") { FamilyRequestsCard(count = pendingRequestCount, onClick = onOpenRequests) }
                             }
                             item(key = "phone_config") { PhoneConfigCard(onClick = onOpenPhoneConfig) }
-                            item(key = "setup_guide") { SetupGuideCard(onClick = onOpenSetup) }
                         }
                     }
                 }
             }
         }
     }
+}
 }
 
 @Composable
@@ -536,20 +578,38 @@ private fun SettingsNavTabRow(
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val bg = when {
-        focused -> Color.White
-        selected -> Color.White.copy(alpha = 0.08f)
-        else -> Color.Transparent
-    }
-    val fg = when {
-        focused -> Color.Black
-        selected -> Color.White
-        else -> Color.White.copy(alpha = 0.65f)
-    }
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.02f else 1f,
+        animationSpec = tween(140),
+        label = "navTabScale",
+    )
+    val bg by animateColorAsState(
+        targetValue = when {
+            focused -> Color.White
+            selected -> Color.White.copy(alpha = 0.08f)
+            else -> Color.Transparent
+        },
+        animationSpec = tween(140),
+        label = "navTabBg",
+    )
+    val fg by animateColorAsState(
+        targetValue = when {
+            focused -> Color.Black
+            selected -> Color.White
+            else -> Color.White.copy(alpha = 0.65f)
+        },
+        animationSpec = tween(140),
+        label = "navTabFg",
+    )
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
+            .height(48.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .onFocusChanged {
                 focused = it.isFocused
                 if (it.isFocused) onFocused()
@@ -565,22 +625,9 @@ private fun SettingsNavTabRow(
             .clip(RoundedCornerShape(6.dp))
             .background(bg)
             .tvClickable(onClick = onEnterPane)
-            .padding(horizontal = 14.dp, vertical = 14.dp),
+            .padding(horizontal = 12.dp),
     ) {
-        Box(
-            Modifier
-                .width(3.dp)
-                .height(16.dp)
-                .background(
-                    when {
-                        focused -> AppColors.Accent
-                        selected -> AppColors.Accent
-                        else -> Color.Transparent
-                    },
-                    RoundedCornerShape(2.dp),
-                ),
-        )
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(15.dp))
         Text(
             text = label,
             color = fg,

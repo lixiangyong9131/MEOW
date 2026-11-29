@@ -1067,8 +1067,20 @@ private fun MetaRow(
             Spacer(Modifier.width(14.dp))
         }
         val duration = when {
-            state.isSeries && details.seasons.isNotEmpty() ->
-                if (details.seasons.size == 1) localizedStringResource(StringsR.string.details_1_season) else localizedStringResource(StringsR.string.details_season_count, details.seasons.size)
+            state.isSeries && details.seasons.size > 1 ->
+                localizedStringResource(StringsR.string.details_season_count, details.seasons.size)
+            state.isSeries && details.seasons.size == 1 -> {
+                val epCount = details.seasons.first().episodeCount
+                if (epCount > 0) {
+                    if (com.shieldstream.tv.model.Lang.current == com.shieldstream.tv.model.AppLanguage.ES) {
+                        "$epCount episodios"
+                    } else {
+                        "共 $epCount 集"
+                    }
+                } else {
+                    details.runtimeMinutes?.let { formatRuntime(it) }
+                }
+            }
             else -> details.runtimeMinutes?.let { formatRuntime(it) }
         }
         duration?.let {

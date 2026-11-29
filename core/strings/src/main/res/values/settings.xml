@@ -16,7 +16,7 @@
     <string name="settings_off">关</string>
     <string name="settings_spanish">西班牙语</string>
     <string name="settings_english">英语</string>
-    <string name="settings_if_the_file_has_no_subtitles_in">如果文件没有所选语言的字幕，Bambi 会自动查找并加载外部字幕。</string>
+    <string name="settings_if_the_file_has_no_subtitles_in">如果文件没有所选语言的字幕，MEOW 会自动查找并加载外部字幕。</string>
     <string name="settings_kids_profile_on">儿童档案：开</string>
     <string name="settings_kids_profile_off">儿童档案：关</string>
     <string name="settings_set_pin">设置密码</string>
@@ -32,7 +32,7 @@
     <string name="settings_press_ok_to_type_the_name">按 OK 输入名称</string>
     <string name="settings_name">名称</string>
     <string name="settings_trakt_not_available">Trakt 不可用</string>
-    <string name="settings_this_build_of_bambi_has_no_traktclientid">此版本 Bambi 未配置 traktClientId。</string>
+    <string name="settings_this_build_of_bambi_has_no_traktclientid">此版本 MEOW 未配置 traktClientId。</string>
     <string name="settings_disconnect_trakt">断开 Trakt？</string>
     <string name="settings_continue_watching_and_your_history_sync_across">"继续观看"和观看历史会在你的所有电视间同步。</string>
     <string name="settings_connect_trakt">连接 Trakt</string>
@@ -88,7 +88,7 @@
     <string name="settings_valid_manifest">有效地址</string>
     <string name="settings_invalid_manifest">地址无效</string>
     <string name="settings_phone_config_save_failed">配置无法保存到电视。</string>
-    <string name="settings_phone_setup_title">从手机设置 Bambi</string>
+    <string name="settings_phone_setup_title">从手机设置 MEOW</string>
     <string name="settings_phone_setup_ready">必需的设置已就绪，请在电视上完成。</string>
     <string name="settings_phone_config_saved">配置已保存到此电视，可继续编辑或按完成。</string>
     <string name="settings_finish_setup">完成设置</string>
@@ -136,9 +136,9 @@
     <string name="settings_sources_and_links_through_torrentio">来自 Torrentio、Comet 和内置搜索的片源。</string>
     <string name="settings_direct_connection_to_real_debrid">直连 Real-Debrid。</string>
     <string name="settings_lightweight_ui">轻量界面</string>
-    <string name="settings_castellano_finder">Bambi 自有搜索器：西语站点（MejorTorrent、Wolfmax4k…）和西语片名搜索。只保留带卡斯蒂利亚西语音频的片源。需要 Real-Debrid 或 AllDebrid。</string>
-    <string name="settings_intro_always">每次播放 Bambi 开场动画</string>
-    <string name="settings_intro_always_summary">开：每次打开 Bambi 都播放。关：仅在应用启动或首页海报需要重载时（离开超过 30 分钟）播放。</string>
+    <string name="settings_castellano_finder">MEOW 自有搜索器：西语站点（MejorTorrent、Wolfmax4k…）和西语片名搜索。只保留带卡斯蒂利亚西语音频的片源。需要 Real-Debrid 或 AllDebrid。</string>
+    <string name="settings_intro_always">每次播放 MEOW 开场动画</string>
+    <string name="settings_intro_always_summary">开：每次打开 MEOW 都播放。关：仅在应用启动或首页海报需要重载时（离开超过 30 分钟）播放。</string>
     <string name="settings_soft_backdrops">柔和背景</string>
     <string name="settings_soft_backdrops_summary">模糊首页内容行背后的海报，让标题更突出。</string>
     <string name="settings_high_res_backdrops">高清背景</string>
@@ -151,7 +151,7 @@
     <string name="settings_new_episode_notifications">新剧集通知</string>
     <string name="settings_followed_shows_only_checks_for_releases_every">仅关注的剧集。联网时每 12 小时检查一次更新，跳过已看和已忽略的剧集。</string>
     <string name="settings_device_optimization">设备优化</string>
-    <string name="settings_bambi_adapts_memory_buffering_thumbnails_and_sources">Bambi 根据检测到的解码器和 HDR 支持自动调整内存、缓冲、缩略图和片源。</string>
+    <string name="settings_bambi_adapts_memory_buffering_thumbnails_and_sources">MEOW 根据检测到的解码器和 HDR 支持自动调整内存、缓冲、缩略图和片源。</string>
     <string name="settings_uses_your_manual_settings_and_shield_compatible">使用你的手动设置和 Shield 兼容的片源选择。</string>
     <string name="settings_none_detected">未检测到</string>
     <string name="settings_no_hdr_detected">未检测到 HDR</string>
@@ -170,7 +170,7 @@
     <string name="settings_off_25e189">关</string>
     <string name="settings_the_main_finder_like_in_stremio">主搜索器，类似 Stremio。</string>
     <string name="settings_spanish_torrents_from_spanish_sites_dontorrent_mejortorrent">来自西语站点的种子（DonTorrent、MejorTorrent、Wolfmax4k…）及部分英语源。仅 Real-Debrid。</string>
-    <string name="settings_bambi_s_own_finders_together_the_pirate">Bambi 自有搜索器合集：The Pirate Bay、Knaben（1337x、Nyaa…）和 Nyaa（动漫）。Real-Debrid 或 AllDebrid。</string>
+    <string name="settings_bambi_s_own_finders_together_the_pirate">MEOW 自有搜索器合集：The Pirate Bay、Knaben（1337x、Nyaa…）和 Nyaa（动漫）。Real-Debrid 或 AllDebrid。</string>
     <string name="settings_own_anime_finder_cocoscrapers_real_debrid_only">自有动漫搜索器（CocoScrapers）。仅 Real-Debrid。</string>
     <string name="settings_comet_with_your_real_debrid_token_sent">Comet 使用你的 Real-Debrid 令牌（会发送到 comet.elfhosted.com，类似 Umbrella）。</string>
     <string name="settings_any_stremio_addon_aiostreams_comet_mediafusion_paste">任意 Stremio 插件（AIOStreams、Comet、MediaFusion…）。在其他服务 → Stremio 插件中粘贴其 manifest 地址。</string>
@@ -179,7 +179,7 @@
     <string name="settings_lightweight_5_s_back_buffer_up_to">轻量：5 秒回看缓冲，最多 64 MB，启动更快。用 ◀ ▶ 调整秒数。</string>
     <string name="settings_seconds_of_video_buffered_ahead_use_to">预缓冲的视频秒数。用 ◀ ▶ 调整；缓冲越大越能容忍网络波动。</string>
     <string name="settings_automatic_8e7638">自动</string>
-    <string name="settings_bambi_testing">Bambi（测试版）</string>
+    <string name="settings_bambi_testing">MEOW（测试版）</string>
     <string name="settings_catalog_by_tmdb_sources_from_torrentio_playback">目录来自 TMDB · 片源来自 Torrentio · 通过 Real-Debrid 播放</string>
     <string name="settings_press_ok_to_type_the_new_key">按 OK 输入新密钥</string>
     <string name="settings_new_key">新密钥</string>
@@ -192,7 +192,7 @@
     <string name="settings_open_the_installer_again">重新打开安装程序</string>
     <string name="settings_close">关闭</string>
     <string name="settings_one_permission_needed_first_time_only">需要一项权限（仅首次）</string>
-    <string name="settings_android_asks_to_allow_bambi_to_install">Android 会询问是否允许 Bambi 安装应用。在打开的页面中开启 Bambi，然后按返回键回来。</string>
+    <string name="settings_android_asks_to_allow_bambi_to_install">Android 会询问是否允许 MEOW 安装应用。在打开的页面中开启 MEOW，然后按返回键回来。</string>
     <string name="settings_open_settings">打开设置</string>
     <string name="settings_done_update">完成：更新</string>
     <string name="settings_couldn_t_update">无法更新</string>
@@ -200,12 +200,12 @@
     <string name="settings_updates">更新</string>
     <string name="settings_the_testing_app_doesn_t_self_update">测试版不会自行更新：它是从电脑安装的。</string>
     <string name="settings_check_for_updates">检查更新</string>
-    <string name="settings_bambi_checks_for_new_versions_when_it">Bambi 打开时会检查新版本。按 OK 立即检查。</string>
+    <string name="settings_bambi_checks_for_new_versions_when_it">MEOW 打开时会检查新版本。按 OK 立即检查。</string>
     <string name="settings_checking_for_updates">检查更新中…</string>
     <string name="settings_you_re_up_to_date">已是最新版本</string>
     <string name="settings_ok_to_download_and_install_it">按 OK 下载并安装</string>
     <string name="settings_install_permission_needed">需要安装权限</string>
-    <string name="settings_ok_opens_the_list_turn_bambi_on">按 OK 打开列表：开启 Bambi 后按返回键回来。</string>
+    <string name="settings_ok_opens_the_list_turn_bambi_on">按 OK 打开列表：开启 MEOW 后按返回键回来。</string>
     <string name="settings_press_install_in_android_s_window">在 Android 窗口中按&quot;安装&quot;。</string>
     <string name="settings_couldn_t_reach_trakt">无法连接 Trakt。</string>
     <string name="settings_you_declined_access_on_trakt">你拒绝了 Trakt 授权。</string>
@@ -227,13 +227,13 @@
     <string name="update_available_version">有新版本可用：%1$s</string>
     <string name="update_current_version">当前版本 %1$s。更新会保留你的档案、进度和密钥。</string>
     <string name="update_downloading_version">正在下载 %1$s…</string>
-    <string name="update_installing_version">在 Android 窗口中按&quot;安装&quot;。Bambi 会关闭后重新打开，升级至 %1$s。</string>
+    <string name="update_installing_version">在 Android 窗口中按&quot;安装&quot;。MEOW 会关闭后重新打开，升级至 %1$s。</string>
     <string name="update_latest_version">已是最新版本（%1$s）。按 OK 再次检查。</string>
     <string name="update_new_version">新版本：%1$s</string>
     <string name="settings_auto_skip_intro">自动跳过片头</string>
     <string name="settings_auto_skip_intro_hint">无需按键即可跳过片头和&quot;前情提要&quot;。</string>
     <string name="settings_app_theme">应用主题</string>
-    <string name="settings_theme_bambi">Bambi 红</string>
+    <string name="settings_theme_bambi">MEOW 红</string>
     <string name="settings_theme_ocean">海洋蓝</string>
     <string name="settings_theme_forest">森林绿</string>
     <string name="settings_theme_gold">金色</string>

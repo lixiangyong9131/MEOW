@@ -135,11 +135,13 @@ internal fun EpisodePickerOverlay(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Text(
-                        text = localizedStringResource(StringsR.string.player_episodes_season, selectedSeason),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White.copy(alpha = 0.7f),
-                    )
+                    if (seasons.size > 1) {
+                        Text(
+                            text = localizedStringResource(StringsR.string.player_episodes_season, selectedSeason),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White.copy(alpha = 0.7f),
+                        )
+                    }
                 }
                 if (showCloseButton) {
                     Spacer(Modifier.width(12.dp))

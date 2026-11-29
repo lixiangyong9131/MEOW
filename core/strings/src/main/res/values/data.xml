@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="data_that_s_the_read_access_token_v4">那是"读取访问令牌"（v4）。Bambi 用的是"API Key"（v3）：32 位字母数字，在同一个 TMDB 页面（设置 → API）。</string>
+    <string name="data_that_s_the_read_access_token_v4">那是"读取访问令牌"（v4）。MEOW 用的是"API Key"（v3）：32 位字母数字，在同一个 TMDB 页面（设置 → API）。</string>
     <string name="data_unknown_service">未知服务</string>
     <string name="data_connected_via_torrentio">已连接（通过 Torrentio）</string>
     <string name="data_paste_the_manifest_url_ends_in_manifest">粘贴 manifest 地址（以 /manifest.json 结尾）。多个用空格分隔。</string>

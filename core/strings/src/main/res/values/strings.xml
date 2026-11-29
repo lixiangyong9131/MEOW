@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="setup_catalog">影视目录</string>
-    <string name="setup_tmdb_intro">Bambi 从 TMDB 获取海报、简介、季数和分级，密钥免费。</string>
+    <string name="setup_tmdb_intro">MEOW 从 TMDB 获取海报、简介、季数和分级，密钥免费。</string>
     <string name="setup_tmdb_step_account">在 themoviedb.org 注册免费账号（或登录）。</string>
     <string name="setup_tmdb_step_api">在个人资料中：设置 → API → 申请个人用密钥。</string>
     <string name="setup_tmdb_step_copy">复制"API Key"（32 位字母数字，不是长 token）并输入到这里。</string>
@@ -21,7 +21,7 @@
     <string name="setup_premiumize_step_account">登录 premiumize.me。</string>
     <string name="setup_premiumize_step_settings">打开"账户"，找到 API 密钥。</string>
     <string name="setup_alldebrid_step_account">扫描二维码，登录 alldebrid.com。</string>
-    <string name="setup_alldebrid_step_settings">授权 Bambi，密钥会自动保存。</string>
+    <string name="setup_alldebrid_step_settings">授权 MEOW，密钥会自动保存。</string>
     <string name="setup_alldebrid_step_manual">也可以复制 API 密钥手动输入。</string>
     <string name="setup_debrid_link_step_account">登录 debrid-link.com。</string>
     <string name="setup_debrid_link_step_settings">打开 API 密钥页面（debrid-link.com/webapp/apikey）。</string>
@@ -29,7 +29,7 @@
     <string name="setup_offcloud_step_settings">打开"账户"，找到 API 密钥。</string>
     <string name="setup_copy_key">复制并输入到这里。</string>
     <string name="setup_step_counter">第 %1$d 步 / 共 4 步</string>
-    <string name="setup_welcome_title">让我们准备好 Bambi</string>
+    <string name="setup_welcome_title">让我们准备好 MEOW</string>
     <string name="setup_welcome_body">只需 4 步，一次搞定。请准备好手机或电脑来获取密钥。</string>
     <string name="setup_catalog_artwork">海报与简介（TMDB）</string>
     <string name="setup_optional_subdl">可选（SubDL）</string>
@@ -53,7 +53,7 @@
     <string name="setup_manual_selection">手动选择</string>
     <string name="setup_embedded_external">内嵌或外部</string>
     <string name="setup_english">英语</string>
-    <string name="setup_external_subtitles_explanation">如果文件没有该语言的字幕，Bambi 会搜索外部字幕。</string>
+    <string name="setup_external_subtitles_explanation">如果文件没有该语言的字幕，MEOW 会搜索外部字幕。</string>
     <string name="setup_next">下一步</string>
     <string name="setup_key_placeholder">%2$s %1$s</string>
     <string name="setup_checking">检查中…</string>

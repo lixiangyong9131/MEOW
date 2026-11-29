@@ -3,6 +3,9 @@ package com.shieldstream.tv.settings
 import com.shieldstream.tv.strings.R as StringsR
 import com.shieldstream.tv.strings.localizedStringResource
 import com.shieldstream.tv.model.SubtitleColor
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -27,6 +30,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -68,7 +72,7 @@ internal fun SectionTitle(text: String) {
             Modifier
                 .width(3.dp)
                 .height(15.dp)
-                .background(AppColors.Accent, RoundedCornerShape(2.dp)),
+                .background(SettingsRed, RoundedCornerShape(2.dp)),
         )
         Spacer(Modifier.width(10.dp))
         Text(
@@ -100,14 +104,33 @@ internal fun FocusCard(
     content: @Composable (focused: Boolean) -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.015f else 1f,
+        animationSpec = tween(140),
+        label = "settingsCardScale",
+    )
+    val bgColor by animateColorAsState(
+        targetValue = if (focused) CardFocused else CardColor,
+        animationSpec = tween(140),
+        label = "settingsCardBg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (focused) Color.White else Color.White.copy(alpha = 0.08f),
+        animationSpec = tween(140),
+        label = "settingsCardBorder",
+    )
     Box(
         modifier
             .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(CardShape)
-            .background(if (focused) CardFocused else CardColor, CardShape)
+            .background(bgColor, CardShape)
             .border(
                 width = if (focused) 2.dp else 1.dp,
-                color = if (focused) Color.White else Color.White.copy(alpha = 0.08f),
+                color = borderColor,
                 shape = CardShape,
             )
             .onFocusChanged { focused = it.isFocused }

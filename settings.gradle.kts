@@ -24,7 +24,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "ShieldStream"
+rootProject.name = "MEOW"
 
 include(":app")
 include(":core:model")

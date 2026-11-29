@@ -140,18 +140,44 @@ class UpdateRepositoryImpl @Inject constructor(
 
     // ------------------------------------------------------------------ GitHub
 
-    private fun fetchLatest(): AppUpdate? {
-        val request = Request.Builder()
-            .url("https://api.github.com/repos/${version.updateRepo}/releases/latest")
-            .header("Accept", "application/vnd.github+json")
-            .header("User-Agent", "Bambi/${version.name}")
+    private val downloadClient by lazy {
+        client.newBuilder()
+            .connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
             .build()
-        val body = client.newCall(request).execute().use { response ->
-            if (response.code == 404) return null
-            check(response.isSuccessful) { "GitHub HTTP ${response.code}" }
-            response.body?.string().orEmpty()
+    }
+
+    private fun fetchLatest(): AppUpdate? {
+        val apiUrl = "https://api.github.com/repos/${version.updateRepo}/releases/latest"
+        val candidates = listOf(
+            apiUrl,
+            "https://ghfast.top/$apiUrl",
+            "https://gh-proxy.com/$apiUrl",
+        )
+        var body: String? = null
+        var lastError: Throwable? = null
+        for (url in candidates) {
+            val attempt = runCatching {
+                val request = Request.Builder()
+                    .url(url)
+                    .header("Accept", "application/vnd.github+json")
+                    .header("User-Agent", "MEOW/${version.name}")
+                    .build()
+                downloadClient.newCall(request).execute().use { response ->
+                    if (response.code == 404) return null
+                    check(response.isSuccessful) { "GitHub HTTP ${response.code}" }
+                    response.body?.string().orEmpty()
+                }
+            }
+            if (attempt.isSuccess) {
+                body = attempt.getOrNull()
+                break
+            } else {
+                lastError = attempt.exceptionOrNull()
+            }
         }
-        val release = json.parseToJsonElement(body) as? JsonObject ?: return null
+        val rawBody = body ?: throw (lastError ?: IllegalStateException("GitHub release fetch failed"))
+        val release = json.parseToJsonElement(rawBody) as? JsonObject ?: return null
         if (release["draft"]?.jsonPrimitive?.contentOrNull == "true") return null
         val tag = release["tag_name"]?.jsonPrimitive?.contentOrNull ?: return null
         val assets = (release["assets"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
@@ -169,35 +195,57 @@ class UpdateRepositoryImpl @Inject constructor(
     private fun download(update: AppUpdate): File {
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
         dir.listFiles()?.forEach { it.delete() } // APK de actualizaciones anteriores
-        val file = File(dir, "Bambi-${update.version}.apk")
+        val file = File(dir, "MEOW-${update.version}.apk")
         _state.value = UpdateState.Downloading(update, 0f)
-        val request = Request.Builder().url(update.apkUrl).header("User-Agent", "Bambi/${version.name}").build()
-        client.newCall(request).execute().use { response ->
-            check(response.isSuccessful) { "Descarga HTTP ${response.code}" }
-            val body = checkNotNull(response.body)
-            val total = body.contentLength().takeIf { it > 0 } ?: update.sizeBytes
-            body.byteStream().use { input ->
-                file.outputStream().use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    var read = 0L
-                    var lastShown = 0f
-                    while (true) {
-                        val n = input.read(buffer)
-                        if (n < 0) break
-                        output.write(buffer, 0, n)
-                        read += n
-                        if (total > 0) {
-                            val progress = (read.toFloat() / total).coerceIn(0f, 1f)
-                            if (progress - lastShown >= 0.01f) {
-                                lastShown = progress
-                                _state.value = UpdateState.Downloading(update, progress)
+        val urls = if (update.apkUrl.startsWith("https://github.com/")) {
+            listOf(
+                "https://ghfast.top/${update.apkUrl}",
+                "https://gh-proxy.com/${update.apkUrl}",
+                "https://mirror.ghproxy.com/${update.apkUrl}",
+                update.apkUrl,
+            )
+        } else {
+            listOf(update.apkUrl)
+        }
+        var lastError: Throwable? = null
+        for (url in urls) {
+            val attempt = runCatching {
+                file.delete()
+                val request = Request.Builder().url(url).header("User-Agent", "MEOW/${version.name}").build()
+                downloadClient.newCall(request).execute().use { response ->
+                    check(response.isSuccessful) { "Descarga HTTP ${response.code}" }
+                    val contentType = response.header("Content-Type").orEmpty()
+                    check(!contentType.contains("text/html", ignoreCase = true)) { "Invalid mirror HTML response" }
+                    val body = checkNotNull(response.body)
+                    val total = body.contentLength().takeIf { it > 0 } ?: update.sizeBytes
+                    body.byteStream().use { input ->
+                        file.outputStream().use { output ->
+                            val buffer = ByteArray(64 * 1024)
+                            var read = 0L
+                            var lastShown = 0f
+                            while (true) {
+                                val n = input.read(buffer)
+                                if (n < 0) break
+                                output.write(buffer, 0, n)
+                                read += n
+                                if (total > 0) {
+                                    val progress = (read.toFloat() / total).coerceIn(0f, 1f)
+                                    if (progress - lastShown >= 0.01f) {
+                                        lastShown = progress
+                                        _state.value = UpdateState.Downloading(update, progress)
+                                    }
+                                }
                             }
                         }
                     }
+                    check(file.length() > 1_000_000L) { "Downloaded file too small (${file.length()} bytes)" }
                 }
             }
+            if (attempt.isSuccess) return file
+            lastError = attempt.exceptionOrNull()
+            Log.w(TAG, "Mirror failed ($url): ${lastError?.message}")
         }
-        return file
+        throw (lastError ?: IllegalStateException("All update download mirrors failed"))
     }
 
     private fun install(apk: File, withProfile: Boolean = true) {
