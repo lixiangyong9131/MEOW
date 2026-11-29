@@ -9,7 +9,9 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -45,9 +49,13 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.shieldstream.tv.ui.R as UiR
 
 val RailCollapsedWidth: Dp = 64.dp
 private val RailExpandedWidth: Dp = 216.dp
@@ -78,23 +86,55 @@ fun NavRail(
     onSelect: (RailDestination) -> Unit,
     selectedRequester: FocusRequester,
     modifier: Modifier = Modifier,
+    expanded: Boolean = true,
+    onLogoClick: (() -> Unit)? = null,
     onFocusChange: (Boolean) -> Unit = {},
     @Suppress("UNUSED_PARAMETER") peekExpanded: Boolean = false,
     onRightExit: (() -> Unit)? = null,
 ) {
     var hasFocus by remember { mutableStateOf(false) }
-    val scrim = Brush.horizontalGradient(
-        0f to Color.Black.copy(alpha = 0.96f),
-        0.78f to Color.Black.copy(alpha = 0.88f),
-        1f to Color.Transparent,
+    val railWidth by animateDpAsState(
+        targetValue = if (expanded) RailExpandedWidth else RailCollapsedWidth,
+        animationSpec = tween(180),
+        label = "railWidth",
     )
+    val railBrush = remember(expanded) {
+        if (expanded) {
+            Brush.horizontalGradient(
+                0f to Color.Black.copy(alpha = 0.28f),
+                0.75f to Color.Black.copy(alpha = 0.14f),
+                1f to Color.Transparent,
+            )
+        } else {
+            Brush.horizontalGradient(
+                0f to Color.Black.copy(alpha = 0.16f),
+                0.68f to Color.Black.copy(alpha = 0.06f),
+                1f to Color.Transparent,
+            )
+        }
+    }
+    val frostSheen = remember(expanded) {
+        Brush.horizontalGradient(
+            0f to Color.White.copy(alpha = if (expanded) 0.10f else 0.08f),
+            0.70f to Color.White.copy(alpha = if (expanded) 0.05f else 0.03f),
+            1f to Color.Transparent,
+        )
+    }
     val mainDestinations = remember { RailDestination.entries.filter { it != RailDestination.SETTINGS } }
+    val selectedMainIndex = mainDestinations.indexOf(selected)
+    val indicatorY by animateDpAsState(
+        targetValue = ((selectedMainIndex.coerceAtLeast(0)) * 50 + 12).dp,
+        animationSpec = tween(220),
+        label = "railIndicatorY",
+    )
 
     Box(
         modifier = modifier
             .fillMaxHeight()
-            .width(RailExpandedWidth)
-            .background(scrim)
+            .width(railWidth)
+            .background(railBrush)
+            .background(frostSheen)
+            .focusProperties { canFocus = expanded }
             .onFocusChanged {
                 hasFocus = it.hasFocus
                 onFocusChange(it.hasFocus)
@@ -112,25 +152,80 @@ fun NavRail(
         Column(
             modifier = Modifier
                 .fillMaxHeight()
-                .padding(horizontal = 14.dp, vertical = 28.dp),
+                .padding(horizontal = 10.dp, vertical = 24.dp),
             verticalArrangement = Arrangement.Top,
         ) {
-            Spacer(Modifier.weight(1f))
-            mainDestinations.forEach { dest ->
-                RailItem(
-                    destination = dest,
-                    selected = dest == selected,
-                    expanded = true,
-                    onClick = { onSelect(dest) },
-                    modifier = if (dest == selected) Modifier.focusRequester(selectedRequester) else Modifier,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .padding(start = 8.dp)
+                    .then(
+                        if (onLogoClick != null) {
+                            Modifier
+                                .focusProperties { canFocus = false }
+                                .clickable(interactionSource = null, indication = null, onClick = onLogoClick)
+                        } else {
+                            Modifier
+                        },
+                    ),
+            ) {
+                Image(
+                    painter = painterResource(UiR.drawable.blackcat_logo),
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(RoundedCornerShape(6.dp)),
                 )
-                Spacer(Modifier.height(6.dp))
+                AnimatedVisibility(visible = expanded, enter = fadeIn(tween(120)), exit = fadeOut(tween(100))) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = "MEOW",
+                            color = Color.White,
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 1.5.sp,
+                            ),
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            Box {
+                Column {
+                    mainDestinations.forEach { dest ->
+                        RailItem(
+                            destination = dest,
+                            selected = dest == selected,
+                            expanded = expanded,
+                            focusable = expanded,
+                            showStaticIndicator = false,
+                            onClick = { onSelect(dest) },
+                            modifier = if (dest == selected) Modifier.focusRequester(selectedRequester) else Modifier,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                    }
+                }
+                if (selectedMainIndex >= 0) {
+                    Box(
+                        Modifier
+                            .offset(x = 8.dp, y = indicatorY)
+                            .width(3.dp)
+                            .height(20.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(Color(0xFFE50914)),
+                    )
+                }
             }
             Spacer(Modifier.weight(1f))
             RailItem(
                 destination = RailDestination.SETTINGS,
                 selected = selected == RailDestination.SETTINGS,
-                expanded = true,
+                expanded = expanded,
+                focusable = expanded,
+                showStaticIndicator = true,
                 onClick = { onSelect(RailDestination.SETTINGS) },
                 modifier = if (selected == RailDestination.SETTINGS) Modifier.focusRequester(selectedRequester) else Modifier,
             )
@@ -143,6 +238,8 @@ private fun RailItem(
     destination: RailDestination,
     selected: Boolean,
     expanded: Boolean,
+    focusable: Boolean,
+    showStaticIndicator: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -151,7 +248,7 @@ private fun RailItem(
     val tint = when {
         focused -> Color.Black
         selected -> Color.White
-        else -> Color.White.copy(alpha = 0.55f)
+        else -> Color.White.copy(alpha = 0.58f)
     }
     val rowBg = when {
         focused -> Color.White
@@ -161,12 +258,13 @@ private fun RailItem(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(46.dp)
+            .height(44.dp)
+            .focusProperties { canFocus = focusable }
             .onFocusChanged { focused = it.isFocused }
             .clip(RoundedCornerShape(8.dp))
             .background(rowBg)
             .tvClickable(onClick = onClick)
-            .padding(horizontal = 10.dp),
+            .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -174,7 +272,7 @@ private fun RailItem(
                 .width(3.dp)
                 .height(20.dp)
                 .clip(RoundedCornerShape(2.dp))
-                .background(if (selected && !focused) AppColors.Accent else Color.Transparent),
+                .background(if (showStaticIndicator && selected && !focused) Color(0xFFE50914) else Color.Transparent),
         )
         Spacer(Modifier.width(7.dp))
         Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {

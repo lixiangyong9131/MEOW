@@ -7,8 +7,11 @@ import com.shieldstream.tv.model.Lang
 import com.shieldstream.tv.model.SubtitleAppearance
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -16,12 +19,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,17 +43,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import com.shieldstream.tv.model.ExternalSubtitle
+import com.shieldstream.tv.ui.component.LineIcons
 import com.shieldstream.tv.ui.component.onBackKey
 import com.shieldstream.tv.ui.component.tvClickable
 import com.shieldstream.tv.ui.theme.AppColors
@@ -96,6 +109,8 @@ fun TracksPanel(
     onToggleSkip: () -> Unit = {},
     hasEpisodes: Boolean = false,
     onOpenEpisodes: () -> Unit = {},
+    showCloseButton: Boolean = true,
+    onDismiss: () -> Unit = {},
 ) {
     val texts = rememberTexts()
     var tracks by remember(player) { mutableStateOf(player.currentTracks) }
@@ -112,18 +127,27 @@ fun TracksPanel(
     var showExternal by remember { mutableStateOf(false) }
     var showAppearance by remember { mutableStateOf(false) }
 
+    fun handleDismiss() {
+        if (showExternal) {
+            showExternal = false
+            onCloseExternal()
+        } else if (showAppearance) {
+            showAppearance = false
+        } else {
+            onDismiss()
+        }
+    }
+
     Box(
         Modifier
             .fillMaxSize()
             // Editando subtítulos se deja ver el vídeo (en pausa) para ver el cambio sobre la imagen real.
             .background(if (showAppearance) Color.Transparent else Color.Black.copy(alpha = 0.85f))
+            .pointerInput(showExternal, showAppearance) {
+                detectTapGestures { handleDismiss() }
+            }
             .onBackKey(enabled = showExternal || showAppearance) {
-                if (showExternal) {
-                    showExternal = false
-                    onCloseExternal()
-                } else {
-                    showAppearance = false
-                }
+                handleDismiss()
             },
     ) {
         when {
@@ -259,20 +283,47 @@ fun TracksPanel(
                     )
                 }
             }
-            TracksView(audio = audio, text = text, playback = playback, cardStyle = cardStyle)
+            TracksView(
+                audio = audio,
+                text = text,
+                playback = playback,
+                cardStyle = cardStyle,
+            )
             }
         }
-        Text(
-            text = if (showExternal || showAppearance) localizedStringResource(StringsR.string.player_back_to_return_to_audio_subtitles) else localizedStringResource(StringsR.string.player_back_to_return_to_the_movie),
-            color = Color.White.copy(alpha = 0.5f),
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp),
-        )
+        if (showCloseButton) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 24.dp, end = 36.dp)
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.12f))
+                    .focusProperties { canFocus = false }
+                    .clickable(interactionSource = null, indication = null, onClick = ::handleDismiss),
+            ) {
+                Icon(LineIcons.Close, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+            }
+        }
+        if (showExternal || showAppearance) {
+            Text(
+                text = localizedStringResource(StringsR.string.player_back_to_return_to_audio_subtitles),
+                color = Color.White.copy(alpha = 0.5f),
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp),
+            )
+        }
     }
 }
 
 @Composable
-private fun TracksView(audio: List<TrackOption>, text: List<TrackOption>, playback: List<TrackOption>, cardStyle: Boolean) {
+private fun TracksView(
+    audio: List<TrackOption>,
+    text: List<TrackOption>,
+    playback: List<TrackOption>,
+    cardStyle: Boolean,
+) {
     val initialFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         withFrameNanos { }
@@ -280,47 +331,96 @@ private fun TracksView(audio: List<TrackOption>, text: List<TrackOption>, playba
     }
     val audioFocusIndex = audio.indexOfFirst { it.selected }.coerceAtLeast(0)
 
-    // Un único panel compacto en el centro, con las tres columnas juntas y separadas por una línea fina
-    // (antes las columnas se repartían todo el ancho de la tele y quedaban muy lejos unas de otras).
-    Box(Modifier.fillMaxSize().padding(bottom = 32.dp), contentAlignment = Alignment.Center) {
-    // Dos estilos (Ajustes → Panel del reproductor): tarjeta oscura, o transparente sobre el vídeo atenuado, como antes.
-    Row(
-        Modifier
-            .height(TracksPanelHeight)
-            .then(if (cardStyle) Modifier.background(TracksPanelColor, RoundedCornerShape(18.dp)) else Modifier)
-            .padding(horizontal = 20.dp, vertical = 22.dp),
-    ) {
-        // Modified build: playback column first, so skip settings are the first focus.
-        OptionColumn(
-            title = localizedStringResource(StringsR.string.player_playback),
-            options = playback,
-            emptyText = "",
-            onClick = { it.onSelect() },
-            focusIndex = 0,
-            focusRequester = initialFocus,
-            modifier = Modifier.width(PlaybackColumnWidth),
-        )
-        ColumnDivider()
-        OptionColumn(
-            title = localizedStringResource(StringsR.string.player_audio),
-            options = audio,
-            emptyText = localizedStringResource(StringsR.string.player_no_audio_tracks),
-            onClick = { it.onSelect() },
-            focusIndex = audioFocusIndex,
-            focusRequester = null,
-            modifier = Modifier.width(TrackColumnWidth),
-        )
-        ColumnDivider()
-        OptionColumn(
-            title = localizedStringResource(StringsR.string.player_subtitles),
-            options = text,
-            emptyText = "",
-            onClick = { it.onSelect() },
-            focusIndex = -1,
-            focusRequester = null,
-            modifier = Modifier.width(TrackColumnWidth),
-        )
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(44.dp),
+            modifier = Modifier
+                .height(TracksPanelHeight)
+                .background(Color(0xE0101012), RoundedCornerShape(10.dp))
+                .pointerInput(Unit) { detectTapGestures { } }
+                .padding(horizontal = 34.dp, vertical = 28.dp),
+        ) {
+            OptionColumn(
+                title = localizedStringResource(StringsR.string.player_audio),
+                options = audio,
+                emptyText = localizedStringResource(StringsR.string.player_no_audio_tracks),
+                onClick = { it.onSelect() },
+                focusIndex = audioFocusIndex,
+                focusRequester = initialFocus,
+                modifier = Modifier.width(TrackColumnWidth),
+            )
+            OptionColumn(
+                title = localizedStringResource(StringsR.string.player_subtitles),
+                options = text,
+                emptyText = "",
+                onClick = { it.onSelect() },
+                focusIndex = -1,
+                focusRequester = null,
+                modifier = Modifier.width(TrackColumnWidth),
+            )
+        }
     }
+}
+
+@Composable
+internal fun SingleColumnSheet(
+    title: String,
+    options: List<TrackOption>,
+    initialFocusIndex: Int = 0,
+    showCloseButton: Boolean = true,
+    onDismiss: () -> Unit,
+) {
+    val initialFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        runCatching { initialFocus.requestFocus() }
+    }
+    val focusIdx = initialFocusIndex.coerceIn(0, (options.size - 1).coerceAtLeast(0))
+    val sheetWidth = 340.dp
+    val sheetHeight = (options.size * 58 + 86).coerceIn(180, 390).dp
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.62f))
+            .pointerInput(Unit) { detectTapGestures { onDismiss() } }
+            .onBackKey(enabled = true, onBack = onDismiss),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .width(sheetWidth)
+                .height(sheetHeight)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color(0xF0121214))
+                .pointerInput(Unit) { detectTapGestures { } }
+                .padding(horizontal = 18.dp, vertical = 20.dp),
+        ) {
+            OptionColumn(
+                title = title,
+                options = options,
+                emptyText = "",
+                onClick = { it.onSelect() },
+                focusIndex = focusIdx,
+                focusRequester = initialFocus,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        if (showCloseButton) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 24.dp, end = 36.dp)
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.12f))
+                    .focusProperties { canFocus = false }
+                    .clickable(interactionSource = null, indication = null, onClick = onDismiss),
+            ) {
+                Icon(LineIcons.Close, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+            }
+        }
     }
 }
 
@@ -350,7 +450,7 @@ internal fun OptionColumn(
             text = title,
             color = Color.White,
             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-            modifier = Modifier.padding(start = 14.dp),
+            modifier = Modifier.padding(start = 34.dp),
         )
         Spacer(Modifier.height(10.dp))
         if (options.isEmpty()) {
@@ -385,17 +485,17 @@ internal fun OptionRow(option: TrackOption, onClick: () -> Unit, modifier: Modif
         modifier = modifier
             .fillMaxWidth()
             .onFocusChanged { focused = it.isFocused }
-            .clip(RoundedCornerShape(6.dp))
+            .clip(RoundedCornerShape(5.dp))
             .background(if (focused) Color.White else Color.Transparent)
             .tvClickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = if (option.selected) "✓" else "",
-            color = if (focused) Color.Black else AppColors.Accent,
+            color = fg,
             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-            modifier = Modifier.width(24.dp),
+            modifier = Modifier.width(22.dp),
         )
         Column(Modifier.weight(1f)) {
             Text(
@@ -423,7 +523,7 @@ internal fun OptionRow(option: TrackOption, onClick: () -> Unit, modifier: Modif
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
-private val TrackColumnWidth = 236.dp
+private val TrackColumnWidth = 260.dp
 
 private val PlaybackColumnWidth = 214.dp
 

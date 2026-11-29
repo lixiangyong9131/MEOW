@@ -22,6 +22,7 @@ import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.shieldstream.tv.domain.EpisodeTarget
@@ -120,7 +121,7 @@ fun UnifiedHomeScreen(
                     onLoadMoreRow = { filter, rowId ->
                         if (filter != null) viewModel.loadMoreSectionRow(filter, rowId)
                     },
-                    startPadding = ContentStart,
+                    startPadding = 84.dp,
                     railRequester = railRequester,
                     contentFocusRequester = contentFocusRequester,
                     onOpenRail = onOpenRail,

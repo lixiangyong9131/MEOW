@@ -60,6 +60,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -69,6 +70,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.sp
 import kotlin.math.abs
@@ -185,6 +187,7 @@ fun SearchScreen(
     val leftFocusTracker = remember { PaneFocusTracker() }
     val gridState = rememberLazyGridState()
     val focusManager = LocalFocusManager.current
+    val inputModeManager = LocalInputModeManager.current
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
@@ -392,7 +395,11 @@ fun SearchScreen(
                                         }
                                     }
                                     .tvClickable {
-                                        keyboardOpen = !keyboardOpen
+                                        if (inputModeManager.inputMode == InputMode.Touch) {
+                                            systemKeyboard = true
+                                        } else {
+                                            keyboardOpen = !keyboardOpen
+                                        }
                                     }
                             },
                         )
@@ -411,7 +418,7 @@ fun SearchScreen(
                                     viewModel.setQuery(it.text.replace("\n", ""))
                                 }
                             },
-                            enabled = true,
+                            enabled = systemKeyboard,
                             readOnly = !systemKeyboard,
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodyLarge.copy(

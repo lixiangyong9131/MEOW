@@ -188,4 +188,83 @@ class CmsStreamsTest {
         // Without any anime entry, a live-action drama must not match an anime query.
         assertNull(cms.pickBestMatch(listOf(liveActionRemake, liveActionMarked, shortDrama), "凡人修仙传 年番4", hint))
     }
+
+    @Test
+    fun `pickBestMatch rejects功夫足球 and 功夫第一季 for 2004 movie 功夫`() {
+        val kungFuSoccer = buildJsonObject {
+            put("vod_id", "101")
+            put("vod_name", "功夫足球")
+            put("type_name", "喜剧片")
+            put("vod_year", "2004")
+        }
+        val kungFuSeries = buildJsonObject {
+            put("vod_id", "102")
+            put("vod_name", "功夫第一季")
+            put("type_name", "欧美剧")
+            put("vod_year", "2021")
+        }
+        val wrongYearMovie = buildJsonObject {
+            put("vod_id", "103")
+            put("vod_name", "功夫")
+            put("type_name", "动作片")
+            put("vod_year", "2024")
+        }
+        val classicMovie = buildJsonObject {
+            put("vod_id", "8987")
+            put("vod_name", "功夫")
+            put("type_name", "喜剧片")
+            put("vod_year", "")
+        }
+
+        val classicVariant = buildJsonObject {
+            put("vod_id", "105")
+            put("vod_name", "功夫国语")
+            put("type_name", "动作片")
+            put("vod_year", "2004")
+        }
+
+        val hint = CmsStreams.MatchHint(year = 2004, isTv = false, isAnime = false)
+        assertNull(cms.pickBestMatch(listOf(kungFuSoccer, kungFuSeries, wrongYearMovie), "功夫", hint))
+        val pickedVariant = cms.pickBestMatch(listOf(kungFuSoccer, kungFuSeries, wrongYearMovie, classicVariant), "功夫", hint)
+        assertEquals("105", pickedVariant?.get("vod_id")?.jsonPrimitive?.content)
+        val picked = cms.pickBestMatch(listOf(kungFuSoccer, kungFuSeries, wrongYearMovie, classicMovie), "功夫", hint)
+        assertEquals("8987", picked?.get("vod_id")?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun `verifyDetailMatch rejects wrong year and non-matching cast in detail stage`() {
+        val wrongActorSameTitle = buildJsonObject {
+            put("vod_id", "201")
+            put("vod_name", "功夫")
+            put("type_name", "动作片")
+            put("vod_year", "2004")
+            put("vod_actor", "张三,李四")
+        }
+        val wrongYearDetail = buildJsonObject {
+            put("vod_id", "202")
+            put("vod_name", "功夫")
+            put("type_name", "动作片")
+            put("vod_year", "2022")
+            put("vod_actor", "周星驰")
+        }
+        val stephenChowDetail = buildJsonObject {
+            put("vod_id", "8987")
+            put("vod_name", "功夫")
+            put("type_name", "喜剧片")
+            put("vod_year", "2004")
+            put("vod_director", "周星驰")
+            put("vod_actor", "周星驰,元秋,元华")
+        }
+
+        val hint = CmsStreams.MatchHint(
+            year = 2004,
+            isTv = false,
+            isAnime = false,
+            cast = listOf("周星驰", "元秋"),
+        )
+        val candidates = listOf(wrongActorSameTitle, wrongYearDetail, stephenChowDetail)
+        val verified = cms.verifyDetailMatch(candidates, candidates, hint)
+        assertEquals("8987", verified?.get("vod_id")?.jsonPrimitive?.content)
+        assertNull(cms.verifyDetailMatch(listOf(wrongActorSameTitle, wrongYearDetail), listOf(wrongActorSameTitle, wrongYearDetail), hint))
+    }
 }

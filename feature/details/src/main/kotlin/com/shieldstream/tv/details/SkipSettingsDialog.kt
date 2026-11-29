@@ -2,6 +2,7 @@ package com.shieldstream.tv.details
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,6 +24,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -61,6 +63,7 @@ internal fun SkipSettingsDialog(
             Modifier
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = 0.80f))
+                .pointerInput(Unit) { detectTapGestures { onDismiss() } }
                 .onBackKey(enabled = true, onBack = onDismiss),
             contentAlignment = Alignment.Center,
         ) {
@@ -71,6 +74,7 @@ internal fun SkipSettingsDialog(
                     .clip(shape)
                     .background(Color(0xFA121214))
                     .border(1.dp, Color.White.copy(alpha = 0.12f), shape)
+                    .pointerInput(Unit) { detectTapGestures { } }
                     .padding(26.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {

@@ -2,6 +2,7 @@ package com.shieldstream.tv.home
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -9,9 +10,12 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -29,7 +33,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -42,6 +48,7 @@ import com.shieldstream.tv.strings.R as StringsR
 import com.shieldstream.tv.strings.localizedStringResource
 import com.shieldstream.tv.ui.component.DownloadIndicator
 import com.shieldstream.tv.ui.component.NavRail
+import com.shieldstream.tv.ui.component.RailCollapsedWidth
 import com.shieldstream.tv.ui.component.RailDestination
 import com.shieldstream.tv.ui.component.downloadIndicatorState
 import com.shieldstream.tv.ui.component.onBackKey
@@ -162,6 +169,7 @@ fun MainScreen(
         Box(
             Modifier
                 .fillMaxSize()
+                .then(if (searchOpen) Modifier.padding(start = RailCollapsedWidth) else Modifier)
                 .focusProperties { canFocus = !railOpen },
         ) {
             if (searchOpen) {
@@ -200,50 +208,55 @@ fun MainScreen(
 
         AnimatedVisibility(
             visible = railOpen,
-            enter = fadeIn(tween(140)) + slideInHorizontally(tween(180)) { -it / 2 },
-            exit = fadeOut(tween(120)) + slideOutHorizontally(tween(160)) { -it / 2 },
+            enter = fadeIn(tween(140)),
+            exit = fadeOut(tween(120)),
             modifier = Modifier
                 .fillMaxSize()
-                .zIndex(5f),
+                .zIndex(4f),
         ) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.45f)),
-            ) {
-                NavRail(
-                    selected = selectedRail,
-                    onSelect = { dest ->
-                        exitPromptVisible = false
-                        when (dest) {
-                            RailDestination.SETTINGS -> {
-                                railOpen = false
-                                onOpenSettings()
-                            }
-                            RailDestination.SEARCH -> {
-                                searchOpen = true
-                                railOpen = false
-                                scope.launch { searchRequester.requestFocusWithRetry() }
-                            }
-                            RailDestination.HOME,
-                            RailDestination.TV,
-                            RailDestination.MOVIES,
-                            RailDestination.ANIME,
-                            -> {
-                                searchOpen = false
-                                railOpen = false
-                                activeSection = dest
-                                scrollJumpTick++
-                                scrollToSectionRequest = dest to scrollJumpTick
-                            }
-                        }
-                    },
-                    selectedRequester = railRequester,
-                    onRightExit = closeRailToContent,
-                    modifier = Modifier.align(Alignment.CenterStart),
-                )
-            }
+                    .background(Color.Black.copy(alpha = 0.16f))
+                    .pointerInput(Unit) { detectTapGestures { closeRailToContent() } },
+            )
         }
+
+        NavRail(
+            selected = selectedRail,
+            expanded = railOpen,
+            onLogoClick = { if (railOpen) closeRailToContent() else openRail() },
+            onSelect = { dest ->
+                exitPromptVisible = false
+                when (dest) {
+                    RailDestination.SETTINGS -> {
+                        railOpen = false
+                        onOpenSettings()
+                    }
+                    RailDestination.SEARCH -> {
+                        searchOpen = true
+                        railOpen = false
+                        scope.launch { searchRequester.requestFocusWithRetry() }
+                    }
+                    RailDestination.HOME,
+                    RailDestination.TV,
+                    RailDestination.MOVIES,
+                    RailDestination.ANIME,
+                    -> {
+                        searchOpen = false
+                        railOpen = false
+                        activeSection = dest
+                        scrollJumpTick++
+                        scrollToSectionRequest = dest to scrollJumpTick
+                    }
+                }
+            },
+            selectedRequester = railRequester,
+            onRightExit = closeRailToContent,
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .zIndex(5f),
+        )
 
         downloadIndicatorState(downloadList)?.let { indicator ->
             DownloadIndicator(

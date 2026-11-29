@@ -110,7 +110,7 @@ class DetailsViewModel @Inject constructor(
                     updateContent { c ->
                         c.copy(
                             seriesWorks = SeriesWorksState.Ready(works),
-                            hasMultiSeasonSeries = works.size >= 2,
+                            hasMultiSeasonSeries = works.size >= 2 || looksLikeMultiSeasonTitle(item.title),
                         )
                     }
                 }
@@ -127,7 +127,8 @@ class DetailsViewModel @Inject constructor(
 
     fun ensureSeriesWorksLoaded() {
         val state = content() ?: return
-        loadSeriesWorks(force = state.seriesWorks is SeriesWorksState.Error)
+        val emptyReady = (state.seriesWorks as? SeriesWorksState.Ready)?.items?.isEmpty() == true
+        loadSeriesWorks(force = state.seriesWorks is SeriesWorksState.Error || emptyReady)
     }
 
     private fun looksLikeMultiSeasonTitle(title: String): Boolean =

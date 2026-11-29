@@ -2,6 +2,8 @@ package com.shieldstream.tv.player
 
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 
 import com.shieldstream.tv.strings.R as StringsR
 import com.shieldstream.tv.strings.localizedStringResource
@@ -25,7 +27,10 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -53,21 +58,29 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -85,6 +98,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.shieldstream.tv.ui.component.AppIcons
+import com.shieldstream.tv.ui.component.LineIcons
 import com.shieldstream.tv.ui.component.PlaybackMediaBadges
 import com.shieldstream.tv.ui.component.onBackKey
 import com.shieldstream.tv.ui.component.tvClickable
@@ -124,6 +138,16 @@ fun PlayerScreen(
     val episodeProgress by viewModel.episodeProgress.collectAsStateWithLifecycle()
     val hasEpisodes = seriesContext?.item?.type == com.shieldstream.tv.model.MediaType.TV
     val context = LocalContext.current
+    val isTv = remember(context) {
+        (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) ==
+            android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+    }
+    val showTouchControls = !isTv
+    val sources by viewModel.sources.collectAsStateWithLifecycle()
+    val activeSourceIndex by viewModel.activeSourceIndex.collectAsStateWithLifecycle()
+    val hasNextEpisode by viewModel.hasNextEpisode.collectAsStateWithLifecycle()
+    val bottomBarRequester = remember { FocusRequester() }
+    var actionRowFocused by remember { mutableStateOf(false) }
     val skipPrompt by viewModel.skipPrompt.collectAsStateWithLifecycle()
     val skipCfg by viewModel.skipConfig.collectAsStateWithLifecycle()
     val texts = rememberTexts()
@@ -149,6 +173,12 @@ fun PlayerScreen(
     BackHandler(enabled = tracksOpen) { tracksOpen = false }
     var episodesOpen by remember { mutableStateOf(false) }
     BackHandler(enabled = episodesOpen) { episodesOpen = false }
+    var sourcesOpen by remember { mutableStateOf(false) }
+    BackHandler(enabled = sourcesOpen) { sourcesOpen = false }
+    var skipOpen by remember { mutableStateOf(false) }
+    BackHandler(enabled = skipOpen) { skipOpen = false }
+    var speedOpen by remember { mutableStateOf(false) }
+    BackHandler(enabled = speedOpen) { speedOpen = false }
     var syncOpen by remember { mutableStateOf(false) }
     BackHandler(enabled = syncOpen) { syncOpen = false }
     LaunchedEffect(activeExternal) { if (activeExternal == null) syncOpen = false }
@@ -246,8 +276,8 @@ fun PlayerScreen(
     }
 
     val focusRequester = remember { FocusRequester() }
-    LaunchedEffect(tracksOpen, episodesOpen) {
-        if (!tracksOpen && !episodesOpen) runCatching { focusRequester.requestFocus() }
+    LaunchedEffect(tracksOpen, episodesOpen, sourcesOpen, skipOpen, speedOpen) {
+        if (!tracksOpen && !episodesOpen && !sourcesOpen && !skipOpen && !speedOpen) runCatching { focusRequester.requestFocus() }
     }
 
     val skipTarget = (skipPrompt as? SkipPromptUiState.Showing)?.targetMs
@@ -277,7 +307,7 @@ fun PlayerScreen(
             showControls()
         }
 
-        if (episodesOpen) {
+        if (episodesOpen || sourcesOpen || skipOpen || speedOpen) {
             return when (event.key) {
                 Key.MediaPlayPause, Key.Spacebar -> {
                     if (p.isPlaying) p.pause() else p.play()
@@ -318,6 +348,21 @@ fun PlayerScreen(
                 Key.MediaPause -> { p.pause(); true }
                 Key.MediaRewind -> { seekDirectly(-seekStepMs(event.nativeKeyEvent.repeatCount)); true }
                 Key.MediaFastForward -> { seekDirectly(seekStepMs(event.nativeKeyEvent.repeatCount)); true }
+                else -> false
+            }
+        }
+        if (actionRowFocused && controlsVisible) {
+            return when (event.key) {
+                Key.DirectionUp -> {
+                    showControls()
+                    runCatching { focusRequester.requestFocus() }
+                    true
+                }
+                Key.MediaPlayPause, Key.Spacebar -> {
+                    if (p.isPlaying) p.pause() else p.play()
+                    showControls()
+                    true
+                }
                 else -> false
             }
         }
@@ -382,13 +427,18 @@ fun PlayerScreen(
                 }
                 true
             }
-            Key.DirectionDown, Key.Menu, Key.Captions -> {
-                if (controlsVisible || event.key != Key.DirectionDown) {
-                    controlsVisible = false
-                    tracksOpen = true
+            Key.DirectionDown -> {
+                if (controlsVisible) {
+                    showControls()
+                    runCatching { bottomBarRequester.requestFocus() }
                 } else {
                     showControls()
                 }
+                true
+            }
+            Key.Menu, Key.Captions -> {
+                controlsVisible = false
+                tracksOpen = true
                 true
             }
             Key.DirectionUp, Key.Info -> {
@@ -416,6 +466,9 @@ fun PlayerScreen(
             }
             .onBackKey(enabled = tracksOpen) { tracksOpen = false }
             .onBackKey(enabled = episodesOpen) { episodesOpen = false }
+            .onBackKey(enabled = sourcesOpen) { sourcesOpen = false }
+            .onBackKey(enabled = skipOpen) { skipOpen = false }
+            .onBackKey(enabled = speedOpen) { speedOpen = false }
             .onBackKey(enabled = syncOpen) { syncOpen = false }
             .onBackKey(enabled = nextUp is NextUpUiState.Showing && !tracksOpen && !syncOpen && scrubMs == null) {
                 viewModel.dismissNextUp()
@@ -500,7 +553,33 @@ fun PlayerScreen(
         }
 
         if (state == PlayerUiState.Playing) {
-            AnimatedVisibility(visible = controlsVisible && !syncOpen && !episodesOpen, enter = fadeIn(), exit = fadeOut()) {
+            if (!tracksOpen && !episodesOpen && !sourcesOpen && !skipOpen && !speedOpen && !syncOpen) {
+                val currentPlayer by rememberUpdatedState(player)
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            detectTapGestures(
+                                onTap = {
+                                    if (scrubMs != null) {
+                                        scrubMs = null
+                                        if (resumeAfterScrub) currentPlayer?.play()
+                                        showControls()
+                                    } else if (controlsVisible) {
+                                        controlsVisible = false
+                                    } else {
+                                        showControls()
+                                    }
+                                },
+                            )
+                        },
+                )
+            }
+            AnimatedVisibility(visible = controlsVisible && !syncOpen && !episodesOpen && !sourcesOpen && !skipOpen && !speedOpen, enter = fadeIn(), exit = fadeOut()) {
+                val activeSourceLabel = sources.getOrNull(activeSourceIndex)?.let { src ->
+                    src.provider?.removePrefix("CMS·")?.ifBlank { null }
+                        ?: src.title.substringBefore(" · ").ifBlank { null }
+                }
                 ControlsOverlay(
                     title = title,
                     videoInfo = videoInfo,
@@ -509,6 +588,55 @@ fun PlayerScreen(
                     thumbs = thumbs,
                     thumbnailsEnabled = thumbnailsEnabled,
                     hasEpisodes = hasEpisodes,
+                    hasSources = sources.isNotEmpty(),
+                    activeSourceLabel = activeSourceLabel,
+                    playbackSpeed = playbackSpeed,
+                    hasNextEpisode = hasNextEpisode,
+                    showTouchControls = showTouchControls,
+                    bottomBarRequester = bottomBarRequester,
+                    onActionRowFocusChanged = { actionRowFocused = it },
+                    onReturnFocusToPlayer = {
+                        showControls()
+                        runCatching { focusRequester.requestFocus() }
+                    },
+                    onBack = onBack,
+                    onTogglePlayPause = {
+                        player?.let { p -> if (p.isPlaying) p.pause() else p.play() }
+                        showControls()
+                    },
+                    onSeekTo = { targetMs ->
+                        player?.let { p ->
+                            val duration = p.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
+                            p.seekTo(targetMs.coerceIn(0L, duration))
+                        }
+                        showControls()
+                    },
+                    onOpenEpisodes = {
+                        controlsVisible = false
+                        viewModel.openEpisodePicker()
+                        episodesOpen = true
+                    },
+                    onOpenSources = {
+                        controlsVisible = false
+                        sourcesOpen = true
+                    },
+                    onOpenSkip = {
+                        controlsVisible = false
+                        skipOpen = true
+                    },
+                    onOpenTracks = {
+                        controlsVisible = false
+                        tracksOpen = true
+                    },
+                    onOpenSpeed = {
+                        controlsVisible = false
+                        speedOpen = true
+                    },
+                    onPlayNext = {
+                        controlsVisible = false
+                        viewModel.playNextNow()
+                    },
+                    onInteraction = { showControls() },
                 )
             }
             seekFeedback?.let {
@@ -591,8 +719,113 @@ fun PlayerScreen(
                         viewModel.openEpisodePicker()
                         episodesOpen = true
                     },
+                    showCloseButton = showTouchControls,
+                    onDismiss = { tracksOpen = false },
                 )
             }
+        }
+
+        if (sourcesOpen && state == PlayerUiState.Playing && sources.isNotEmpty()) {
+            val sourceOptions = remember(sources, activeSourceIndex) {
+                sources.mapIndexed { idx, src ->
+                    val label = src.provider?.removePrefix("CMS·")?.ifBlank { null }
+                        ?: src.title.substringBefore(" · ").ifBlank { src.title }
+                    val detail = src.title.substringAfter(" · ", "").ifBlank { src.quality.label }
+                    TrackOption(
+                        key = "src_${src.id}_$idx",
+                        title = label,
+                        detail = detail,
+                        selected = idx == activeSourceIndex,
+                        onSelect = {
+                            sourcesOpen = false
+                            viewModel.selectSource(idx)
+                        },
+                    )
+                }
+            }
+            SingleColumnSheet(
+                title = localizedStringResource(StringsR.string.details_sources),
+                options = sourceOptions,
+                initialFocusIndex = activeSourceIndex,
+                showCloseButton = showTouchControls,
+                onDismiss = { sourcesOpen = false },
+            )
+        }
+
+        if (skipOpen && state == PlayerUiState.Playing) {
+            player?.let { p ->
+                val skipOptions = remember(skipCfg.enabled, skipCfg.introSec, skipCfg.outroSec) {
+                    listOf(
+                        TrackOption(
+                            key = "s_toggle",
+                            title = texts.get(StringsR.string.details_skip_enable),
+                            detail = if (skipCfg.enabled) "ON" else "OFF",
+                            selected = skipCfg.enabled,
+                            onSelect = { viewModel.toggleSkip() },
+                        ),
+                        TrackOption(
+                            key = "s_intro",
+                            title = texts.get(StringsR.string.player_skip_intro_short),
+                            detail = if (skipCfg.introSec > 0) "%d:%02d".format(java.util.Locale.US, skipCfg.introSec / 60, skipCfg.introSec % 60) else "",
+                            selected = skipCfg.introSec > 0,
+                            onSelect = {
+                                viewModel.setIntroPoint((p.currentPosition / 1000).toInt())
+                                skipOpen = false
+                            },
+                        ),
+                        TrackOption(
+                            key = "s_outro",
+                            title = texts.get(StringsR.string.player_skip_outro_short),
+                            detail = if (skipCfg.outroSec > 0) "-%d:%02d".format(java.util.Locale.US, skipCfg.outroSec / 60, skipCfg.outroSec % 60) else "",
+                            selected = skipCfg.outroSec > 0,
+                            onSelect = {
+                                val remain = ((p.duration - p.currentPosition) / 1000).toInt().coerceAtLeast(0)
+                                viewModel.setOutroPoint(remain)
+                                skipOpen = false
+                            },
+                        ),
+                    )
+                }
+                SingleColumnSheet(
+                    title = localizedStringResource(StringsR.string.player_skip_intro_short) + "/" +
+                        localizedStringResource(StringsR.string.player_skip_outro_short),
+                    options = skipOptions,
+                    initialFocusIndex = 0,
+                    showCloseButton = showTouchControls,
+                    onDismiss = { skipOpen = false },
+                )
+            }
+        }
+
+        if (speedOpen && state == PlayerUiState.Playing) {
+            val speedValues = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
+            val speedOptions = remember(playbackSpeed) {
+                speedValues.map { sp ->
+                    val label = if (sp == 1f) {
+                        if (com.shieldstream.tv.model.Lang.current == com.shieldstream.tv.model.AppLanguage.ES) "1x (Normal)" else "1x (正常)"
+                    } else {
+                        "${sp.toString().removeSuffix(".0")}x"
+                    }
+                    TrackOption(
+                        key = "spd_$sp",
+                        title = label,
+                        detail = "",
+                        selected = kotlin.math.abs(playbackSpeed - sp) < 0.01f,
+                        onSelect = {
+                            speedOpen = false
+                            viewModel.setPlaybackSpeed(sp)
+                        },
+                    )
+                }
+            }
+            val currentIdx = speedValues.indexOfFirst { kotlin.math.abs(playbackSpeed - it) < 0.01f }.coerceAtLeast(0)
+            SingleColumnSheet(
+                title = localizedStringResource(StringsR.string.player_speed),
+                options = speedOptions,
+                initialFocusIndex = currentIdx,
+                showCloseButton = showTouchControls,
+                onDismiss = { speedOpen = false },
+            )
         }
 
         if (episodesOpen && state == PlayerUiState.Playing) {
@@ -604,26 +837,40 @@ fun PlayerScreen(
                     episodes = pickerEpisodes,
                     loading = pickerLoading,
                     progressMap = episodeProgress,
+                    showCloseButton = showTouchControls,
                     onSelectSeason = viewModel::selectPickerSeason,
                     onSelectEpisode = { ep ->
                         episodesOpen = false
                         viewModel.switchToEpisode(ep.season, ep.number)
                     },
+                    onDismiss = { episodesOpen = false },
                 )
             }
         }
 
-        val pillBottom by animateDpAsState(if (controlsVisible) 116.dp else 48.dp, label = "pillBottom")
+        val pillBottom by animateDpAsState(if (controlsVisible) 150.dp else 48.dp, label = "pillBottom")
         val pillModifier = Modifier.align(Alignment.BottomEnd).padding(end = 48.dp, bottom = pillBottom)
-        if (state == PlayerUiState.Playing && !tracksOpen && !episodesOpen) {
+        if (state == PlayerUiState.Playing && !tracksOpen && !episodesOpen && !sourcesOpen && !skipOpen && !speedOpen) {
             (nextUp as? NextUpUiState.Showing)?.let { next ->
                 val target = if (next.secondsLeft <= NEXT_FILL_SECONDS) 1f - next.secondsLeft / NEXT_FILL_SECONDS.toFloat() else 0f
                 val fill by animateFloatAsState(target, animationSpec = tween(500, easing = LinearEasing), label = "nextFill")
-                PlayerPill(localizedStringResource(StringsR.string.player_next_episode), AppIcons.SkipNext, fill, pillModifier)
+                PlayerPill(
+                    text = localizedStringResource(StringsR.string.player_next_episode),
+                    icon = AppIcons.SkipNext,
+                    fill = fill,
+                    modifier = pillModifier,
+                    onClick = { viewModel.playNextNow() },
+                )
             }
             if (skipVisible) {
                 (skipPrompt as? SkipPromptUiState.Showing)?.let { skip ->
-                    PlayerPill(skip.label, AppIcons.FastForward, null, pillModifier)
+                    PlayerPill(
+                        text = skip.label,
+                        icon = AppIcons.FastForward,
+                        fill = null,
+                        modifier = pillModifier,
+                        onClick = { viewModel.skipSegment() },
+                    )
                 }
             }
         }
@@ -640,22 +887,53 @@ private const val NEXT_FILL_SECONDS = 10
 private const val SKIP_VISIBLE_MS = 10_000L
 
 @Composable
-private fun PlayerPill(text: String, icon: ImageVector, fill: Float?, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(50)
+private fun PlayerPill(
+    text: String,
+    icon: ImageVector,
+    fill: Float?,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+) {
+    val isSkipButton = fill == null
+    val shape = RoundedCornerShape(if (isSkipButton) 4.dp else 50.dp)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .clip(shape)
-            .background(Color.Black.copy(alpha = 0.62f))
+            .background(if (isSkipButton) Color.White.copy(alpha = 0.95f) else Color.Black.copy(alpha = 0.62f))
             .drawBehind {
                 if (fill != null && fill > 0f) drawRect(Color.White.copy(alpha = 0.28f), size = size.copy(width = size.width * fill))
             }
-            .border(1.5.dp, Color.White.copy(alpha = 0.9f), shape)
-            .padding(start = 14.dp, end = 18.dp, top = 8.dp, bottom = 8.dp),
+            .then(if (isSkipButton) Modifier else Modifier.border(1.5.dp, Color.White.copy(alpha = 0.9f), shape))
+            .then(
+                if (onClick != null) {
+                    Modifier
+                        .focusProperties { canFocus = false }
+                        .clickable(interactionSource = null, indication = null, onClick = onClick)
+                } else {
+                    Modifier
+                },
+            )
+            .padding(
+                start = if (isSkipButton) 22.dp else 14.dp,
+                end = if (isSkipButton) 22.dp else 18.dp,
+                top = if (isSkipButton) 10.dp else 8.dp,
+                bottom = if (isSkipButton) 10.dp else 8.dp,
+            ),
     ) {
-        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
-        Spacer(Modifier.width(8.dp))
-        Text(text, color = Color.White, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+        if (!isSkipButton) {
+            Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(
+            text = text,
+            color = if (isSkipButton) Color.Black else Color.White,
+            style = if (isSkipButton) {
+                MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+            } else {
+                MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+            },
+        )
     }
 }
 
@@ -709,8 +987,27 @@ private fun ControlsOverlay(
     thumbs: SeekThumbnails?,
     thumbnailsEnabled: Boolean,
     hasEpisodes: Boolean = false,
+    hasSources: Boolean = false,
+    activeSourceLabel: String? = null,
+    playbackSpeed: Float = 1f,
+    hasNextEpisode: Boolean = false,
+    showTouchControls: Boolean = true,
+    bottomBarRequester: FocusRequester = remember { FocusRequester() },
+    onActionRowFocusChanged: (Boolean) -> Unit = {},
+    onReturnFocusToPlayer: () -> Unit = {},
+    onBack: () -> Unit = {},
+    onTogglePlayPause: () -> Unit = {},
+    onSeekTo: (Long) -> Unit = {},
+    onOpenEpisodes: () -> Unit = {},
+    onOpenSources: () -> Unit = {},
+    onOpenSkip: () -> Unit = {},
+    onOpenTracks: () -> Unit = {},
+    onOpenSpeed: () -> Unit = {},
+    onPlayNext: () -> Unit = {},
+    onInteraction: () -> Unit = {},
 ) {
-    val shownMs = scrubMs ?: playback.positionMs
+    var dragMs by remember { mutableStateOf<Long?>(null) }
+    val shownMs = dragMs ?: scrubMs ?: playback.positionMs
     Box(Modifier.fillMaxSize()) {
         Box(
             Modifier
@@ -718,67 +1015,456 @@ private fun ControlsOverlay(
                 .height(150.dp)
                 .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.85f), Color.Transparent))),
         )
-        Column(
-            Modifier.align(Alignment.TopStart).padding(start = 48.dp, top = 28.dp, end = 48.dp),
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .fillMaxWidth()
+                .padding(start = if (showTouchControls) 36.dp else 48.dp, top = if (showTouchControls) 24.dp else 28.dp, end = 48.dp),
         ) {
-            Text(
-                text = title,
-                color = Color.White,
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            videoInfo?.let {
-                Spacer(Modifier.height(8.dp))
-                PlaybackMediaBadges(it)
+            if (showTouchControls) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.12f))
+                        .focusProperties { canFocus = false }
+                        .clickable(interactionSource = null, indication = null, onClick = onBack),
+                ) {
+                    Icon(
+                        imageVector = LineIcons.Close,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                Spacer(Modifier.width(14.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                videoInfo?.let {
+                    Spacer(Modifier.height(8.dp))
+                    PlaybackMediaBadges(it)
+                }
             }
         }
 
+        if (showTouchControls && scrubMs == null && dragMs == null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(36.dp),
+                modifier = Modifier.align(Alignment.Center),
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .focusProperties { canFocus = false }
+                        .clickable(interactionSource = null, indication = null) {
+                            onSeekTo((playback.positionMs - 10_000L).coerceAtLeast(0L))
+                        },
+                ) {
+                    Text(
+                        text = "-10s",
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    )
+                }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .border(1.5.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+                        .focusProperties { canFocus = false }
+                        .clickable(interactionSource = null, indication = null, onClick = onTogglePlayPause),
+                ) {
+                    Icon(
+                        imageVector = if (playback.isPlaying) AppIcons.Pause else AppIcons.Play,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(34.dp),
+                    )
+                }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .focusProperties { canFocus = false }
+                        .clickable(interactionSource = null, indication = null) {
+                            onSeekTo(playback.positionMs + 10_000L)
+                        },
+                ) {
+                    Text(
+                        text = "+10s",
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    )
+                }
+            }
+        }
         Column(
             Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.9f))))
-                .padding(start = 48.dp, end = 48.dp, top = 60.dp, bottom = 32.dp),
+                .padding(start = 48.dp, end = 48.dp, top = 60.dp, bottom = 28.dp),
         ) {
             if (scrubMs != null) {
                 SeekThumbnailStrip(thumbs = thumbs, targetMs = scrubMs, durationMs = playback.durationMs)
                 Spacer(Modifier.height(18.dp))
             }
-            SeekBar(playback, shownMs)
-            Spacer(Modifier.height(14.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = if (playback.isPlaying) AppIcons.Pause else AppIcons.Play,
-                    contentDescription = if (playback.isPlaying) localizedStringResource(StringsR.string.player_pause) else localizedStringResource(StringsR.string.player_play),
-                    tint = Color.White,
-                    modifier = Modifier.size(34.dp),
-                )
-                Spacer(Modifier.width(16.dp))
-                Text(
-                    text = formatTime(shownMs),
-                    color = Color.White,
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                Spacer(Modifier.weight(1f))
-                Text(
-                    text = when {
-                        scrubMs != null -> localizedStringResource(StringsR.string.player_ok_jump_here_back_return)
-                        hasEpisodes && thumbnailsEnabled -> localizedStringResource(StringsR.string.player_ok_pause_seek_episodes_tracks)
-                        hasEpisodes -> localizedStringResource(StringsR.string.player_ok_pause_10_s_episodes_tracks)
-                        thumbnailsEnabled -> localizedStringResource(StringsR.string.player_ok_pause_seek_audio_subtitles)
-                        else -> localizedStringResource(StringsR.string.player_ok_pause_10_s_audio_subtitles)
-                    },
-                    color = Color.White.copy(alpha = 0.5f),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Spacer(Modifier.width(24.dp))
-                Text(
-                    text = if (playback.durationMs > 0) "-" + formatTime(playback.durationMs - shownMs) else "",
-                    color = Color.White,
-                    style = MaterialTheme.typography.titleMedium,
-                )
+            if (!showTouchControls && !playback.isPlaying && scrubMs == null && dragMs == null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(bottom = 14.dp),
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.14f)),
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Play,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                    Text(
+                        text = if (com.shieldstream.tv.model.Lang.current == com.shieldstream.tv.model.AppLanguage.ES) {
+                            "Pulsa OK para reproducir / pausar"
+                        } else {
+                            "按 OK 键播放 / 暂停"
+                        },
+                        color = Color.White.copy(alpha = 0.78f),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
             }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                if (scrubMs != null || dragMs != null) {
+                    Text(
+                        text = formatTime(shownMs),
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Spacer(Modifier.width(16.dp))
+                }
+                Box(Modifier.weight(1f)) {
+                    SeekBar(
+                        playback = playback,
+                        positionMs = shownMs,
+                        onDragPosition = { dragMs = it },
+                        onSeekTo = onSeekTo,
+                        onInteraction = onInteraction,
+                    )
+                }
+                if (playback.durationMs > 0) {
+                    Spacer(Modifier.width(16.dp))
+                    Text(
+                        text = "-" + formatTime((playback.durationMs - shownMs).coerceAtLeast(0L)),
+                        color = Color.White.copy(alpha = 0.90f),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            if (scrubMs == null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { onActionRowFocusChanged(it.hasFocus) },
+                ) {
+                    var firstAssigned = false
+                    fun firstMod(): Modifier = if (!firstAssigned) {
+                        firstAssigned = true
+                        Modifier.focusRequester(bottomBarRequester)
+                    } else {
+                        Modifier
+                    }
+                    if (hasNextEpisode) {
+                        NetflixActionPill(
+                            text = localizedStringResource(StringsR.string.player_next_episode),
+                            icon = NetflixNextIcon,
+                            onClick = onPlayNext,
+                            onFocused = onInteraction,
+                            onReturnUp = onReturnFocusToPlayer,
+                            modifier = firstMod(),
+                        )
+                    }
+                    if (hasEpisodes) {
+                        NetflixActionPill(
+                            text = localizedStringResource(StringsR.string.player_episodes),
+                            icon = NetflixEpisodesIcon,
+                            onClick = onOpenEpisodes,
+                            onFocused = onInteraction,
+                            onReturnUp = onReturnFocusToPlayer,
+                            modifier = firstMod(),
+                        )
+                    }
+                    if (hasSources) {
+                        val sourceText = if (!activeSourceLabel.isNullOrBlank()) {
+                            "${localizedStringResource(StringsR.string.details_sources)} ($activeSourceLabel)"
+                        } else {
+                            localizedStringResource(StringsR.string.details_sources)
+                        }
+                        NetflixActionPill(
+                            text = sourceText,
+                            icon = NetflixSourcesIcon,
+                            onClick = onOpenSources,
+                            onFocused = onInteraction,
+                            onReturnUp = onReturnFocusToPlayer,
+                            modifier = firstMod(),
+                        )
+                    }
+                    NetflixActionPill(
+                        text = localizedStringResource(StringsR.string.player_skip_intro_short) + "/" +
+                            localizedStringResource(StringsR.string.player_skip_outro_short),
+                        icon = NetflixSkipIcon,
+                        onClick = onOpenSkip,
+                        onFocused = onInteraction,
+                        onReturnUp = onReturnFocusToPlayer,
+                        modifier = firstMod(),
+                    )
+                    NetflixActionPill(
+                        text = localizedStringResource(StringsR.string.player_audio) + "/" +
+                            localizedStringResource(StringsR.string.player_subtitles),
+                        icon = NetflixSubsIcon,
+                        onClick = onOpenTracks,
+                        onFocused = onInteraction,
+                        onReturnUp = onReturnFocusToPlayer,
+                        modifier = firstMod(),
+                    )
+                    val speedText = if (playbackSpeed == 1f) {
+                        "${localizedStringResource(StringsR.string.player_speed)} (1x)"
+                    } else {
+                        "${localizedStringResource(StringsR.string.player_speed)} (${playbackSpeed.toString().removeSuffix(".0")}x)"
+                    }
+                    NetflixActionPill(
+                        text = speedText,
+                        icon = NetflixSpeedIcon,
+                        onClick = onOpenSpeed,
+                        onFocused = onInteraction,
+                        onReturnUp = onReturnFocusToPlayer,
+                        modifier = firstMod(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NetflixActionPill(
+    text: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    onFocused: () -> Unit,
+    onReturnUp: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(6.dp)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .clip(shape)
+            .background(if (focused) Color.White else Color.Transparent)
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) onFocused()
+            }
+            .onPreviewKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp) {
+                    onReturnUp()
+                    true
+                } else {
+                    false
+                }
+            }
+            .tvClickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (focused) Color.Black else Color.White.copy(alpha = 0.88f),
+            modifier = Modifier.size(18.dp),
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = text,
+            color = if (focused) Color.Black else Color.White.copy(alpha = 0.92f),
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
+            ),
+            maxLines = 1,
+        )
+    }
+}
+
+private fun netflixStrokeIcon(
+    name: String,
+    build: ImageVector.Builder.() -> Unit,
+): ImageVector = ImageVector.Builder(
+    name = name,
+    defaultWidth = 24.dp,
+    defaultHeight = 24.dp,
+    viewportWidth = 24f,
+    viewportHeight = 24f,
+).apply(build).build()
+
+private val NetflixNextIcon: ImageVector by lazy {
+    netflixStrokeIcon("NetflixNext") {
+        path(fill = SolidColor(Color.White)) {
+            moveTo(5f, 4f)
+            lineTo(15f, 12f)
+            lineTo(5f, 20f)
+            close()
+        }
+        path(
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 1.9f,
+            strokeLineCap = StrokeCap.Round,
+        ) {
+            moveTo(19f, 5f)
+            lineTo(19f, 19f)
+        }
+    }
+}
+
+private val NetflixEpisodesIcon: ImageVector by lazy {
+    netflixStrokeIcon("NetflixEpisodes") {
+        path(
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 1.75f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(5f, 7f)
+            lineTo(15f, 7f)
+            quadTo(17f, 7f, 17f, 9f)
+            lineTo(17f, 17f)
+            quadTo(17f, 19f, 15f, 19f)
+            lineTo(5f, 19f)
+            quadTo(3f, 19f, 3f, 17f)
+            lineTo(3f, 9f)
+            quadTo(3f, 7f, 5f, 7f)
+            close()
+            moveTo(7f, 4f)
+            lineTo(19f, 4f)
+            quadTo(21f, 4f, 21f, 6f)
+            lineTo(21f, 16f)
+        }
+    }
+}
+
+private val NetflixSourcesIcon: ImageVector by lazy {
+    netflixStrokeIcon("NetflixSources") {
+        path(
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 1.75f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(5f, 6f)
+            curveTo(5f, 4.45f, 8.13f, 3.2f, 12f, 3.2f)
+            curveTo(15.87f, 3.2f, 19f, 4.45f, 19f, 6f)
+            curveTo(19f, 7.55f, 15.87f, 8.8f, 12f, 8.8f)
+            curveTo(8.13f, 8.8f, 5f, 7.55f, 5f, 6f)
+            close()
+            moveTo(5f, 6f)
+            lineTo(5f, 18f)
+            curveTo(5f, 19.55f, 8.13f, 20.8f, 12f, 20.8f)
+            curveTo(15.87f, 20.8f, 19f, 19.55f, 19f, 18f)
+            lineTo(19f, 6f)
+            moveTo(5f, 12f)
+            curveTo(5f, 13.55f, 8.13f, 14.8f, 12f, 14.8f)
+            curveTo(15.87f, 14.8f, 19f, 13.55f, 19f, 12f)
+        }
+    }
+}
+
+private val NetflixSkipIcon: ImageVector by lazy {
+    netflixStrokeIcon("NetflixSkip") {
+        path(
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 1.75f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(4f, 7f)
+            lineTo(14f, 7f)
+            arcTo(4f, 4f, 0f, isMoreThanHalf = false, isPositiveArc = true, 14f, 15f)
+            lineTo(9f, 15f)
+            moveTo(12f, 12f)
+            lineTo(9f, 15f)
+            lineTo(12f, 18f)
+            moveTo(20f, 6f)
+            lineTo(20f, 18f)
+        }
+    }
+}
+
+private val NetflixSubsIcon: ImageVector by lazy {
+    netflixStrokeIcon("NetflixSubs") {
+        path(
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 1.75f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(5f, 3f)
+            lineTo(19f, 3f)
+            quadTo(21f, 3f, 21f, 5f)
+            lineTo(21f, 15f)
+            quadTo(21f, 17f, 19f, 17f)
+            lineTo(8f, 17f)
+            lineTo(3f, 21f)
+            lineTo(3f, 5f)
+            quadTo(3f, 3f, 5f, 3f)
+            close()
+            moveTo(8f, 9f)
+            lineTo(16f, 9f)
+            moveTo(8f, 13f)
+            lineTo(13f, 13f)
+        }
+    }
+}
+
+private val NetflixSpeedIcon: ImageVector by lazy {
+    netflixStrokeIcon("NetflixSpeed") {
+        path(
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 1.75f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(12f, 14f)
+            lineTo(16f, 10f)
+            moveTo(3.34f, 17f)
+            arcTo(10f, 10f, 0f, isMoreThanHalf = true, isPositiveArc = true, 20.66f, 17f)
         }
     }
 }
@@ -791,20 +1477,80 @@ internal fun seekFraction(ms: Long, durationMs: Long): Float? =
     if (durationMs > 0) (ms.toFloat() / durationMs).coerceIn(0f, 1f) else null
 
 @Composable
-private fun SeekBar(playback: PlaybackState, positionMs: Long) {
+private fun SeekBar(
+    playback: PlaybackState,
+    positionMs: Long,
+    onDragPosition: (Long?) -> Unit = {},
+    onSeekTo: (Long) -> Unit = {},
+    onInteraction: () -> Unit = {},
+) {
     val played = seekFraction(positionMs, playback.durationMs)
     val buffered = seekFraction(playback.bufferedMs, playback.durationMs)
-    BoxWithConstraints(Modifier.fillMaxWidth().height(14.dp), contentAlignment = Alignment.CenterStart) {
+    val currentDuration by rememberUpdatedState(playback.durationMs)
+    val currentOnDragPosition by rememberUpdatedState(onDragPosition)
+    val currentOnSeekTo by rememberUpdatedState(onSeekTo)
+    val currentOnInteraction by rememberUpdatedState(onInteraction)
+    var lastDraggedMs by remember { mutableStateOf<Long?>(null) }
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(32.dp)
+            .pointerInput(Unit) {
+                detectTapGestures { offset ->
+                    val duration = currentDuration
+                    if (duration > 0 && size.width > 0) {
+                        val fraction = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                        currentOnSeekTo((duration * fraction).toLong())
+                        currentOnInteraction()
+                    }
+                }
+            }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        val duration = currentDuration
+                        if (duration > 0 && size.width > 0) {
+                            val fraction = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                            val ms = (duration * fraction).toLong()
+                            lastDraggedMs = ms
+                            currentOnDragPosition(ms)
+                            currentOnInteraction()
+                        }
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        val duration = currentDuration
+                        if (duration > 0 && size.width > 0) {
+                            val fraction = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                            val ms = (duration * fraction).toLong()
+                            lastDraggedMs = ms
+                            currentOnDragPosition(ms)
+                            currentOnInteraction()
+                        }
+                    },
+                    onDragEnd = {
+                        lastDraggedMs?.let { currentOnSeekTo(it) }
+                        lastDraggedMs = null
+                        currentOnDragPosition(null)
+                    },
+                    onDragCancel = {
+                        lastDraggedMs = null
+                        currentOnDragPosition(null)
+                    },
+                )
+            },
+        contentAlignment = Alignment.CenterStart,
+    ) {
         Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.25f)))
         if (played != null && buffered != null) {
             Box(Modifier.fillMaxWidth(buffered).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.45f)))
-            Box(Modifier.fillMaxWidth(played).height(4.dp).clip(RoundedCornerShape(2.dp)).background(AppColors.Accent))
+            Box(Modifier.fillMaxWidth(played).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFFE50914)))
             Box(
                 Modifier
                     .offset(x = maxWidth * played - 7.dp)
                     .size(14.dp)
                     .clip(CircleShape)
-                    .background(AppColors.Accent),
+                    .background(Color(0xFFE50914)),
             )
         }
     }

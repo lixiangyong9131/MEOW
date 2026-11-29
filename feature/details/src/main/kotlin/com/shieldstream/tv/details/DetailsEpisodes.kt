@@ -321,13 +321,13 @@ private fun EpisodeCard(
     val watched = progress?.isWatched == true
     Box(
         modifier
-            .width(120.dp)
+            .width(84.dp)
+            .height(62.dp)
             .zIndex(if (focused) 1f else 0f)
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(shape)
             .background(if (selected || focused) Color(0xFF2E2E34) else Color(0xFF1C1C20))
             .then(if (focused) Modifier.border(2.dp, Color.White, shape) else Modifier)
-            .padding(vertical = 20.dp, horizontal = 12.dp)
             .onFocusChanged {
                 focused = it.isFocused
                 if (it.isFocused) onFocused()
@@ -335,34 +335,36 @@ private fun EpisodeCard(
             .then(if (enabled) Modifier.tvClickable(onLongClick = onLongClick, onClick = onClick) else Modifier.tvClickable(enabled = false) {}),
         contentAlignment = Alignment.Center,
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                text = "${episode.number}",
-                color = if (watched) Green else if (selected || focused) Color.White else Color.White.copy(alpha = 0.85f),
-                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-            )
-            Spacer(Modifier.height(4.dp))
-            if (watched) {
+        if (loading) {
+            CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+        } else {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+                modifier = Modifier.padding(horizontal = 8.dp),
+            ) {
                 Text(
-                    text = "✓ 已看",
-                    color = Green,
-                    style = MaterialTheme.typography.labelSmall,
+                    text = "${episode.number}",
+                    color = if (watched) Green else if (selected || focused) Color.White else Color.White.copy(alpha = 0.88f),
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                 )
-            } else if (progress != null && progress.fraction > 0.01f) {
+                if (watched) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "✓ 已看",
+                        color = Green,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+            }
+            if (progress != null && !watched && progress.fraction > 0.01f) {
                 WatchBar(
                     fraction = progress.fraction,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
                 )
-            } else {
-                Text(
-                    text = "第${episode.number}集",
-                    color = Grey,
-                    style = MaterialTheme.typography.labelSmall,
-                )
-            }
-            if (loading) {
-                Spacer(Modifier.height(6.dp))
-                CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
             }
         }
     }

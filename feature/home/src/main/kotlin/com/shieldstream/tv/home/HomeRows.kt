@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -50,13 +51,18 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -74,6 +80,7 @@ import com.shieldstream.tv.ui.component.ContinueCard
 import com.shieldstream.tv.ui.component.LineIcons
 import com.shieldstream.tv.ui.component.NewEpisodeCard
 import com.shieldstream.tv.ui.component.CatalogPosterCard
+import com.shieldstream.tv.ui.component.ProvideMinimalScroll
 import com.shieldstream.tv.ui.component.ProvidePivotScroll
 import com.shieldstream.tv.ui.component.RailDestination
 import com.shieldstream.tv.ui.component.Top10Card
@@ -212,6 +219,16 @@ internal fun RowsBrowser(
         }
     }
     val listState = rememberLazyListState()
+    val inputModeManager = LocalInputModeManager.current
+    val focusManager = LocalFocusManager.current
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress }
+            .collectLatest { scrolling ->
+                if (scrolling && inputModeManager.inputMode == InputMode.Touch) {
+                    focusManager.clearFocus()
+                }
+            }
+    }
     val scope = rememberCoroutineScope()
     val rowHandles = remember { HashMap<String, RowFocusHandle>() }
     val verticalState = remember { VerticalFocusState() }
@@ -444,7 +461,40 @@ internal fun RowsBrowser(
                 HeroBackdropSlot(heroState)
             }
         }
-        Column(Modifier.fillMaxSize()) {
+        val railFadeStart by androidx.compose.animation.core.animateDpAsState(
+            targetValue = if (railFocused) 172.dp else 48.dp,
+            animationSpec = androidx.compose.animation.core.tween(180),
+            label = "railFadeStart",
+        )
+        val railFadeEnd by androidx.compose.animation.core.animateDpAsState(
+            targetValue = if (railFocused) 288.dp else 120.dp,
+            animationSpec = androidx.compose.animation.core.tween(180),
+            label = "railFadeEnd",
+        )
+        Column(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                .drawWithContent {
+                    drawContent()
+                    if (size.width > 0f) {
+                        val s = (railFadeStart.toPx() / size.width).coerceIn(0f, 1f)
+                        val e = (railFadeEnd.toPx() / size.width).coerceIn(s, 1f)
+                        val span = (e - s).coerceAtLeast(0.001f)
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                0f to Color.Transparent,
+                                s to Color.Transparent,
+                                (s + span * 0.25f) to Color.Black.copy(alpha = 0.14f),
+                                (s + span * 0.55f) to Color.Black.copy(alpha = 0.48f),
+                                (s + span * 0.82f) to Color.Black.copy(alpha = 0.84f),
+                                e to Color.Black,
+                            ),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    }
+                },
+        ) {
             topBar(
                 Modifier.onPreviewKeyEvent { event ->
                     if (topBarFocused && event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown && rows.isNotEmpty()) {
@@ -518,6 +568,15 @@ internal fun RowsBrowser(
                             } else {
                                 (savedRowSlots[storageKey] ?: 0).coerceIn(0, row.items.lastIndex.coerceAtLeast(0))
                             }
+                            val recordCardPosition: (Int) -> Unit = { virtual ->
+                                verticalState.currentRowIndex = rowIndex
+                                savedRowSlots[storageKey] = virtual
+                                val key = keyOf(row, virtual)
+                                savedFocus.value = key
+                                restoreKey = key
+                                focusedSection = entry.section
+                                onActiveSectionChange(entry.section)
+                            }
                             val syncAndClick: (CatalogItem) -> Unit = { clicked ->
                                 syncRestoreKey()
                                 onItemClick(clicked)
@@ -578,6 +637,10 @@ internal fun RowsBrowser(
                                     onEnterImmersive()
                                 },
                                 onItemClick = syncAndClick,
+                                onCardInteracted = recordCardPosition,
+                                onTouchScroll = { firstIndex ->
+                                    savedRowSlots[storageKey] = firstIndex
+                                },
                                 onNewEpisodeClick = syncAndNewEp,
                                 onContinueClick = syncAndContinue,
                                 onUpNextClick = syncAndUpNext,
@@ -822,6 +885,8 @@ private fun CatalogRowView(
     onLoadMore: ((String) -> Unit)? = null,
     onFocused: (Int) -> Unit,
     onItemClick: (CatalogItem) -> Unit,
+    onCardInteracted: (Int) -> Unit = {},
+    onTouchScroll: (Int) -> Unit = {},
     onNewEpisodeClick: ((CatalogItem, Episode) -> Unit)?,
     onContinueClick: ((CatalogItem, ContinueInfo) -> Unit)?,
     onUpNextClick: ((CatalogItem, Episode) -> Unit)?,
@@ -882,9 +947,27 @@ private fun CatalogRowView(
             }
         }
         val expandable = onLoadMore != null && row.style == RowStyle.POSTER
+        val inputModeManager = LocalInputModeManager.current
+        val focusManager = LocalFocusManager.current
+        val isTouchMode = inputModeManager.inputMode == InputMode.Touch
+        val provideRowScroll: @Composable (@Composable () -> Unit) -> Unit = { content ->
+            if (isTouchMode) ProvideMinimalScroll(content = content) else ProvidePivotScroll(leading = startPadding + 6.dp, content = content)
+        }
         key(loops) {
-            ProvidePivotScroll(leading = startPadding + 6.dp) {
+            provideRowScroll {
                 val rowState = rememberLoopingRowState(if (loops) row.items.size else 0, initialIndex = initialSlot)
+                LaunchedEffect(rowState) {
+                    snapshotFlow { rowState.isScrollInProgress }
+                        .collectLatest { scrolling ->
+                            if (inputModeManager.inputMode == InputMode.Touch) {
+                                if (scrolling) {
+                                    focusManager.clearFocus()
+                                } else {
+                                    onTouchScroll(rowState.firstVisibleItemIndex)
+                                }
+                            }
+                        }
+                }
                 val tracker = remember { RowFocusTracker() }
                 val slotRequesters = remember { HashMap<Int, FocusRequester>() }
                 val rowScope = rememberCoroutineScope()
@@ -1146,10 +1229,28 @@ private fun CatalogRowView(
                                     if (parkingActive) parkingActive = false
                                     onFocused(virtual)
                                 },
-                                onItemClick = onItemClick,
-                                onNewEpisodeClick = onNewEpisodeClick,
-                                onContinueClick = onContinueClick,
-                                onUpNextClick = onUpNextClick,
+                                onItemClick = { clicked ->
+                                    onCardInteracted(virtual)
+                                    onItemClick(clicked)
+                                },
+                                onNewEpisodeClick = onNewEpisodeClick?.let { fn ->
+                                    { clicked, ep ->
+                                        onCardInteracted(virtual)
+                                        fn(clicked, ep)
+                                    }
+                                },
+                                onContinueClick = onContinueClick?.let { fn ->
+                                    { clicked, info ->
+                                        onCardInteracted(virtual)
+                                        fn(clicked, info)
+                                    }
+                                },
+                                onUpNextClick = onUpNextClick?.let { fn ->
+                                    { clicked, ep ->
+                                        onCardInteracted(virtual)
+                                        fn(clicked, ep)
+                                    }
+                                },
                                 onContinueMenu = { onContinueMenu(virtual, item) },
                                 onMyListMenu = { onMyListMenu(virtual, item) },
                                 onUpNextMenu = { episode -> onUpNextMenu(virtual, item, episode) },
@@ -1205,10 +1306,28 @@ private fun CatalogRowView(
                                         onLoadMore?.invoke(row.id)
                                     }
                                 },
-                                onItemClick = onItemClick,
-                                onNewEpisodeClick = onNewEpisodeClick,
-                                onContinueClick = onContinueClick,
-                                onUpNextClick = onUpNextClick,
+                                onItemClick = { clicked ->
+                                    onCardInteracted(index)
+                                    onItemClick(clicked)
+                                },
+                                onNewEpisodeClick = onNewEpisodeClick?.let { fn ->
+                                    { clicked, ep ->
+                                        onCardInteracted(index)
+                                        fn(clicked, ep)
+                                    }
+                                },
+                                onContinueClick = onContinueClick?.let { fn ->
+                                    { clicked, info ->
+                                        onCardInteracted(index)
+                                        fn(clicked, info)
+                                    }
+                                },
+                                onUpNextClick = onUpNextClick?.let { fn ->
+                                    { clicked, ep ->
+                                        onCardInteracted(index)
+                                        fn(clicked, ep)
+                                    }
+                                },
                                 onContinueMenu = { onContinueMenu(index, item) },
                                 onMyListMenu = { onMyListMenu(index, item) },
                                 onUpNextMenu = { episode -> onUpNextMenu(index, item, episode) },

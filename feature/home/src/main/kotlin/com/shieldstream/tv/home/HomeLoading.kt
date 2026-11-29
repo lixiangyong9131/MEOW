@@ -105,7 +105,7 @@ internal fun HomeSkeleton(
                 Modifier
                     .fillMaxWidth()
                     .height(172.dp)
-                    .padding(start = ContentStart, top = 8.dp, end = 320.dp),
+                    .padding(start = 84.dp, top = 8.dp, end = 320.dp),
                 verticalArrangement = Arrangement.Bottom,
             ) {
                 if (hasHeader) {
@@ -124,14 +124,14 @@ internal fun HomeSkeleton(
                 repeat(2) { rowIdx ->
                     Box(
                         Modifier
-                            .padding(start = ContentStart, top = 4.dp)
+                            .padding(start = 84.dp, top = 4.dp)
                             .width(if (rowIdx == 0) 140.dp else 170.dp)
                             .height(20.dp)
                             .background(SkeletonTitleColor, AppShapes.Badge),
                     )
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.padding(horizontal = ContentStart, vertical = 14.dp),
+                        modifier = Modifier.padding(start = 84.dp, end = ContentStart, top = 14.dp, bottom = 14.dp),
                     ) {
                         repeat(7) {
                             Box(

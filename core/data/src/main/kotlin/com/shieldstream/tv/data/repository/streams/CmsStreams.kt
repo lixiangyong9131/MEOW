@@ -141,6 +141,7 @@ class CmsStreams @Inject constructor(
     private val titleBundleLocks = ConcurrentHashMap<String, Mutex>()
     private val siteDetailCache = ConcurrentHashMap<String, CachedSiteDetail>()
     private val siteDetailLocks = ConcurrentHashMap<String, Mutex>()
+    private val creditsCache = ConcurrentHashMap<String, List<String>>()
     private val siteCooldownUntil = ConcurrentHashMap<String, Long>()
     @Volatile
     private var initialPool: InitialPool? = null
@@ -239,29 +240,41 @@ class CmsStreams @Inject constructor(
         if (query.isBlank()) return emptyList()
         val searchUrls = searchSources()
         if (searchUrls.isEmpty()) return emptyList()
-        // Modified build: query all search sources in parallel and merge. The old
-        // "first source with hits wins" loop meant 如意 (best Chinese substring matching,
-        // 211 rows for "谷") was never reached because 非凡 answered first with fewer rows.
-        val perSource = withContext(Dispatchers.IO) {
-            searchUrls.map { base ->
-                async {
-                    val body = (getForSite(base, "$base?ac=vod&wd=" + URLEncoder.encode(query, "UTF-8")) as? SiteResponse.Ok)?.body
-                    val rows = parseList(body) ?: return@async emptyList()
-                    rows.map { r ->
-                        Hit(
-                            title = str(r, "vod_name"),
-                            id = str(r, "vod_id"),
-                            type = str(r, "type_name"),
-                            remarks = str(r, "vod_remarks"),
-                        )
-                    }.filter { it.title.isNotBlank() }
-                }
-            }.awaitAll()
+        val trimmed = query.trim()
+        val encoded = URLEncoder.encode(trimmed, "UTF-8")
+
+        suspend fun fetchPage(base: String, page: Int): List<Hit> {
+            val url = if (page == 1) "$base?ac=vod&wd=$encoded" else "$base?ac=vod&wd=$encoded&pg=$page"
+            val body = (getForSite(base, url) as? SiteResponse.Ok)?.body
+            val rows = parseList(body) ?: return emptyList()
+            return rows.map { r ->
+                Hit(
+                    title = str(r, "vod_name"),
+                    id = str(r, "vod_id"),
+                    type = str(r, "type_name"),
+                    remarks = str(r, "vod_remarks"),
+                )
+            }.filter { it.title.isNotBlank() }
         }
-        // Keep source order (= reliability order) but drop duplicate titles.
+
+        // Modified build: query all search sources in parallel and merge. If page 1 has no exact
+        // title match (e.g. older classics pushed past page 1 by newer releases for "功夫"),
+        // probe pages 2..3 for sites that returned a full page.
         val out = LinkedHashMap<String, Hit>()
-        for (hits in perSource) {
-            for (h in hits) out.putIfAbsent(h.title, h)
+        var activeBases = searchUrls
+        for (page in 1..MAX_SEARCH_PAGES) {
+            if (activeBases.isEmpty()) break
+            val perSource = withContext(Dispatchers.IO) {
+                activeBases.map { base -> async { base to fetchPage(base, page) } }.awaitAll()
+            }
+            val nextBases = mutableListOf<String>()
+            for ((base, hits) in perSource) {
+                for (h in hits) out.putIfAbsent("${h.title}|${h.type}", h)
+                if (hits.size >= PAGE_CONTINUATION_THRESHOLD) nextBases += base
+            }
+            val hasExact = out.values.any { clean(it.title).equals(clean(trimmed), ignoreCase = true) }
+            if (hasExact) break
+            activeBases = nextBases
         }
         return out.values.toList()
     }
@@ -271,7 +284,16 @@ class CmsStreams @Inject constructor(
         val year: Int? = null,
         val isTv: Boolean? = null,
         val isAnime: Boolean? = null,
+        val cast: List<String> = emptyList(),
     )
+
+    /** Cache Douban actor/director names for [id] so detail-stage stream verification can reject wrong homonyms. */
+    fun rememberCredits(id: Int, isTv: Boolean, names: List<String>) {
+        val cleanNames = names.map { it.trim() }.filter { it.length >= 2 }.distinct().take(8)
+        if (cleanNames.isEmpty()) return
+        val typeKey = if (isTv) MediaType.TV.name else MediaType.MOVIE.name
+        creditsCache["$typeKey:$id"] = cleanNames
+    }
 
     /** Fetch the synopsis (vod_content) for a title from the CMS, plain text. */
     suspend fun getDescription(title: String, hint: MatchHint = MatchHint()): String =
@@ -331,31 +353,54 @@ class CmsStreams @Inject constructor(
         if (isSiteCoolingDown(base)) return null
         val queries = queryCandidates(rawTitle)
         if (queries.isEmpty()) return null
-        val cacheKey = "$base|${queries.first()}|${hint.year ?: ""}|${hint.isTv ?: ""}|${hint.isAnime ?: ""}"
+        val cacheKey = "$base|${queries.first()}|${hint.year ?: ""}|${hint.isTv ?: ""}|${hint.isAnime ?: ""}|${hint.cast.firstOrNull().orEmpty()}"
         siteDetailCache[cacheKey]?.takeIf { System.currentTimeMillis() - it.at < CACHE_TTL_MS }?.let { return it.detail }
         return siteDetailLocks.getOrPut(cacheKey) { Mutex() }.withLock {
             if (isSiteCoolingDown(base)) return@withLock null
             val now = System.currentTimeMillis()
             siteDetailCache[cacheKey]?.takeIf { now - it.at < CACHE_TTL_MS }?.let { return@withLock it.detail }
 
-            var bestMatch: JsonObject? = null
+            var candidates: List<JsonObject> = emptyList()
             for (q in queries) {
-                val resp = getForSite(base, "$base?ac=vod&wd=" + URLEncoder.encode(q, "UTF-8"))
-                if (resp !is SiteResponse.Ok) return@withLock null
-                val rows = parseList(resp.body) ?: continue
-                if (rows.isEmpty()) continue
-                val matched = pickBestMatch(rows, rawTitle, hint)
-                if (matched != null) {
-                    bestMatch = matched
-                    break
+                val encoded = URLEncoder.encode(q, "UTF-8")
+                val accumulated = mutableListOf<JsonObject>()
+                for (page in 1..MAX_SEARCH_PAGES) {
+                    val url = if (page == 1) "$base?ac=vod&wd=$encoded" else "$base?ac=vod&wd=$encoded&pg=$page"
+                    val resp = getForSite(base, url)
+                    if (resp !is SiteResponse.Ok) {
+                        if (page == 1) return@withLock null else break
+                    }
+                    val rows = parseList(resp.body) ?: break
+                    if (rows.isEmpty()) break
+                    accumulated += rows
+                    val topMatches = pickTopMatches(accumulated, rawTitle, hint, limit = DETAIL_CANDIDATE_LIMIT)
+                    val firstMatch = topMatches.firstOrNull()
+                    val matchedYear = firstMatch?.let {
+                        Regex("(19\\d{2}|20\\d{2})").find(str(it, "vod_year"))?.value?.toIntOrNull()
+                    }
+                    val yearSatisfied = hint.year == null || matchedYear == hint.year
+                    if (firstMatch != null && yearSatisfied) {
+                        candidates = topMatches
+                        break
+                    }
+                    if (rows.size < PAGE_CONTINUATION_THRESHOLD || page == MAX_SEARCH_PAGES) {
+                        candidates = topMatches
+                        break
+                    }
                 }
+                if (candidates.isNotEmpty()) break
             }
-            val cand = bestMatch ?: return@withLock null
-            val vid = str(cand, "vod_id")
-            val detailResp = getForSite(base, "$base?ac=detail&ids=" + URLEncoder.encode(vid, "UTF-8"))
+            if (candidates.isEmpty()) return@withLock null
+            val idsParam = candidates.mapNotNull { str(it, "vod_id").takeIf(String::isNotBlank) }.distinct().joinToString(",")
+            if (idsParam.isBlank()) return@withLock null
+            val detailResp = getForSite(base, "$base?ac=detail&ids=" + URLEncoder.encode(idsParam, "UTF-8"))
             if (detailResp !is SiteResponse.Ok) return@withLock null
-            val detailRows = parseList(detailResp.body)
-            val v = detailRows?.firstOrNull() ?: cand
+            val detailRows = parseList(detailResp.body).orEmpty()
+            val v = if (detailRows.isNotEmpty()) {
+                verifyDetailMatch(detailRows, candidates, hint)
+            } else {
+                candidates.first()
+            } ?: return@withLock null
             siteDetailCache[cacheKey] = CachedSiteDetail(now, v)
             v
         }
@@ -581,15 +626,21 @@ class CmsStreams @Inject constructor(
         rows: List<JsonObject>,
         rawTitle: String,
         hint: MatchHint = MatchHint(),
-    ): JsonObject? {
+    ): JsonObject? = pickTopMatches(rows, rawTitle, hint, limit = 1).firstOrNull()
+
+    internal fun pickTopMatches(
+        rows: List<JsonObject>,
+        rawTitle: String,
+        hint: MatchHint = MatchHint(),
+        limit: Int = DETAIL_CANDIDATE_LIMIT,
+    ): List<JsonObject> {
         val targetNorm = normalizeForMatch(rawTitle)
         val targetBase = normalizeForMatch(rawTitle.replace(Regex("(?:第[一二三四五六七八九十百\\d]+季|Season\\s*\\d+|S\\d+|年番\\s*\\d*)$", RegexOption.IGNORE_CASE), ""))
         val targetColonBase = normalizeForMatch(rawTitle.replace(Regex("[:：].*$"), ""))
         val targetSeason = extractSeasonNumber(rawTitle)
         val trailingYearRegex = Regex("(?:19\\d{2}|20\\d{2})$")
 
-        var bestRow: JsonObject? = null
-        var bestScore = 0
+        val scored = ArrayList<Pair<Int, JsonObject>>()
         for (row in rows) {
             val vodName = str(row, "vod_name")
             val candNorm = normalizeForMatch(vodName)
@@ -598,6 +649,20 @@ class CmsStreams @Inject constructor(
             val candBase = normalizeForMatch(vodName.replace(Regex("(?:第[一二三四五六七八九十百\\d]+季|Season\\s*\\d+|S\\d+|年番\\s*\\d*)$", RegexOption.IGNORE_CASE), ""))
             val candSeason = extractSeasonNumber(vodName)
 
+            val vodYear = Regex("(19\\d{2}|20\\d{2})").find(str(row, "vod_year"))?.value?.toIntOrNull()
+                ?: trailingYearRegex.find(candNorm)?.value?.toIntOrNull()
+            val targetYear = hint.year
+            val editionSuffix = if (candNorm.startsWith(targetNorm) && candNorm.length > targetNorm.length) {
+                candNorm.removePrefix(targetNorm)
+            } else {
+                ""
+            }
+            val isEditionVariant = editionSuffix.isNotEmpty() &&
+                editionSuffix.matches(Regex("^(?:国语|粤语|双语|普通话|台配|中字|中英|特效|修复|加长|完整|未删减|导演剪辑|蓝光|高清|超清|抢先|原盘|版|4k|2k|1080p|720p|hd|\\d+).*"))
+            val allowShortSubstring = targetNorm.length >= 2 &&
+                isEditionVariant &&
+                targetYear != null && vodYear != null && kotlin.math.abs(vodYear - targetYear) <= 1
+            val allowSubstring = targetNorm.length >= 4 || allowShortSubstring
             var score = when {
                 candNorm == targetNorm -> 100
                 candBase == targetBase && targetSeason != null && candSeason == targetSeason -> 95
@@ -606,7 +671,7 @@ class CmsStreams @Inject constructor(
                 candBase == targetBase && targetSeason == null -> 85
                 targetColonBase.length >= 2 && (candBase == targetColonBase || candNorm == targetColonBase) -> 80
                 candNorm.length >= 2 && targetNorm.contains(candNorm) -> 65
-                targetNorm.length >= 2 && candNorm.contains(targetNorm) -> 60
+                allowSubstring && candNorm.contains(targetNorm) -> 60
                 targetBase.length >= 3 && candBase.contains(targetBase) -> 55
                 else -> 0
             }
@@ -617,9 +682,6 @@ class CmsStreams @Inject constructor(
             }
 
             // Disambiguate same-title remakes / animated adaptations using year & category metadata.
-            val vodYear = Regex("(19\\d{2}|20\\d{2})").find(str(row, "vod_year"))?.value?.toIntOrNull()
-                ?: trailingYearRegex.find(candNorm)?.value?.toIntOrNull()
-            val targetYear = hint.year
             val typeName = str(row, "type_name")
             val candIsTrailer = typeName.contains("预告") || typeName.contains("花絮") ||
                 typeName.contains("解说") || typeName.contains("资讯") ||
@@ -630,7 +692,8 @@ class CmsStreams @Inject constructor(
                     typeName.contains("番剧") || typeName.contains("少儿")
                 )
             val candIsTv = !candIsTrailer && !candIsMicroDrama && (
-                typeName.contains("剧") || typeName.contains("连续") ||
+                (typeName.contains("剧") && !typeName.contains("片")) ||
+                    typeName.contains("连续") ||
                     typeName.contains("综艺") || candIsAnime
                 )
             val candIsMovie = !candIsTrailer && (
@@ -640,6 +703,9 @@ class CmsStreams @Inject constructor(
             val hasLiveActionMarker = vodName.contains("真人版") || vodName.contains("剧版")
             val hasAnimeMarker = vodName.contains("动漫") || vodName.contains("动画")
 
+            // Movies must never match TV episodes/seasons (e.g. "功夫第一季" for 2004 movie "功夫").
+            if (hint.isTv == false && (candSeason != null || (candIsTv && !candIsMovie))) continue
+
             if (candIsTrailer) score -= 80
             if (candIsMicroDrama) score -= 45
 
@@ -647,10 +713,10 @@ class CmsStreams @Inject constructor(
                 val diff = kotlin.math.abs(vodYear - targetYear)
                 // Long-running multi-season anime (e.g. 年番/第N季) often stay grouped under the premiere year in CMS.
                 val continuousAnimeOlderYear = hint.isAnime == true && candIsAnime && candSeason == null && vodYear < targetYear
+                if (diff >= 3 && !continuousAnimeOlderYear) continue
                 score += when {
                     diff == 0 -> 25
                     diff == 1 -> 15
-                    diff >= 3 && !continuousAnimeOlderYear -> -40
                     else -> 0
                 }
             }
@@ -672,13 +738,62 @@ class CmsStreams @Inject constructor(
                 }
             }
 
-            if (score > bestScore) {
-                bestScore = score
-                bestRow = row
+            if (score >= 50) {
+                scored += score to row
             }
         }
-        return if (bestScore >= 50) bestRow else null
+        return scored.sortedByDescending { it.first }.take(limit).map { it.second }
     }
+
+    /**
+     * Verifies batch-fetched CMS detail rows against [MatchHint.year] and [MatchHint.cast]
+     * (populated from `vod_year`, `vod_actor`, and `vod_director` in `?ac=detail`).
+     */
+    internal fun verifyDetailMatch(
+        detailRows: List<JsonObject>,
+        orderedCandidates: List<JsonObject>,
+        hint: MatchHint,
+    ): JsonObject? {
+        val byId = detailRows.associateBy { str(it, "vod_id") }
+        val ordered = orderedCandidates.mapNotNull { cand ->
+            byId[str(cand, "vod_id")] ?: cand
+        }.ifEmpty { detailRows }
+
+        val targetCast = hint.cast.map(::normalizePersonName).filter { it.length >= 2 }
+        var firstYearValid: JsonObject? = null
+        for (row in ordered) {
+            val vodYear = Regex("(19\\d{2}|20\\d{2})").find(str(row, "vod_year"))?.value?.toIntOrNull()
+            val targetYear = hint.year
+            if (targetYear != null && vodYear != null) {
+                val diff = kotlin.math.abs(vodYear - targetYear)
+                val typeName = str(row, "type_name")
+                val isAnime = typeName.contains("动漫") || typeName.contains("动画") || typeName.contains("番剧")
+                val continuousAnimeOlderYear = hint.isAnime == true && isAnime && vodYear < targetYear
+                if (diff >= 3 && !continuousAnimeOlderYear) continue
+            }
+
+            if (targetCast.isNotEmpty()) {
+                val cmsPeople = (str(row, "vod_actor") + "," + str(row, "vod_director"))
+                    .split(',', '，', '/', '、', ' ')
+                    .map(::normalizePersonName)
+                    .filter { it.length >= 2 }
+                if (cmsPeople.isNotEmpty()) {
+                    val hasOverlap = targetCast.any { t ->
+                        cmsPeople.any { c -> c == t || (t.length >= 2 && c.length >= 2 && (c.contains(t) || t.contains(c))) }
+                    }
+                    if (!hasOverlap) continue
+                    return row
+                }
+            }
+            if (firstYearValid == null) firstYearValid = row
+        }
+        return firstYearValid
+    }
+
+    private fun normalizePersonName(name: String): String =
+        name.trim()
+            .lowercase()
+            .replace(Regex("[·・.\\s]"), "")
 
     internal fun matchHintFor(item: CatalogItem): MatchHint = MatchHint(
         year = item.year,
@@ -691,6 +806,7 @@ class CmsStreams @Inject constructor(
                 it.contains("动画") || it.contains("动漫") || it.equals("Animation", ignoreCase = true)
             }
         },
+        cast = creditsCache["${item.type.name}:${item.id}"].orEmpty(),
     )
 
     private fun normalizeForMatch(t: String): String {
@@ -738,3 +854,7 @@ class CmsStreams @Inject constructor(
         return v.replace(" ", "").trim()
     }
 }
+
+private const val MAX_SEARCH_PAGES = 3
+private const val PAGE_CONTINUATION_THRESHOLD = 15
+private const val DETAIL_CANDIDATE_LIMIT = 4

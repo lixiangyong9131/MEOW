@@ -180,8 +180,8 @@ private fun HeroBackdropContent(artworkUrl: String?) {
         Box(
             Modifier.fillMaxSize().background(
                 Brush.horizontalGradient(
-                    0f to Color.Black.copy(alpha = 0.78f),
-                    0.32f to Color.Black.copy(alpha = 0.32f),
+                    0f to Color.Black.copy(alpha = 0.10f),
+                    0.32f to Color.Black.copy(alpha = 0.04f),
                     0.56f to Color.Transparent,
                 ),
             ),

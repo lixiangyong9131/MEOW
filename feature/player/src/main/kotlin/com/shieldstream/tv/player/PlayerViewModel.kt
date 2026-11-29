@@ -182,6 +182,8 @@ class PlayerViewModel @Inject constructor(
     private val _skipPrompt = MutableStateFlow<SkipPromptUiState>(SkipPromptUiState.Hidden)
     val skipPrompt: StateFlow<SkipPromptUiState> = _skipPrompt.asStateFlow()
     private var nextSnapshot = playbackSnapshot?.next
+    private val _hasNextEpisode = MutableStateFlow(nextSnapshot != null)
+    val hasNextEpisode: StateFlow<Boolean> = _hasNextEpisode.asStateFlow()
     private val _nextUp = MutableStateFlow<NextUpUiState>(NextUpUiState.Hidden)
     val nextUp: StateFlow<NextUpUiState> = _nextUp.asStateFlow()
     private val _goNext = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
@@ -244,6 +246,10 @@ class PlayerViewModel @Inject constructor(
     private var resolvedUrl: String? = null
     private var playingFileName: String? = null
     private var currentSourceId: String? = null
+    private val _sources = MutableStateFlow(queueSnapshot)
+    val sources: StateFlow<List<com.shieldstream.tv.model.StreamSource>> = _sources.asStateFlow()
+    private val _activeSourceIndex = MutableStateFlow(0)
+    val activeSourceIndex: StateFlow<Int> = _activeSourceIndex.asStateFlow()
     private var resumePositionMs = 0L
 
     private var playbackRetries = 0
@@ -398,12 +404,24 @@ class PlayerViewModel @Inject constructor(
         Log.i("PlayerVM", "Fuente ${event.index + 1}/${queueSnapshot.size}: ${(source.fileName ?: source.title).take(120)}")
         playingFileName = source.fileName ?: source.title
         currentSourceId = source.id
+        _activeSourceIndex.value = event.index
         val resumeAt = savedResumePosition()
         trackSelectionToRestore = null // Es otra fuente: las pistas de la anterior no aplican.
         launchPlayer(event.url, startPositionMs = resumeAt)
         if (resumeAt > 0) _notice.value = texts.get(StringsR.string.player_resume_from, formatTime(resumeAt))
-        // Si no es la primera de la cola es que alguna falló: se dice a cuál se ha pasado (calidad, HDR, idioma).
-        if (event.index > 0) _notice.value = texts.get(StringsR.string.player_switched_source, describeSource(source))
+        if (manualSourceSwitch) {
+            manualSourceSwitch = false
+            val label = source.provider?.removePrefix("CMS·")?.ifBlank { null }
+                ?: source.title.substringBefore(" · ").ifBlank { source.title.take(30) }
+            _notice.value = if (com.shieldstream.tv.model.Lang.current == com.shieldstream.tv.model.AppLanguage.ES) {
+                "Cambiado a $label"
+            } else {
+                "已切换至 $label"
+            }
+        } else if (event.index > 0) {
+            // Si no es la primera de la cola es que alguna falló: se dice a cuál se ha pasado (calidad, HDR, idioma).
+            _notice.value = texts.get(StringsR.string.player_switched_source, describeSource(source))
+        }
         _uiState.value = PlayerUiState.Playing
         startProgressSaver()
         startSegmentsWatcher()
@@ -440,10 +458,15 @@ class PlayerViewModel @Inject constructor(
     /** Pasa a la siguiente velocidad (1x → 1,25x → 1,5x → 2x → 0,75x → 1x). */
     fun cyclePlaybackSpeed() {
         val next = PLAYBACK_SPEEDS[(PLAYBACK_SPEEDS.indexOf(_playbackSpeed.value) + 1) % PLAYBACK_SPEEDS.size]
-        _playbackSpeed.value = next
+        setPlaybackSpeed(next)
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        if (speed == _playbackSpeed.value) return
+        _playbackSpeed.value = speed
         // Sin reproductor todavía: se crea ya con esta velocidad (y en PCM si no es 1x).
         val player = _player.value ?: return
-        player.setPlaybackSpeed(next)
+        player.setPlaybackSpeed(speed)
         maybeSwitchAudioModeForSpeed(player)
     }
 
@@ -694,6 +717,20 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
+    private var manualSourceSwitch = false
+
+    fun selectSource(index: Int) {
+        val queue = queueSnapshot
+        if (index !in queue.indices || index == _activeSourceIndex.value) return
+        val player = _player.value ?: return
+        manualSourceSwitch = true
+        switchSource(
+            player = player,
+            action = SourceFailoverAction.SwitchSource(index, notice = null),
+            savePosition = true,
+        )
+    }
+
     fun playNextNow() {
         if (sleepTimerControl.endsWithEpisode) {
             sleepTimerControl.finish()
@@ -770,8 +807,10 @@ class PlayerViewModel @Inject constructor(
             )
             playbackSnapshot = holder.playback.value
             queueSnapshot = resolved.queue
+            _sources.value = resolved.queue
             progressKey = resolved.progressKey
             nextSnapshot = resolved.next
+            _hasNextEpisode.value = resolved.next != null
             _media.value = resolved.media
             _seriesContext.value = resolved.seriesContext
             resolved.seriesContext.episodes.groupBy { it.season }.forEach { (s, list) ->

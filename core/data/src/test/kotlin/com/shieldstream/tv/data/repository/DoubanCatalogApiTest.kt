@@ -49,6 +49,7 @@ class DoubanCatalogApiTest {
             stats = listOf(0.009f, 0.058f, 0.354f, 0.417f, 0.163f),
         )
         val cms = mockk<CmsStreams>()
+        every { cms.rememberCredits(any(), any(), any()) } returns Unit
         val expectedHint = CmsStreams.MatchHint(year = 2026, isTv = true, isAnime = false)
         coEvery { cms.getDescription("谷雨", any()) } returns "简介内容"
         coEvery { cms.getEpisodes("谷雨", any()) } returns listOf(CmsStreams.EpisodeInfo(1, "第01集", "https://example.com/1.m3u8"))
@@ -405,6 +406,7 @@ class DoubanCatalogApiTest {
 
     private fun newCatalogApi(api: DoubanApi): DoubanCatalogApi {
         val cms = mockk<CmsStreams>()
+        every { cms.rememberCredits(any(), any(), any()) } returns Unit
         val prefsEditor = mockk<SharedPreferences.Editor>(relaxed = true) {
             every { putString(any(), any()) } returns this
         }
