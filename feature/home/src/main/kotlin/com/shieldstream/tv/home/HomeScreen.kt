@@ -1,6 +1,7 @@
 package com.shieldstream.tv.home
 
 import com.shieldstream.tv.ui.theme.AppSpacing
+import com.shieldstream.tv.ui.theme.LocalAdaptiveLayout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -79,6 +80,7 @@ fun UnifiedHomeScreen(
             )
         }
         is UnifiedHomeUiState.Content -> {
+            val adaptive = LocalAdaptiveLayout.current
             Box(
                 Modifier
                     .fillMaxSize()
@@ -121,10 +123,10 @@ fun UnifiedHomeScreen(
                     onLoadMoreRow = { filter, rowId ->
                         if (filter != null) viewModel.loadMoreSectionRow(filter, rowId)
                     },
-                    startPadding = 84.dp,
+                    startPadding = adaptive.homeStartPadding,
                     railRequester = railRequester,
                     contentFocusRequester = contentFocusRequester,
-                    onOpenRail = onOpenRail,
+                    onOpenRail = if (adaptive.useBottomNav) null else onOpenRail,
                     railFocused = railFocused,
                     onActiveSectionChange = onActiveSectionChange,
                     scrollToSectionRequest = scrollToSectionRequest,

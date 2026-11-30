@@ -40,6 +40,11 @@ class SettingsRepositoryImpl @Inject constructor(
 ) : SettingsRepository {
 
     private val prefs = context.getSharedPreferences(AppLanguage.PREFS, Context.MODE_PRIVATE)
+    private val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+    private val totalRamBytes: Long? = android.app.ActivityManager.MemoryInfo().also { info ->
+        activityManager?.getMemoryInfo(info)
+    }.totalMem.takeIf { it > 0L }
+    private val isLowRamDevice: Boolean = activityManager?.isLowRamDevice == true
 
     private val tokenFlow = MutableStateFlow(tokenStore.token)
     private val catalogProviderFlow = MutableStateFlow(
@@ -51,11 +56,11 @@ class SettingsRepositoryImpl @Inject constructor(
             .getOrDefault(DeviceOptimization.AUTOMATIC),
     )
     private val maxBufferFlow = MutableStateFlow(
-        prefs.getInt(KEY_BUFFER, DeviceProfile.defaultBufferSeconds(Build.MODEL)),
+        prefs.getInt(KEY_BUFFER, DeviceProfile.defaultBufferSeconds(Build.MODEL, totalRamBytes, isLowRamDevice)),
     )
     private val seekThumbnailsFlow = MutableStateFlow(prefs.getBoolean(KEY_SEEK_THUMBNAILS, true))
     private val lightweightUiFlow = MutableStateFlow(
-        prefs.getBoolean(KEY_LIGHTWEIGHT_UI, DeviceProfile.lightweightUiDefault(Build.MODEL)),
+        prefs.getBoolean(KEY_LIGHTWEIGHT_UI, DeviceProfile.lightweightUiDefault(Build.MODEL, totalRamBytes, isLowRamDevice)),
     )
     override val lightweightUi: Flow<Boolean> = lightweightUiFlow
     override val lightweightUiEnabled: Boolean get() = lightweightUiFlow.value

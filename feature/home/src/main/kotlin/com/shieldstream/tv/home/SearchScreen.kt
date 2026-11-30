@@ -1,6 +1,11 @@
 package com.shieldstream.tv.home
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
@@ -12,13 +17,17 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -99,6 +108,7 @@ import com.shieldstream.tv.ui.component.onBackKey
 import com.shieldstream.tv.ui.component.requestFocusWithRetry
 import com.shieldstream.tv.ui.component.tvClickable
 import com.shieldstream.tv.ui.theme.AppColors
+import com.shieldstream.tv.ui.theme.LocalAdaptiveLayout
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -259,17 +269,26 @@ fun SearchScreen(
         keyboardOpen = false
     }
 
-    val interceptBack = lockedPick != null || systemKeyboard || keyboardOpen
+    val adaptive = LocalAdaptiveLayout.current
+    val singleColumnMobile = adaptive.useBottomNav || (adaptive.isPhone && adaptive.screenWidthDp < 600)
+    var mobileFiltersOpen by rememberSaveable { mutableStateOf(false) }
+
+    val interceptBack = lockedPick != null || systemKeyboard || keyboardOpen || (singleColumnMobile && mobileFiltersOpen)
     val handleLocalBack: () -> Unit = {
         when {
             lockedPick != null -> lockedPick = null
             systemKeyboard -> closeSystemKeyboard()
             keyboardOpen -> collapseKeyboard()
+            singleColumnMobile && mobileFiltersOpen -> mobileFiltersOpen = false
         }
     }
     BackHandler(enabled = interceptBack, onBack = handleLocalBack)
 
-    val leftColumnWidth = if (keyboardOpen && qwerty) 452.dp else 390.dp
+    val leftColumnWidth = when {
+        adaptive.isTablet -> if (keyboardOpen && qwerty) 400.dp else 332.dp
+        keyboardOpen && qwerty -> 452.dp
+        else -> 390.dp
+    }
     val currentGridItems = when (val s = state) {
         is SearchUiState.Browse -> s.items
         is SearchUiState.Results -> s.items
@@ -292,6 +311,360 @@ fun SearchScreen(
             (keyboardOpen && runCatching { firstKeyRequester.requestFocus() }.getOrDefault(false)) ||
             (!keyboardOpen && runCatching { firstFilterRequester.requestFocus() }.getOrDefault(false)) ||
             runCatching { searchBoxRequester.requestFocus() }.getOrDefault(false)
+    }
+
+    @Composable
+    fun ResultsPaneContent(modifier: Modifier = Modifier) {
+        val posterCellWidth = if (adaptive.isPhone) 104.dp else 118.dp
+        Column(modifier) {
+            val header = when (val s = state) {
+                SearchUiState.Loading -> localizedStringResource(StringsR.string.home_searching)
+                is SearchUiState.Browse -> buildBrowseHeader(s.filter)
+                is SearchUiState.Results -> localizedStringResource(StringsR.string.home_search_results_for, s.query)
+                is SearchUiState.Empty -> localizedStringResource(StringsR.string.home_no_results_for, s.query)
+                is SearchUiState.Error -> s.message
+            }
+            val isBrowseLoading = (state as? SearchUiState.Browse)?.isLoading == true
+            val isLoadingMore = (state as? SearchUiState.Browse)?.isLoadingMore == true
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(start = if (singleColumnMobile) 4.dp else 12.dp, bottom = 8.dp),
+            ) {
+                Text(
+                    text = header,
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (isBrowseLoading || isLoadingMore) {
+                    Spacer(Modifier.width(10.dp))
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        color = AppColors.Accent,
+                        strokeWidth = 2.dp,
+                    )
+                }
+            }
+
+            val items = when (val s = state) {
+                is SearchUiState.Browse -> s.items
+                is SearchUiState.Results -> s.items
+                else -> emptyList()
+            }
+            val browseState = state as? SearchUiState.Browse
+            val results = state as? SearchUiState.Results
+            val locked = results?.locked.orEmpty()
+            val pending = results?.pending.orEmpty()
+
+            notice?.let { message ->
+                Text(
+                    text = message,
+                    color = Color.White,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                    modifier = Modifier
+                        .padding(start = if (singleColumnMobile) 4.dp else 12.dp, bottom = 6.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White.copy(alpha = 0.16f))
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                )
+            }
+
+            var pendingGridRestoreKey by remember { mutableStateOf<String?>(null) }
+            var lastGridSizeSeen by remember { mutableStateOf(items.size) }
+            val gridRestoreRequester = remember { FocusRequester() }
+
+            if (browseState != null && browseState.canLoadMore) {
+                LaunchedEffect(gridState, items.size, browseState.canLoadMore) {
+                    snapshotFlow { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+                        .collectLatest { lastVisible ->
+                            if (items.isNotEmpty() && lastVisible >= items.lastIndex - 6) {
+                                viewModel.loadMoreFiltered()
+                            }
+                        }
+                }
+            }
+            if (browseState != null) {
+                LaunchedEffect(items.size, browseState.filter) {
+                    val grew = items.size > lastGridSizeSeen
+                    val wasFocused = gridTracker.hasFocus
+                    val restoreTarget = gridTracker.key
+                    lastGridSizeSeen = items.size
+                    if (grew && wasFocused && restoreTarget != null) {
+                        withFrameNanos { }
+                        if (!gridTracker.hasFocus) {
+                            pendingGridRestoreKey = restoreTarget
+                        }
+                    }
+                }
+                LaunchedEffect(pendingGridRestoreKey) {
+                    if (pendingGridRestoreKey != null) {
+                        withFrameNanos { }
+                        runCatching { gridRestoreRequester.requestFocus() }
+                        pendingGridRestoreKey = null
+                    }
+                }
+            }
+
+            when {
+                browseState != null && !browseState.isLoading && browseState.error != null && items.isEmpty() -> {
+                    Box(Modifier.fillMaxSize().padding(12.dp), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(
+                                text = browseState.error,
+                                color = Color.White.copy(alpha = 0.75f),
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                            CompactActionChip(
+                                label = localizedStringResource(StringsR.string.home_retry),
+                                primary = true,
+                                onClick = viewModel::retryBrowse,
+                            )
+                        }
+                    }
+                }
+                browseState != null && !browseState.isLoading && items.isEmpty() -> {
+                    val summary = formatBrowseSummary(browseState.filter)
+                    Box(Modifier.fillMaxSize().padding(12.dp), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(
+                                text = localizedStringResource(StringsR.string.home_filter_empty, summary),
+                                color = Color.White.copy(alpha = 0.75f),
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                            if (browseState.filter.canReset) {
+                                CompactActionChip(
+                                    label = localizedStringResource(StringsR.string.home_filter_reset_all),
+                                    primary = true,
+                                    onClick = viewModel::resetFilters,
+                                )
+                            }
+                        }
+                    }
+                }
+                else -> {
+                    LazyVerticalGrid(
+                        state = gridState,
+                        columns = GridCells.Adaptive(posterCellWidth),
+                        contentPadding = PaddingValues(if (singleColumnMobile) 4.dp else 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (singleColumnMobile) 10.dp else 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (singleColumnMobile) 12.dp else 18.dp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .onFocusChanged {
+                                gridTracker.hasFocus = it.hasFocus
+                                if (!it.hasFocus && gridTracker.key != null) {
+                                    lastCardKey = gridTracker.key
+                                }
+                            },
+                    ) {
+                        val showSkeletons = state is SearchUiState.Loading || (browseState != null && browseState.isLoading && items.isEmpty())
+                        if (showSkeletons) {
+                            items(12, key = { "search_skeleton_$it" }) {
+                                Box(
+                                    Modifier
+                                        .width(posterCellWidth)
+                                        .aspectRatio(2f / 3f)
+                                        .background(SkeletonColor, RoundedCornerShape(6.dp)),
+                                )
+                            }
+                        }
+                        val firstVisibleResultIdx = if (items.isNotEmpty()) {
+                            gridState.firstVisibleItemIndex.coerceIn(0, items.lastIndex)
+                        } else {
+                            -1
+                        }
+                        itemsIndexed(items, key = { _, item -> item.key }) { index, item ->
+                            var mod: Modifier = Modifier
+                            if (index == 0) mod = mod.focusRequester(firstResultRequester)
+                            if (index == firstVisibleResultIdx) mod = mod.focusRequester(visibleResultRequester)
+                            if (item.key == lastCardKey) mod = mod.focusRequester(cardRequester)
+                            if (item.key == pendingGridRestoreKey) mod = mod.focusRequester(gridRestoreRequester)
+                            PosterCard(
+                                item = item,
+                                onClick = {
+                                    lastCardKey = item.key
+                                    onItemClick(item)
+                                },
+                                onLongClick = {
+                                    lastCardKey = item.key
+                                    quickMenuItem = item
+                                },
+                                onFocused = { gridTracker.key = item.key },
+                                width = posterCellWidth,
+                                showYearOnFocus = true,
+                                modifier = mod,
+                            )
+                        }
+                        if (locked.isNotEmpty()) {
+                            item(key = "locked_header", span = { GridItemSpan(maxLineSpan) }) {
+                                Column(Modifier.padding(top = 12.dp)) {
+                                    Text(
+                                        localizedStringResource(StringsR.string.home_ask_an_adult),
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    )
+                                    Text(
+                                        localizedStringResource(StringsR.string.home_ask_an_adult_hint),
+                                        color = Color.White.copy(alpha = 0.6f),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                }
+                            }
+                            itemsIndexed(locked, key = { _, it -> "locked_" + it.key }) { index, item ->
+                                val asked = item.key in pending
+                                val lockedKey = "locked_" + item.key
+                                var mod: Modifier = Modifier
+                                if (items.isEmpty() && index == 0) {
+                                    mod = mod.focusRequester(firstResultRequester).focusRequester(visibleResultRequester)
+                                }
+                                if (lockedKey == lastCardKey) mod = mod.focusRequester(cardRequester)
+                                PosterCard(
+                                    item = item,
+                                    onClick = {
+                                        lastCardKey = lockedKey
+                                        if (!asked) lockedPick = item
+                                    },
+                                    onFocused = { gridTracker.key = lockedKey },
+                                    width = posterCellWidth,
+                                    modifier = mod,
+                                    overlay = { LockedOverlay(asked) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (singleColumnMobile) {
+        val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        Column(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .padding(top = statusTop + 10.dp, start = 14.dp, end = 14.dp)
+                .onBackKey(enabled = interceptBack, onBack = handleLocalBack),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF1C1C20))
+                        .border(
+                            width = 1.dp,
+                            color = if (systemKeyboard) AppColors.Accent else Color.White.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(10.dp),
+                        )
+                        .tvClickable {
+                            mobileFiltersOpen = false
+                            systemKeyboard = true
+                        }
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(AppIcons.Search, contentDescription = null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        BasicTextField(
+                            value = if (systemKeyboard) field else display,
+                            onValueChange = {
+                                if (systemKeyboard) {
+                                    field = it
+                                    viewModel.setQuery(it.text.replace("\n", ""))
+                                }
+                            },
+                            enabled = systemKeyboard,
+                            readOnly = !systemKeyboard,
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color.White, fontWeight = FontWeight.Medium),
+                            cursorBrush = SolidColor(Color.White),
+                            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { closeSystemKeyboard() }, onDone = { closeSystemKeyboard() }),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(fieldRequester)
+                                .onFocusChanged { if (!it.isFocused && systemKeyboard) systemKeyboard = false },
+                        )
+                        if (query.isEmpty() && composing.isEmpty()) {
+                            Text(
+                                text = localizedStringResource(StringsR.string.home_search_touch_hint),
+                                color = Color.White.copy(alpha = 0.46f),
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                if (query.isNotEmpty() || composing.isNotEmpty()) {
+                    CompactActionChip(
+                        label = localizedStringResource(StringsR.string.home_clear),
+                        onClick = {
+                            field = TextFieldValue("")
+                            viewModel.clearComposing()
+                            viewModel.clear()
+                        },
+                    )
+                }
+                if (query.isEmpty() && composing.isEmpty()) {
+                    CompactActionChip(
+                        label = localizedStringResource(StringsR.string.home_filters_button) +
+                            if (filterState.canReset) " •" else "",
+                        primary = mobileFiltersOpen || filterState.canReset,
+                        onClick = {
+                            if (systemKeyboard) closeSystemKeyboard()
+                            mobileFiltersOpen = !mobileFiltersOpen
+                        },
+                    )
+                }
+            }
+            AnimatedVisibility(
+                visible = mobileFiltersOpen && query.isEmpty() && composing.isEmpty(),
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 276.dp)
+                        .padding(top = 10.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFF141418))
+                        .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                ) {
+                    SearchFilterPanel(
+                        filterState = filterState,
+                        genresExpanded = genresExpanded,
+                        firstFilterRequester = firstFilterRequester,
+                        searchBoxRequester = searchBoxRequester,
+                        leftFocusTracker = leftFocusTracker,
+                        onMoveRightToResults = { false },
+                        onOpenRail = null,
+                        onToggleGenresExpanded = { genresExpanded = !genresExpanded },
+                        onSelectMediaType = viewModel::selectMediaType,
+                        onSelectSort = viewModel::selectSort,
+                        onToggleGenre = viewModel::toggleGenre,
+                        onClearGenres = viewModel::clearGenres,
+                        onSelectRegion = viewModel::selectRegion,
+                        onSelectEra = viewModel::selectEra,
+                        onReset = viewModel::resetFilters,
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            ResultsPaneContent(Modifier.weight(1f).fillMaxWidth())
+        }
+        return
     }
 
     Row(
@@ -442,7 +815,10 @@ fun SearchScreen(
                         )
                         if (query.isEmpty() && composing.isEmpty()) {
                             Text(
-                                text = localizedStringResource(StringsR.string.home_search_open_keyboard_hint),
+                                text = localizedStringResource(
+                                    if (adaptive.isTv) StringsR.string.home_search_open_keyboard_hint
+                                    else StringsR.string.home_search_touch_hint,
+                                ),
                                 color = if (searchBoxFocused && !systemKeyboard) Color.Black.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.48f),
                                 style = MaterialTheme.typography.bodyMedium,
                                 maxLines = 1,
@@ -557,7 +933,7 @@ fun SearchScreen(
             }
         }
 
-        Column(
+        ResultsPaneContent(
             Modifier
                 .weight(1f)
                 .fillMaxHeight()
@@ -582,227 +958,7 @@ fun SearchScreen(
                         false
                     }
                 },
-        ) {
-            val header = when (val s = state) {
-                SearchUiState.Loading -> localizedStringResource(StringsR.string.home_searching)
-                is SearchUiState.Browse -> buildBrowseHeader(s.filter)
-                is SearchUiState.Results -> localizedStringResource(StringsR.string.home_search_results_for, s.query)
-                is SearchUiState.Empty -> localizedStringResource(StringsR.string.home_no_results_for, s.query)
-                is SearchUiState.Error -> s.message
-            }
-            val isBrowseLoading = (state as? SearchUiState.Browse)?.isLoading == true
-            val isLoadingMore = (state as? SearchUiState.Browse)?.isLoadingMore == true
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(start = 12.dp, bottom = 8.dp),
-            ) {
-                Text(
-                    text = header,
-                    color = Color.White,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                if (isBrowseLoading || isLoadingMore) {
-                    Spacer(Modifier.width(10.dp))
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        color = AppColors.Accent,
-                        strokeWidth = 2.dp,
-                    )
-                }
-            }
-
-            val items = when (val s = state) {
-                is SearchUiState.Browse -> s.items
-                is SearchUiState.Results -> s.items
-                else -> emptyList()
-            }
-            val browseState = state as? SearchUiState.Browse
-            val results = state as? SearchUiState.Results
-            val locked = results?.locked.orEmpty()
-            val pending = results?.pending.orEmpty()
-
-            notice?.let { message ->
-                Text(
-                    text = message,
-                    color = Color.White,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                    modifier = Modifier
-                        .padding(start = 12.dp, bottom = 6.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(Color.White.copy(alpha = 0.16f))
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
-                )
-            }
-
-            var pendingGridRestoreKey by remember { mutableStateOf<String?>(null) }
-            var lastGridSizeSeen by remember { mutableStateOf(items.size) }
-            val gridRestoreRequester = remember { FocusRequester() }
-
-            if (browseState != null && browseState.canLoadMore) {
-                LaunchedEffect(gridState, items.size, browseState.canLoadMore) {
-                    snapshotFlow { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
-                        .collectLatest { lastVisible ->
-                            if (items.isNotEmpty() && lastVisible >= items.lastIndex - 6) {
-                                viewModel.loadMoreFiltered()
-                            }
-                        }
-                }
-            }
-            if (browseState != null) {
-                LaunchedEffect(items.size, browseState.filter) {
-                    val grew = items.size > lastGridSizeSeen
-                    val wasFocused = gridTracker.hasFocus
-                    val restoreTarget = gridTracker.key
-                    lastGridSizeSeen = items.size
-                    if (grew && wasFocused && restoreTarget != null) {
-                        withFrameNanos { }
-                        if (!gridTracker.hasFocus) {
-                            pendingGridRestoreKey = restoreTarget
-                        }
-                    }
-                }
-                LaunchedEffect(pendingGridRestoreKey) {
-                    if (pendingGridRestoreKey != null) {
-                        withFrameNanos { }
-                        runCatching { gridRestoreRequester.requestFocus() }
-                        pendingGridRestoreKey = null
-                    }
-                }
-            }
-
-            when {
-                browseState != null && !browseState.isLoading && browseState.error != null && items.isEmpty() -> {
-                    Box(Modifier.fillMaxSize().padding(12.dp), contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text(
-                                text = browseState.error,
-                                color = Color.White.copy(alpha = 0.75f),
-                                style = MaterialTheme.typography.bodyLarge,
-                            )
-                            CompactActionChip(
-                                label = localizedStringResource(StringsR.string.home_retry),
-                                primary = true,
-                                onClick = viewModel::retryBrowse,
-                            )
-                        }
-                    }
-                }
-                browseState != null && !browseState.isLoading && items.isEmpty() -> {
-                    val summary = formatBrowseSummary(browseState.filter)
-                    Box(Modifier.fillMaxSize().padding(12.dp), contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text(
-                                text = localizedStringResource(StringsR.string.home_filter_empty, summary),
-                                color = Color.White.copy(alpha = 0.75f),
-                                style = MaterialTheme.typography.bodyLarge,
-                            )
-                            if (browseState.filter.canReset) {
-                                CompactActionChip(
-                                    label = localizedStringResource(StringsR.string.home_filter_reset_all),
-                                    primary = true,
-                                    onClick = viewModel::resetFilters,
-                                )
-                            }
-                        }
-                    }
-                }
-                else -> {
-                    LazyVerticalGrid(
-                        state = gridState,
-                        columns = GridCells.Adaptive(118.dp),
-                        contentPadding = PaddingValues(12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(18.dp),
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .onFocusChanged {
-                                gridTracker.hasFocus = it.hasFocus
-                                if (!it.hasFocus && gridTracker.key != null) {
-                                    lastCardKey = gridTracker.key
-                                }
-                            },
-                    ) {
-                        val showSkeletons = state is SearchUiState.Loading || (browseState != null && browseState.isLoading && items.isEmpty())
-                        if (showSkeletons) {
-                            items(12, key = { "search_skeleton_$it" }) {
-                                Box(
-                                    Modifier
-                                        .width(118.dp)
-                                        .aspectRatio(2f / 3f)
-                                        .background(SkeletonColor, RoundedCornerShape(6.dp)),
-                                )
-                            }
-                        }
-                        val firstVisibleResultIdx = if (items.isNotEmpty()) {
-                            gridState.firstVisibleItemIndex.coerceIn(0, items.lastIndex)
-                        } else {
-                            -1
-                        }
-                        itemsIndexed(items, key = { _, item -> item.key }) { index, item ->
-                            var mod: Modifier = Modifier
-                            if (index == 0) mod = mod.focusRequester(firstResultRequester)
-                            if (index == firstVisibleResultIdx) mod = mod.focusRequester(visibleResultRequester)
-                            if (item.key == lastCardKey) mod = mod.focusRequester(cardRequester)
-                            if (item.key == pendingGridRestoreKey) mod = mod.focusRequester(gridRestoreRequester)
-                            PosterCard(
-                                item = item,
-                                onClick = {
-                                    lastCardKey = item.key
-                                    onItemClick(item)
-                                },
-                                onLongClick = {
-                                    lastCardKey = item.key
-                                    quickMenuItem = item
-                                },
-                                onFocused = { gridTracker.key = item.key },
-                                width = 118.dp,
-                                showYearOnFocus = true,
-                                modifier = mod,
-                            )
-                        }
-                        if (locked.isNotEmpty()) {
-                            item(key = "locked_header", span = { GridItemSpan(maxLineSpan) }) {
-                                Column(Modifier.padding(top = 12.dp)) {
-                                    Text(
-                                        localizedStringResource(StringsR.string.home_ask_an_adult),
-                                        color = Color.White,
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                    )
-                                    Text(
-                                        localizedStringResource(StringsR.string.home_ask_an_adult_hint),
-                                        color = Color.White.copy(alpha = 0.6f),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                    )
-                                }
-                            }
-                            itemsIndexed(locked, key = { _, it -> "locked_" + it.key }) { index, item ->
-                                val asked = item.key in pending
-                                val lockedKey = "locked_" + item.key
-                                var mod: Modifier = Modifier
-                                if (items.isEmpty() && index == 0) {
-                                    mod = mod.focusRequester(firstResultRequester).focusRequester(visibleResultRequester)
-                                }
-                                if (lockedKey == lastCardKey) mod = mod.focusRequester(cardRequester)
-                                PosterCard(
-                                    item = item,
-                                    onClick = {
-                                        lastCardKey = lockedKey
-                                        if (!asked) lockedPick = item
-                                    },
-                                    onFocused = { gridTracker.key = lockedKey },
-                                    width = 118.dp,
-                                    modifier = mod,
-                                    overlay = { LockedOverlay(asked) },
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        )
     }
 }
 

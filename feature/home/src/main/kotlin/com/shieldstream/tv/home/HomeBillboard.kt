@@ -55,8 +55,12 @@ import com.shieldstream.tv.ui.component.AmbientBackdropImage
 import com.shieldstream.tv.ui.component.FeatheredBackdropStage
 import com.shieldstream.tv.ui.component.onBackKey
 import com.shieldstream.tv.ui.component.requestFocusWithRetry
+import com.shieldstream.tv.ui.theme.LocalAdaptiveLayout
+import com.shieldstream.tv.ui.theme.LocalLightweightUi
 import com.shieldstream.tv.ui.theme.LocalSoftBackdrops
 import com.shieldstream.tv.ui.theme.LocalHighResBackdrops
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import com.shieldstream.tv.model.BackdropUrls
 import androidx.compose.ui.layout.ContentScale
 import coil.compose.AsyncImage
@@ -158,6 +162,7 @@ internal fun HeroBackdrop(item: CatalogItem) {
 
 @Composable
 private fun HeroBackdropContent(artworkUrl: String?) {
+    val adaptive = LocalAdaptiveLayout.current
     Box(Modifier.fillMaxSize()) {
         if (artworkUrl != null) {
             AmbientBackdropImage(
@@ -168,11 +173,23 @@ private fun HeroBackdropContent(artworkUrl: String?) {
         FeatheredBackdropStage(
             heroUrl = artworkUrl,
             ambientUrl = null,
-            stageHeight = 420.dp,
-            heroWidthFraction = 0.40f,
+            stageHeight = when {
+                adaptive.useBottomNav -> 320.dp
+                adaptive.isCompactHeight -> 280.dp
+                else -> 420.dp
+            },
+            heroWidthFraction = when {
+                adaptive.useBottomNav -> 0.56f
+                adaptive.isPhone -> 0.46f
+                else -> 0.40f
+            },
             leftScrimAlpha = 0f,
-            topPadding = 12.dp,
-            endPadding = 72.dp,
+            topPadding = if (adaptive.isPhone) 6.dp else 12.dp,
+            endPadding = when {
+                adaptive.isPhone -> 12.dp
+                adaptive.isTablet -> 36.dp
+                else -> 72.dp
+            },
             verticalBias = -0.05f,
             fadeBottomToBlack = false,
             modifier = Modifier.align(Alignment.TopCenter),
@@ -180,8 +197,8 @@ private fun HeroBackdropContent(artworkUrl: String?) {
         Box(
             Modifier.fillMaxSize().background(
                 Brush.horizontalGradient(
-                    0f to Color.Black.copy(alpha = 0.10f),
-                    0.32f to Color.Black.copy(alpha = 0.04f),
+                    0f to Color.Black.copy(alpha = if (adaptive.isPhone) 0.36f else 0.10f),
+                    0.32f to Color.Black.copy(alpha = if (adaptive.isPhone) 0.16f else 0.04f),
                     0.56f to Color.Transparent,
                 ),
             ),
@@ -199,35 +216,62 @@ private fun HeroBackdropContent(artworkUrl: String?) {
 }
 
 @Composable
-internal fun HeroInfo(item: CatalogItem) {
-    HeroInfoContent(item)
+internal fun HeroInfo(item: CatalogItem, onClick: (() -> Unit)? = null) {
+    HeroInfoContent(item, onClick)
 }
 
 @Composable
-private fun HeroInfoContent(item: CatalogItem) {
-    Column {
+private fun HeroInfoContent(item: CatalogItem, onClick: (() -> Unit)? = null) {
+    val adaptive = LocalAdaptiveLayout.current
+    val lightweight = LocalLightweightUi.current
+    val textAlpha = remember { Animatable(1f) }
+    var firstRender by remember { mutableStateOf(true) }
+    LaunchedEffect(item.key) {
+        if (firstRender) {
+            firstRender = false
+        } else if (!lightweight) {
+            textAlpha.snapTo(0.32f)
+            textAlpha.animateTo(1f, tween(130))
+        }
+    }
+    Column(
+        modifier = Modifier
+            .graphicsLayer { alpha = textAlpha.value }
+            .then(
+                if (onClick != null && adaptive.showTouchControls) {
+                    Modifier.clickable(interactionSource = null, indication = null, onClick = onClick)
+                } else {
+                    Modifier
+                },
+            ),
+    ) {
         Text(
             text = item.title,
-            style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
+            style = (if (adaptive.isPhone) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.displaySmall)
+                .copy(fontWeight = FontWeight.Bold),
             color = Color.White,
-            maxLines = 2,
+            maxLines = if (adaptive.isCompactHeight) 1 else 2,
             overflow = TextOverflow.Ellipsis,
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(if (adaptive.isPhone) 4.dp else 8.dp))
         Text(
             text = metaLine(item),
             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
             color = Color(0xFF46D369),
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = item.overview,
-            style = MaterialTheme.typography.bodyMedium,
-            color = Color.White.copy(alpha = 0.85f),
-            maxLines = 3,
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.widthIn(max = 520.dp),
         )
+        if (!adaptive.isCompactHeight) {
+            Spacer(Modifier.height(if (adaptive.isPhone) 4.dp else 8.dp))
+            Text(
+                text = item.overview,
+                style = if (adaptive.isPhone) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
+                color = Color.White.copy(alpha = 0.85f),
+                maxLines = if (adaptive.isPhone) 2 else 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 520.dp),
+            )
+        }
     }
 }
 

@@ -104,4 +104,15 @@
     <string name="details_starring">主演：%1$s</string>
     <string name="details_episodes_order_asc">↑ 正序</string>
     <string name="details_episodes_order_desc">↓ 倒序</string>
+    <string name="details_expand">▼ 展开</string>
+    <string name="details_collapse">▲ 收起</string>
+    <string name="details_no_synopsis">暂无剧情简介</string>
+    <string name="details_probed_sources_ready">已检测片源 · 点击直接播放</string>
+    <string name="details_probed_sources_checking_suffix"> · 检测中…</string>
+    <string name="details_probing_sources">正在检测可用片源…</string>
+    <string name="details_no_probed_sources">暂无可用播放线路，可点击「播放」重试</string>
+    <string name="details_douban_rating">豆瓣评分</string>
+    <string name="details_douban_votes">%1$d人评价</string>
+    <string name="details_episode_watched_short">✓ 已看</string>
+    <string name="details_no_episodes_fallback">暂无可用剧集信息，可点击「播放」尝试查找</string>
 </resources>

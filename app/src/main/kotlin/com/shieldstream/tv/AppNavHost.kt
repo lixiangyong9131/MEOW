@@ -1,7 +1,13 @@
 package com.shieldstream.tv
 
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.Composable
 import com.shieldstream.tv.intro.ResumeIntro
+import com.shieldstream.tv.ui.theme.LocalLightweightUi
 import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.fillMaxSize
@@ -135,8 +141,24 @@ fun AppNavHost(
                 translationY = size.height * IntroReveal.appOffset(reveal)
             },
     ) {
+    val lightweightUi = LocalLightweightUi.current
     if (hostAllowed) {
-    NavHost(navController = navController, startDestination = start) {
+    NavHost(
+        navController = navController,
+        startDestination = start,
+        enterTransition = {
+            if (lightweightUi) EnterTransition.None else fadeIn(tween(150))
+        },
+        exitTransition = {
+            if (lightweightUi) ExitTransition.None else fadeOut(tween(110))
+        },
+        popEnterTransition = {
+            if (lightweightUi) EnterTransition.None else fadeIn(tween(140))
+        },
+        popExitTransition = {
+            if (lightweightUi) ExitTransition.None else fadeOut(tween(110))
+        },
+    ) {
         composable("setup") {
             val toProfiles = {
                 navController.navigate("profiles") { popUpTo("setup") { inclusive = true } }
@@ -260,6 +282,7 @@ fun AppNavHost(
         composable("downloads") { entry ->
             com.shieldstream.tv.home.DownloadsRoute(
                 onPlay = { if (entry.isVisible()) navController.navigate("player") },
+                onBack = { if (entry.isVisible()) navController.popBackStack() },
             )
         }
         composable("person/{id}") { entry ->
@@ -270,6 +293,7 @@ fun AppNavHost(
                         navController.navigate("details")
                     }
                 },
+                onBack = { if (entry.isVisible()) navController.popBackStack() },
             )
         }
         composable("player") {

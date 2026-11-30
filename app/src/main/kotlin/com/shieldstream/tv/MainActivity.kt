@@ -2,6 +2,8 @@ package com.shieldstream.tv
 
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -76,6 +78,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
+        applyDefaultOrientation()
         applyImmersiveSystemBars()
         StartupTrace.mark("Activity inyectada")
         if (savedInstanceState == null) {
@@ -87,8 +90,7 @@ class MainActivity : ComponentActivity() {
             StartupTrace.mark("primera composición")
             val activeProfile by profiles.active.collectAsState()
             LaunchedEffect(activeProfile.theme) { AppColors.applyTheme(activeProfile.theme) }
-            // Modified build: force full UI so the focus-following Hero backdrop always renders.
-            val lightweightUi = false
+            val lightweightUi by settings.lightweightUi.collectAsState(initial = settings.lightweightUiEnabled)
             val softBackdrops by settings.softBackdrops.collectAsState(initial = settings.softBackdropsEnabled)
             val highResBackdrops by settings.highResBackdrops.collectAsState(initial = settings.highResBackdropsEnabled)
             CompositionLocalProvider(
@@ -145,6 +147,23 @@ class MainActivity : ComponentActivity() {
         if (hasFocus) applyImmersiveSystemBars()
     }
 
+    private fun isTelevisionMode(): Boolean =
+        (resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
+
+    private fun isPhoneFormFactor(): Boolean {
+        if (isTelevisionMode()) return false
+        val smallestDp = resources.configuration.smallestScreenWidthDp
+        return smallestDp in 1..599
+    }
+
+    private fun applyDefaultOrientation() {
+        requestedOrientation = when {
+            isTelevisionMode() -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            isPhoneFormFactor() -> ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
+            else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
+    }
+
     private fun applyImmersiveSystemBars() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
@@ -159,7 +178,9 @@ class MainActivity : ComponentActivity() {
             isAppearanceLightStatusBars = false
             isAppearanceLightNavigationBars = false
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            hide(WindowInsetsCompat.Type.systemBars())
+            if (isTelevisionMode()) {
+                hide(WindowInsetsCompat.Type.systemBars())
+            }
         }
     }
 

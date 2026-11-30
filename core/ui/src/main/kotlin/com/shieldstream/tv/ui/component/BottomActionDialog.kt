@@ -1,18 +1,27 @@
 package com.shieldstream.tv.ui.component
 
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.OnBackPressedDispatcherOwner
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,11 +33,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,6 +52,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -46,7 +60,32 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shieldstream.tv.ui.theme.AppColors
+import com.shieldstream.tv.ui.theme.LocalAdaptiveLayout
 import com.shieldstream.tv.ui.theme.LocalLightweightUi
+
+private tailrec fun Context.findBackDispatcherOwner(): OnBackPressedDispatcherOwner? = when (this) {
+    is OnBackPressedDispatcherOwner -> this
+    is ContextWrapper -> baseContext.findBackDispatcherOwner()
+    else -> null
+}
+
+@Composable
+private fun DialogBackHandler(onBack: () -> Unit) {
+    val currentOnBack by rememberUpdatedState(onBack)
+    val dispatcher = LocalContext.current.findBackDispatcherOwner()?.onBackPressedDispatcher ?: return
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val callback = remember {
+        object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                currentOnBack()
+            }
+        }
+    }
+    DisposableEffect(dispatcher, lifecycleOwner) {
+        dispatcher.addCallback(lifecycleOwner, callback)
+        onDispose { callback.remove() }
+    }
+}
 
 @Composable
 fun BottomActionDialog(
@@ -58,6 +97,8 @@ fun BottomActionDialog(
     consumeOpeningKeyRelease: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    DialogBackHandler(onBack = onDismiss)
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     Box(
         modifier
             .fillMaxSize()
@@ -68,12 +109,15 @@ fun BottomActionDialog(
                     1f to Color.Black.copy(alpha = (scrimAlpha + 0.14f).coerceAtMost(1f)),
                 ),
             )
+            .pointerInput(Unit) { detectTapGestures { onDismiss() } }
             .then(if (consumeOpeningKeyRelease) Modifier.consumeInitialConfirmationKeyUp() else Modifier)
             .onBackKey(enabled = true, onBack = onDismiss),
         contentAlignment = Alignment.BottomCenter,
     ) {
         Column(
-            Modifier.padding(bottom = bottomPadding),
+            Modifier
+                .pointerInput(Unit) { detectTapGestures { } }
+                .padding(start = 16.dp, end = 16.dp, bottom = bottomPadding + navBottom),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
@@ -98,7 +142,8 @@ data class ActionMenuItem(
 )
 
 /**
- * Netflix TV style centered modal action menu with full-width inverted-white focus rows.
+ * Netflix TV style centered modal action menu with full-width inverted-white focus rows,
+ * adapting to a bottom sheet on portrait phones and supporting tap-outside / gesture Back dismissal.
  * [consumeOpeningKeyRelease] prevents the long-press OK key-up from accidentally firing the first item.
  */
 @Composable
@@ -109,26 +154,81 @@ fun ActionMenuDialog(
     scrimAlpha: Float = 0.84f,
     consumeOpeningKeyRelease: Boolean = false,
 ) {
+    DialogBackHandler(onBack = onDismiss)
+    val adaptive = LocalAdaptiveLayout.current
+    val lightweight = LocalLightweightUi.current
     val firstActionRequester = remember { FocusRequester() }
+    var entered by remember { mutableStateOf(lightweight) }
     LaunchedEffect(Unit) {
-        firstActionRequester.requestFocusWithRetry()
+        entered = true
+        if (adaptive.isTv) {
+            firstActionRequester.requestFocusWithRetry()
+        } else {
+            runCatching { firstActionRequester.requestFocus() }
+        }
     }
+    val entryAlpha by animateFloatAsState(
+        targetValue = if (entered) 1f else 0f,
+        animationSpec = tween(if (lightweight) 0 else 140, easing = FastOutSlowInEasing),
+        label = "dialogAlpha",
+    )
+    val entryScale by animateFloatAsState(
+        targetValue = if (entered) 1f else 0.96f,
+        animationSpec = tween(if (lightweight) 0 else 150, easing = FastOutSlowInEasing),
+        label = "dialogScale",
+    )
+    val bottomSheetMode = adaptive.useBottomNav
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val panelShape = if (bottomSheetMode) RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp) else MenuPanelShape
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = scrimAlpha.coerceIn(0.75f, 0.94f)))
+            .background(Color.Black.copy(alpha = scrimAlpha.coerceIn(0.75f, 0.94f) * entryAlpha))
+            .pointerInput(Unit) { detectTapGestures { onDismiss() } }
             .then(if (consumeOpeningKeyRelease) Modifier.consumeInitialConfirmationKeyUp() else Modifier)
             .onBackKey(enabled = true, onBack = onDismiss),
-        contentAlignment = Alignment.Center,
+        contentAlignment = if (bottomSheetMode) Alignment.BottomCenter else Alignment.Center,
     ) {
         Column(
             modifier = Modifier
-                .width(460.dp)
-                .clip(MenuPanelShape)
-                .background(Color(0xFA121214))
-                .border(1.dp, Color.White.copy(alpha = 0.12f), MenuPanelShape)
-                .padding(horizontal = 24.dp, vertical = 22.dp),
+                .then(
+                    if (bottomSheetMode) {
+                        Modifier.fillMaxWidth()
+                    } else {
+                        Modifier
+                            .padding(horizontal = 16.dp, vertical = 16.dp)
+                            .widthIn(max = adaptive.actionDialogMaxWidth)
+                            .fillMaxWidth()
+                    },
+                )
+                .graphicsLayer {
+                    alpha = entryAlpha
+                    scaleX = if (bottomSheetMode) 1f else entryScale
+                    scaleY = if (bottomSheetMode) 1f else entryScale
+                    translationY = if (bottomSheetMode) (1f - entryAlpha) * 48f else 0f
+                }
+                .pointerInput(Unit) { detectTapGestures { } }
+                .clip(panelShape)
+                .background(Color(0xFA141418))
+                .border(1.dp, Color.White.copy(alpha = 0.12f), panelShape)
+                .padding(
+                    start = 24.dp,
+                    end = 24.dp,
+                    top = 20.dp,
+                    bottom = 22.dp + if (bottomSheetMode) navBottom else 0.dp,
+                ),
         ) {
+            if (bottomSheetMode) {
+                Box(
+                    Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .padding(bottom = 14.dp)
+                        .width(36.dp)
+                        .height(4.dp)
+                        .background(Color.White.copy(alpha = 0.24f), RoundedCornerShape(50)),
+                )
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     Modifier

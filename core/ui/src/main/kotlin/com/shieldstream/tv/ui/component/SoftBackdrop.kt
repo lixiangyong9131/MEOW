@@ -198,21 +198,32 @@ private const val AmbientHeight = 144
 private const val AmbientRadius = 18
 
 private object AmbientTransformation : Transformation {
-    override val cacheKey: String = "ambient-$AmbientWidth-$AmbientRadius"
+    override val cacheKey: String = "ambient-$AmbientWidth-$AmbientRadius-565"
+
+    private val threadBuffers = object : ThreadLocal<Pair<IntArray, IntArray>>() {
+        override fun initialValue(): Pair<IntArray, IntArray> =
+            IntArray(AmbientWidth * AmbientHeight) to IntArray(AmbientWidth * AmbientHeight)
+    }
 
     override suspend fun transform(input: Bitmap, size: Size): Bitmap {
-        val scaled = Bitmap.createScaledBitmap(input, AmbientWidth, AmbientHeight, true)
-        val pixels = IntArray(AmbientWidth * AmbientHeight)
+        val scaled = if (input.width == AmbientWidth && input.height == AmbientHeight) {
+            input
+        } else {
+            Bitmap.createScaledBitmap(input, AmbientWidth, AmbientHeight, true)
+        }
+        val (pixels, scratch) = threadBuffers.get()!!
         scaled.getPixels(pixels, 0, AmbientWidth, 0, 0, AmbientWidth, AmbientHeight)
-        boxBlur(pixels, AmbientWidth, AmbientHeight, AmbientRadius, passes = 3)
-        val output = Bitmap.createBitmap(AmbientWidth, AmbientHeight, Bitmap.Config.ARGB_8888)
+        if (scaled !== input) scaled.recycle()
+        boxBlurWithScratch(pixels, scratch, AmbientWidth, AmbientHeight, AmbientRadius, passes = 3)
+        // Ambient color wash is strictly opaque: RGB_565 halves decoded memory & GPU upload bandwidth.
+        val output = Bitmap.createBitmap(AmbientWidth, AmbientHeight, Bitmap.Config.RGB_565)
         output.setPixels(pixels, 0, AmbientWidth, 0, 0, AmbientWidth, AmbientHeight)
         return output
     }
 }
 
 private object SoftenTransformation : Transformation {
-    override val cacheKey: String = "soften-$SoftWidth-$SoftRadius"
+    override val cacheKey: String = "soften-$SoftWidth-$SoftRadius-565"
 
     override suspend fun transform(input: Bitmap, size: Size): Bitmap {
         val source = if (input.width > SoftWidth) {
@@ -224,9 +235,13 @@ private object SoftenTransformation : Transformation {
         val width = source.width
         val height = source.height
         val pixels = IntArray(width * height)
+        val scratch = IntArray(pixels.size)
         source.getPixels(pixels, 0, width, 0, 0, width, height)
-        boxBlur(pixels, width, height, SoftRadius)
-        val output = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val hasAlpha = source.hasAlpha()
+        if (source !== input) source.recycle()
+        boxBlurWithScratch(pixels, scratch, width, height, SoftRadius, passes = 3)
+        val config = if (hasAlpha) Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565
+        val output = Bitmap.createBitmap(width, height, config)
         output.setPixels(pixels, 0, width, 0, 0, width, height)
         return output
     }
@@ -239,6 +254,18 @@ private object SoftenTransformation : Transformation {
 internal fun boxBlur(pixels: IntArray, width: Int, height: Int, radius: Int, passes: Int = 3) {
     if (radius <= 0 || width <= 0 || height <= 0) return
     val scratch = IntArray(pixels.size)
+    boxBlurWithScratch(pixels, scratch, width, height, radius, passes)
+}
+
+private fun boxBlurWithScratch(
+    pixels: IntArray,
+    scratch: IntArray,
+    width: Int,
+    height: Int,
+    radius: Int,
+    passes: Int = 3,
+) {
+    if (radius <= 0 || width <= 0 || height <= 0) return
     repeat(passes) {
         blurLine(pixels, scratch, lines = height, length = width, lineStride = width, step = 1, radius = radius)
         blurLine(scratch, pixels, lines = width, length = height, lineStride = 1, step = width, radius = radius)

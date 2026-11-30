@@ -142,4 +142,6 @@
     <string name="home_filter_era_2000s">Años 2000</string>
     <string name="home_filter_era_90s">Años 90</string>
     <string name="home_filter_era_80s">Años 80</string>
+    <string name="home_search_touch_hint">Buscar películas, series o actores…</string>
+    <string name="home_filters_button">Filtros</string>
 </resources>

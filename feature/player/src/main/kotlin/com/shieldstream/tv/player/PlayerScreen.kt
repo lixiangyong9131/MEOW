@@ -18,9 +18,18 @@ import androidx.compose.foundation.border
 import androidx.compose.ui.text.style.TextOverflow
 import com.shieldstream.tv.model.PlaybackVideoInfo
 import android.app.Activity
+import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.os.Build
+import android.provider.Settings
+import android.util.Rational
 import android.view.View
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
@@ -31,6 +40,16 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.core.app.PictureInPictureModeChangedInfo
+import androidx.core.util.Consumer
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -103,6 +122,7 @@ import com.shieldstream.tv.ui.component.PlaybackMediaBadges
 import com.shieldstream.tv.ui.component.onBackKey
 import com.shieldstream.tv.ui.component.tvClickable
 import com.shieldstream.tv.ui.theme.AppColors
+import com.shieldstream.tv.ui.theme.LocalAdaptiveLayout
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 
@@ -142,7 +162,51 @@ fun PlayerScreen(
         (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) ==
             android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
     }
+    val adaptive = LocalAdaptiveLayout.current
     val showTouchControls = !isTv
+    var isInPipMode by remember {
+        mutableStateOf(
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
+                context.findActivity()?.isInPictureInPictureMode == true,
+        )
+    }
+    val canEnterPip = remember(context, isTv) {
+        !isTv &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            context.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+    }
+    DisposableEffect(context, isTv) {
+        val activity = context.findActivity()
+        val compActivity = activity as? ComponentActivity
+        val pipListener = Consumer<PictureInPictureModeChangedInfo> { info ->
+            isInPipMode = info.isInPictureInPictureMode
+        }
+        compActivity?.addOnPictureInPictureModeChangedListener(pipListener)
+        val previousOrientation = activity?.requestedOrientation
+        if (!isTv && activity != null) {
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            WindowCompat.getInsetsController(activity.window, activity.window.decorView).apply {
+                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                hide(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+        onDispose {
+            compActivity?.removeOnPictureInPictureModeChangedListener(pipListener)
+            if (!isTv && activity != null) {
+                val smallestDp = activity.resources.configuration.smallestScreenWidthDp
+                activity.requestedOrientation = previousOrientation ?: if (smallestDp in 1..599) {
+                    ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
+                } else {
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                }
+                activity.window.attributes = activity.window.attributes.apply {
+                    screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                }
+                WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+                    .show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
     val sources by viewModel.sources.collectAsStateWithLifecycle()
     val activeSourceIndex by viewModel.activeSourceIndex.collectAsStateWithLifecycle()
     val hasNextEpisode by viewModel.hasNextEpisode.collectAsStateWithLifecycle()
@@ -203,9 +267,12 @@ fun PlayerScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val playback = rememberPlaybackState(player)
     var controlsVisible by remember { mutableStateOf(true) }
     var interactions by remember { mutableIntStateOf(0) }
+    var screenLocked by remember { mutableStateOf(false) }
+    var lockedHintVisible by remember { mutableStateOf(false) }
+    var holdBoostActive by remember { mutableStateOf(false) }
+    var gestureHud by remember { mutableStateOf<Pair<ImageVector, String>?>(null) }
     var seekFeedback by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(seekFeedback) {
         if (seekFeedback != null) {
@@ -213,10 +280,26 @@ fun PlayerScreen(
             seekFeedback = null
         }
     }
+    LaunchedEffect(gestureHud) {
+        if (gestureHud != null) {
+            delay(900)
+            gestureHud = null
+        }
+    }
+    LaunchedEffect(lockedHintVisible, screenLocked) {
+        if (lockedHintVisible && screenLocked) {
+            delay(3_000)
+            lockedHintVisible = false
+        }
+    }
+    BackHandler(enabled = screenLocked) {
+        lockedHintVisible = true
+    }
 
     var scrubMs by remember { mutableStateOf<Long?>(null) }
     var resumeAfterScrub by remember { mutableStateOf(false) }
     val scrubbing = scrubMs != null
+    val playback = rememberPlaybackState(player, activePolling = (controlsVisible || scrubbing) && !isInPipMode)
     val mediaUri = remember(player, scrubbing) {
         player?.currentMediaItem?.localConfiguration?.uri
             ?.takeUnless { player?.videoFormat?.codecs?.let { c -> c.startsWith("dvhe.05") || c.startsWith("dvh1.05") } == true }
@@ -367,11 +450,11 @@ fun PlayerScreen(
             }
         }
         val okKey = event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter
-        if (okKey && nextUp is NextUpUiState.Showing && scrubMs == null && !syncOpen) {
+        if (okKey && !controlsVisible && nextUp is NextUpUiState.Showing && scrubMs == null && !syncOpen) {
             viewModel.playNextNow()
             return true
         }
-        if (okKey && skipVisible && scrubMs == null && !syncOpen) {
+        if (okKey && !controlsVisible && skipVisible && scrubMs == null && !syncOpen) {
             viewModel.skipSegment()
             return true
         }
@@ -552,16 +635,62 @@ fun PlayerScreen(
             activeExternal?.let { ExternalSubtitleOverlay(exoPlayer, it, subtitleTiming, subtitleAppearance) }
         }
 
-        if (state == PlayerUiState.Playing) {
+        if (state == PlayerUiState.Playing && !isInPipMode) {
             if (!tracksOpen && !episodesOpen && !sourcesOpen && !skipOpen && !speedOpen && !syncOpen) {
                 val currentPlayer by rememberUpdatedState(player)
+                val currentBaseSpeed by rememberUpdatedState(playbackSpeed)
+                val audioManager = remember(context) { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
+                var gestureBrightness by remember { mutableStateOf(-1f) }
+                var gestureVolumeFraction by remember { mutableStateOf(-1f) }
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .pointerInput(Unit) {
+                        .pointerInput(screenLocked, showTouchControls) {
                             detectTapGestures(
+                                onDoubleTap = if (showTouchControls && !screenLocked) {
+                                    { tapOffset ->
+                                        val p = currentPlayer
+                                        if (p != null && size.width > 0) {
+                                            val ratio = tapOffset.x / size.width.toFloat()
+                                            when {
+                                                ratio < 0.32f -> {
+                                                    p.seekTo((p.currentPosition - 10_000L).coerceAtLeast(0L))
+                                                    seekFeedback = "«« 10 s"
+                                                }
+                                                ratio > 0.68f -> {
+                                                    val dur = p.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
+                                                    p.seekTo((p.currentPosition + 10_000L).coerceAtMost(dur))
+                                                    seekFeedback = "10 s »»"
+                                                }
+                                                else -> {
+                                                    if (p.isPlaying) p.pause() else p.play()
+                                                    showControls()
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    null
+                                },
+                                onPress = {
+                                    if (showTouchControls && !screenLocked) {
+                                        val releasedQuickly = withTimeoutOrNull(360L) { tryAwaitRelease() } != null
+                                        if (!releasedQuickly && currentPlayer?.isPlaying == true) {
+                                            holdBoostActive = true
+                                            currentPlayer?.setPlaybackSpeed(2.0f)
+                                            try {
+                                                tryAwaitRelease()
+                                            } finally {
+                                                holdBoostActive = false
+                                                currentPlayer?.setPlaybackSpeed(currentBaseSpeed)
+                                            }
+                                        }
+                                    }
+                                },
                                 onTap = {
-                                    if (scrubMs != null) {
+                                    if (screenLocked) {
+                                        lockedHintVisible = !lockedHintVisible
+                                    } else if (scrubMs != null) {
                                         scrubMs = null
                                         if (resumeAfterScrub) currentPlayer?.play()
                                         showControls()
@@ -572,10 +701,67 @@ fun PlayerScreen(
                                     }
                                 },
                             )
-                        },
+                        }
+                        .then(
+                            if (showTouchControls && !screenLocked) {
+                                Modifier.pointerInput(Unit) {
+                                    var leftSide = true
+                                    detectVerticalDragGestures(
+                                        onDragStart = { startOffset ->
+                                            leftSide = startOffset.x < size.width * 0.5f
+                                            if (leftSide) {
+                                                val act = context.findActivity()
+                                                val winBr = act?.window?.attributes?.screenBrightness ?: -1f
+                                                gestureBrightness = if (winBr in 0.01f..1f) {
+                                                    winBr
+                                                } else {
+                                                    runCatching {
+                                                        Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS) / 255f
+                                                    }.getOrDefault(0.5f).coerceIn(0.02f, 1f)
+                                                }
+                                            } else {
+                                                val am = audioManager
+                                                if (am != null) {
+                                                    val maxV = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                                    val curV = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+                                                    gestureVolumeFraction = (curV.toFloat() / maxV).coerceIn(0f, 1f)
+                                                }
+                                            }
+                                        },
+                                        onVerticalDrag = { change, dragAmount ->
+                                            if (size.height <= 0) return@detectVerticalDragGestures
+                                            change.consume()
+                                            val delta = -dragAmount / (size.height * 0.80f)
+                                            if (leftSide) {
+                                                val next = (gestureBrightness + delta).coerceIn(0.02f, 1f)
+                                                gestureBrightness = next
+                                                context.findActivity()?.window?.let { win ->
+                                                    win.attributes = win.attributes.apply { screenBrightness = next }
+                                                }
+                                                gestureHud = LineIcons.Sun to texts.get(StringsR.string.player_brightness_value, (next * 100f).roundToInt())
+                                            } else {
+                                                val am = audioManager ?: return@detectVerticalDragGestures
+                                                val maxV = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                                val next = (gestureVolumeFraction + delta).coerceIn(0f, 1f)
+                                                gestureVolumeFraction = next
+                                                val targetVol = (next * maxV).roundToInt().coerceIn(0, maxV)
+                                                am.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
+                                                gestureHud = LineIcons.Volume to texts.get(StringsR.string.player_volume_value, (next * 100f).roundToInt())
+                                            }
+                                        },
+                                    )
+                                }
+                            } else {
+                                Modifier
+                            },
+                        ),
                 )
             }
-            AnimatedVisibility(visible = controlsVisible && !syncOpen && !episodesOpen && !sourcesOpen && !skipOpen && !speedOpen, enter = fadeIn(), exit = fadeOut()) {
+            AnimatedVisibility(
+                visible = controlsVisible && !screenLocked && !syncOpen && !episodesOpen && !sourcesOpen && !skipOpen && !speedOpen,
+                enter = fadeIn(tween(150)),
+                exit = fadeOut(tween(120)),
+            ) {
                 val activeSourceLabel = sources.getOrNull(activeSourceIndex)?.let { src ->
                     src.provider?.removePrefix("CMS·")?.ifBlank { null }
                         ?: src.title.substringBefore(" · ").ifBlank { null }
@@ -593,6 +779,8 @@ fun PlayerScreen(
                     playbackSpeed = playbackSpeed,
                     hasNextEpisode = hasNextEpisode,
                     showTouchControls = showTouchControls,
+                    compactMode = adaptive.isPhone,
+                    canEnterPip = canEnterPip,
                     bottomBarRequester = bottomBarRequester,
                     onActionRowFocusChanged = { actionRowFocused = it },
                     onReturnFocusToPlayer = {
@@ -600,6 +788,23 @@ fun PlayerScreen(
                         runCatching { focusRequester.requestFocus() }
                     },
                     onBack = onBack,
+                    onLockScreen = {
+                        screenLocked = true
+                        controlsVisible = false
+                        lockedHintVisible = true
+                    },
+                    onEnterPip = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            controlsVisible = false
+                            runCatching {
+                                context.findActivity()?.enterPictureInPictureMode(
+                                    PictureInPictureParams.Builder()
+                                        .setAspectRatio(Rational(16, 9))
+                                        .build(),
+                                )
+                            }
+                        }
+                    },
                     onTogglePlayPause = {
                         player?.let { p -> if (p.isPlaying) p.pause() else p.play() }
                         showControls()
@@ -639,15 +844,75 @@ fun PlayerScreen(
                     onInteraction = { showControls() },
                 )
             }
+            if (screenLocked && lockedHintVisible) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 28.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(50))
+                        .clickable(interactionSource = null, indication = null) {
+                            screenLocked = false
+                            lockedHintVisible = false
+                            showControls()
+                        }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                ) {
+                    Icon(AppIcons.Lock, contentDescription = null, tint = AppColors.Accent, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = localizedStringResource(StringsR.string.player_screen_locked),
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    )
+                }
+            }
+            if (holdBoostActive) {
+                Text(
+                    text = localizedStringResource(StringsR.string.player_hold_2x),
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 28.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .border(1.dp, AppColors.Accent.copy(alpha = 0.7f), RoundedCornerShape(50))
+                        .padding(horizontal = 18.dp, vertical = 8.dp),
+                )
+            }
+            gestureHud?.let { (hudIcon, hudText) ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 36.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(50))
+                        .padding(horizontal = 18.dp, vertical = 9.dp),
+                ) {
+                    Icon(hudIcon, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = hudText,
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    )
+                }
+            }
             seekFeedback?.let {
                 Text(
                     text = it,
                     color = Color.White,
-                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
-                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                        .background(Color.Black.copy(alpha = 0.62f), RoundedCornerShape(50))
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(50))
+                        .padding(horizontal = 24.dp, vertical = 10.dp),
                 )
             }
         }
@@ -849,8 +1114,9 @@ fun PlayerScreen(
         }
 
         val pillBottom by animateDpAsState(if (controlsVisible) 150.dp else 48.dp, label = "pillBottom")
-        val pillModifier = Modifier.align(Alignment.BottomEnd).padding(end = 48.dp, bottom = pillBottom)
-        if (state == PlayerUiState.Playing && !tracksOpen && !episodesOpen && !sourcesOpen && !skipOpen && !speedOpen) {
+        val pillEnd = if (adaptive.isPhone) 24.dp else 48.dp
+        val pillModifier = Modifier.align(Alignment.BottomEnd).padding(end = pillEnd, bottom = pillBottom)
+        if (state == PlayerUiState.Playing && !isInPipMode && !screenLocked && !tracksOpen && !episodesOpen && !sourcesOpen && !skipOpen && !speedOpen) {
             (nextUp as? NextUpUiState.Showing)?.let { next ->
                 val target = if (next.secondsLeft <= NEXT_FILL_SECONDS) 1f - next.secondsLeft / NEXT_FILL_SECONDS.toFloat() else 0f
                 val fill by animateFloatAsState(target, animationSpec = tween(500, easing = LinearEasing), label = "nextFill")
@@ -858,6 +1124,7 @@ fun PlayerScreen(
                     text = localizedStringResource(StringsR.string.player_next_episode),
                     icon = AppIcons.SkipNext,
                     fill = fill,
+                    showOkBadge = isTv && !controlsVisible,
                     modifier = pillModifier,
                     onClick = { viewModel.playNextNow() },
                 )
@@ -868,6 +1135,7 @@ fun PlayerScreen(
                         text = skip.label,
                         icon = AppIcons.FastForward,
                         fill = null,
+                        showOkBadge = isTv && !controlsVisible,
                         modifier = pillModifier,
                         onClick = { viewModel.skipSegment() },
                     )
@@ -875,10 +1143,12 @@ fun PlayerScreen(
             }
         }
 
-        when (val s = state) {
-            is PlayerUiState.Resolving -> StatusOverlay(title = title, message = s.message, loading = true)
-            is PlayerUiState.Error -> StatusOverlay(title = title, message = s.message, loading = false)
-            PlayerUiState.Playing -> Unit
+        if (!isInPipMode) {
+            when (val s = state) {
+                is PlayerUiState.Resolving -> StatusOverlay(title = title, message = s.message, loading = true)
+                is PlayerUiState.Error -> StatusOverlay(title = title, message = s.message, loading = false)
+                PlayerUiState.Playing -> Unit
+            }
         }
     }
 }
@@ -891,11 +1161,12 @@ private fun PlayerPill(
     text: String,
     icon: ImageVector,
     fill: Float?,
+    showOkBadge: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
 ) {
     val isSkipButton = fill == null
-    val shape = RoundedCornerShape(if (isSkipButton) 4.dp else 50.dp)
+    val shape = RoundedCornerShape(if (isSkipButton) 6.dp else 50.dp)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
@@ -915,14 +1186,28 @@ private fun PlayerPill(
                 },
             )
             .padding(
-                start = if (isSkipButton) 22.dp else 14.dp,
-                end = if (isSkipButton) 22.dp else 18.dp,
-                top = if (isSkipButton) 10.dp else 8.dp,
-                bottom = if (isSkipButton) 10.dp else 8.dp,
+                start = if (isSkipButton) 18.dp else 14.dp,
+                end = if (isSkipButton) 18.dp else 18.dp,
+                top = if (isSkipButton) 9.dp else 8.dp,
+                bottom = if (isSkipButton) 9.dp else 8.dp,
             ),
     ) {
         if (!isSkipButton) {
             Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+        }
+        if (showOkBadge) {
+            Text(
+                text = "OK",
+                color = if (isSkipButton) Color.White else Color.Black,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                modifier = Modifier
+                    .background(
+                        if (isSkipButton) Color.Black.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.92f),
+                        RoundedCornerShape(4.dp),
+                    )
+                    .padding(horizontal = 5.dp, vertical = 1.dp),
+            )
             Spacer(Modifier.width(8.dp))
         }
         Text(
@@ -952,27 +1237,39 @@ private class PlaybackState {
 }
 
 @Composable
-private fun rememberPlaybackState(player: ExoPlayer?): PlaybackState {
+private fun rememberPlaybackState(player: ExoPlayer?, activePolling: Boolean = true): PlaybackState {
     val state = remember { PlaybackState() }
+    fun syncFromPlayer(p: ExoPlayer?) {
+        p ?: return
+        state.isPlaying = p.isPlaying
+        state.positionMs = p.currentPosition
+        state.durationMs = p.duration.coerceAtLeast(0L)
+        state.bufferedMs = p.bufferedPosition
+    }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 state.isPlaying = isPlaying
+                syncFromPlayer(player)
             }
-
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int,
+            ) {
+                syncFromPlayer(player)
+            }
         }
         player?.addListener(listener)
-        state.isPlaying = player?.isPlaying == true
+        syncFromPlayer(player)
         onDispose { player?.removeListener(listener) }
     }
-    LaunchedEffect(player) {
+    // Only poll timeline ticks when the timeline UI is actually visible: zero background UI wakeups during playback!
+    LaunchedEffect(player, activePolling) {
+        if (!activePolling || player == null) return@LaunchedEffect
         while (true) {
-            player?.let {
-                state.positionMs = it.currentPosition
-                state.durationMs = it.duration.coerceAtLeast(0L)
-                state.bufferedMs = it.bufferedPosition
-            }
-            delay(500)
+            syncFromPlayer(player)
+            delay(250)
         }
     }
     return state
@@ -985,17 +1282,21 @@ private fun ControlsOverlay(
     playback: PlaybackState,
     scrubMs: Long?,
     thumbs: SeekThumbnails?,
-    thumbnailsEnabled: Boolean,
+    @Suppress("UNUSED_PARAMETER") thumbnailsEnabled: Boolean,
     hasEpisodes: Boolean = false,
     hasSources: Boolean = false,
     activeSourceLabel: String? = null,
     playbackSpeed: Float = 1f,
     hasNextEpisode: Boolean = false,
     showTouchControls: Boolean = true,
+    compactMode: Boolean = false,
+    canEnterPip: Boolean = false,
     bottomBarRequester: FocusRequester = remember { FocusRequester() },
     onActionRowFocusChanged: (Boolean) -> Unit = {},
     onReturnFocusToPlayer: () -> Unit = {},
     onBack: () -> Unit = {},
+    onLockScreen: () -> Unit = {},
+    onEnterPip: () -> Unit = {},
     onTogglePlayPause: () -> Unit = {},
     onSeekTo: (Long) -> Unit = {},
     onOpenEpisodes: () -> Unit = {},
@@ -1007,12 +1308,16 @@ private fun ControlsOverlay(
     onInteraction: () -> Unit = {},
 ) {
     var dragMs by remember { mutableStateOf<Long?>(null) }
-    val shownMs = dragMs ?: scrubMs ?: playback.positionMs
+    val horizontalInset = when {
+        compactMode -> 24.dp
+        showTouchControls -> 36.dp
+        else -> 48.dp
+    }
     Box(Modifier.fillMaxSize()) {
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(150.dp)
+                .height(if (compactMode) 110.dp else 150.dp)
                 .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.85f), Color.Transparent))),
         )
         Row(
@@ -1020,7 +1325,11 @@ private fun ControlsOverlay(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .fillMaxWidth()
-                .padding(start = if (showTouchControls) 36.dp else 48.dp, top = if (showTouchControls) 24.dp else 28.dp, end = 48.dp),
+                .padding(
+                    start = horizontalInset,
+                    top = if (compactMode) 16.dp else if (showTouchControls) 24.dp else 28.dp,
+                    end = horizontalInset,
+                ),
         ) {
             if (showTouchControls) {
                 Box(
@@ -1045,13 +1354,53 @@ private fun ControlsOverlay(
                 Text(
                     text = title,
                     color = Color.White,
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    style = (if (compactMode) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge)
+                        .copy(fontWeight = FontWeight.Bold),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 videoInfo?.let {
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(if (compactMode) 4.dp else 8.dp))
                     PlaybackMediaBadges(it)
+                }
+            }
+            if (showTouchControls) {
+                Spacer(Modifier.width(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (canEnterPip) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.12f))
+                                .focusProperties { canFocus = false }
+                                .clickable(interactionSource = null, indication = null, onClick = onEnterPip),
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.Pip,
+                                contentDescription = localizedStringResource(StringsR.string.player_pip),
+                                tint = Color.White,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.12f))
+                            .focusProperties { canFocus = false }
+                            .clickable(interactionSource = null, indication = null, onClick = onLockScreen),
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Unlock,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
                 }
             }
         }
@@ -1059,13 +1408,13 @@ private fun ControlsOverlay(
         if (showTouchControls && scrubMs == null && dragMs == null) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(36.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (compactMode) 28.dp else 36.dp),
                 modifier = Modifier.align(Alignment.Center),
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(52.dp)
+                        .size(if (compactMode) 46.dp else 52.dp)
                         .clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.45f))
                         .focusProperties { canFocus = false }
@@ -1082,7 +1431,7 @@ private fun ControlsOverlay(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(72.dp)
+                        .size(if (compactMode) 62.dp else 72.dp)
                         .clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.55f))
                         .border(1.5.dp, Color.White.copy(alpha = 0.28f), CircleShape)
@@ -1093,13 +1442,13 @@ private fun ControlsOverlay(
                         imageVector = if (playback.isPlaying) AppIcons.Pause else AppIcons.Play,
                         contentDescription = null,
                         tint = Color.White,
-                        modifier = Modifier.size(34.dp),
+                        modifier = Modifier.size(if (compactMode) 28.dp else 34.dp),
                     )
                 }
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(52.dp)
+                        .size(if (compactMode) 46.dp else 52.dp)
                         .clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.45f))
                         .focusProperties { canFocus = false }
@@ -1120,12 +1469,13 @@ private fun ControlsOverlay(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.9f))))
-                .padding(start = 48.dp, end = 48.dp, top = 60.dp, bottom = 28.dp),
+                .padding(
+                    start = horizontalInset,
+                    end = horizontalInset,
+                    top = if (compactMode) 36.dp else 60.dp,
+                    bottom = if (compactMode) 16.dp else 28.dp,
+                ),
         ) {
-            if (scrubMs != null) {
-                SeekThumbnailStrip(thumbs = thumbs, targetMs = scrubMs, durationMs = playback.durationMs)
-                Spacer(Modifier.height(18.dp))
-            }
             if (!showTouchControls && !playback.isPlaying && scrubMs == null && dragMs == null) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -1157,43 +1507,23 @@ private fun ControlsOverlay(
                     )
                 }
             }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                if (scrubMs != null || dragMs != null) {
-                    Text(
-                        text = formatTime(shownMs),
-                        color = Color.White,
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    Spacer(Modifier.width(16.dp))
-                }
-                Box(Modifier.weight(1f)) {
-                    SeekBar(
-                        playback = playback,
-                        positionMs = shownMs,
-                        onDragPosition = { dragMs = it },
-                        onSeekTo = onSeekTo,
-                        onInteraction = onInteraction,
-                    )
-                }
-                if (playback.durationMs > 0) {
-                    Spacer(Modifier.width(16.dp))
-                    Text(
-                        text = "-" + formatTime((playback.durationMs - shownMs).coerceAtLeast(0L)),
-                        color = Color.White.copy(alpha = 0.90f),
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                }
-            }
-            Spacer(Modifier.height(14.dp))
+            PlayerTimelineSection(
+                playback = playback,
+                scrubMs = scrubMs,
+                dragMs = dragMs,
+                thumbs = thumbs,
+                onDragPosition = { dragMs = it },
+                onSeekTo = onSeekTo,
+                onInteraction = onInteraction,
+            )
+            Spacer(Modifier.height(if (compactMode) 8.dp else 14.dp))
             if (scrubMs == null) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .then(if (showTouchControls) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
                         .onFocusChanged { onActionRowFocusChanged(it.hasFocus) },
                 ) {
                     var firstAssigned = false
@@ -1470,6 +1800,59 @@ private val NetflixSpeedIcon: ImageVector by lazy {
 }
 
 /**
+ * Isolates frequent [PlaybackState.positionMs] / [PlaybackState.bufferedMs] state reads into a
+ * dedicated leaf scope so [ControlsOverlay] (title, badges, center buttons, bottom pills) does not
+ * recompose on every 250ms timeline tick.
+ */
+@Composable
+private fun PlayerTimelineSection(
+    playback: PlaybackState,
+    scrubMs: Long?,
+    dragMs: Long?,
+    thumbs: SeekThumbnails?,
+    onDragPosition: (Long?) -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onInteraction: () -> Unit,
+) {
+    val shownMs = dragMs ?: scrubMs ?: playback.positionMs
+    if (scrubMs != null) {
+        SeekThumbnailStrip(thumbs = thumbs, targetMs = scrubMs, durationMs = playback.durationMs)
+        Spacer(Modifier.height(18.dp))
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        if (scrubMs != null || dragMs != null) {
+            Text(
+                text = formatTime(shownMs),
+                color = Color.White,
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Spacer(Modifier.width(16.dp))
+        }
+        Box(Modifier.weight(1f)) {
+            SeekBar(
+                playback = playback,
+                positionMs = shownMs,
+                activeScrub = scrubMs != null || dragMs != null,
+                onDragPosition = onDragPosition,
+                onSeekTo = onSeekTo,
+                onInteraction = onInteraction,
+            )
+        }
+        if (playback.durationMs > 0) {
+            Spacer(Modifier.width(16.dp))
+            Text(
+                text = "-" + formatTime((playback.durationMs - shownMs).coerceAtLeast(0L)),
+                color = Color.White.copy(alpha = 0.90f),
+                style = MaterialTheme.typography.titleMedium,
+            )
+        }
+    }
+}
+
+/**
  * Fraction of [durationMs] covered by [ms], or null while the duration is unknown (0 or less).
  * Without this guard an unknown duration made any position render as a full bar.
  */
@@ -1480,6 +1863,7 @@ internal fun seekFraction(ms: Long, durationMs: Long): Float? =
 private fun SeekBar(
     playback: PlaybackState,
     positionMs: Long,
+    activeScrub: Boolean = false,
     onDragPosition: (Long?) -> Unit = {},
     onSeekTo: (Long) -> Unit = {},
     onInteraction: () -> Unit = {},
@@ -1491,10 +1875,12 @@ private fun SeekBar(
     val currentOnSeekTo by rememberUpdatedState(onSeekTo)
     val currentOnInteraction by rememberUpdatedState(onInteraction)
     var lastDraggedMs by remember { mutableStateOf<Long?>(null) }
+    val barHeight by animateDpAsState(if (activeScrub || lastDraggedMs != null) 7.dp else 4.dp, tween(120), label = "seekBarHeight")
+    val thumbSize by animateDpAsState(if (activeScrub || lastDraggedMs != null) 20.dp else 14.dp, tween(120), label = "seekThumbSize")
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .height(32.dp)
+            .height(36.dp)
             .pointerInput(Unit) {
                 detectTapGestures { offset ->
                     val duration = currentDuration
@@ -1541,16 +1927,24 @@ private fun SeekBar(
             },
         contentAlignment = Alignment.CenterStart,
     ) {
-        Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.25f)))
+        val barCorner = RoundedCornerShape(4.dp)
+        Box(Modifier.fillMaxWidth().height(barHeight).clip(barCorner).background(Color.White.copy(alpha = 0.25f)))
         if (played != null && buffered != null) {
-            Box(Modifier.fillMaxWidth(buffered).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.45f)))
-            Box(Modifier.fillMaxWidth(played).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFFE50914)))
+            Box(Modifier.fillMaxWidth(buffered).height(barHeight).clip(barCorner).background(Color.White.copy(alpha = 0.45f)))
+            Box(Modifier.fillMaxWidth(played).height(barHeight).clip(barCorner).background(AppColors.Accent))
             Box(
                 Modifier
-                    .offset(x = maxWidth * played - 7.dp)
-                    .size(14.dp)
+                    .offset(x = maxWidth * played - thumbSize / 2)
+                    .size(thumbSize)
                     .clip(CircleShape)
-                    .background(Color(0xFFE50914)),
+                    .background(AppColors.Accent)
+                    .then(
+                        if (activeScrub || lastDraggedMs != null) {
+                            Modifier.border(2.dp, Color.White, CircleShape)
+                        } else {
+                            Modifier
+                        },
+                    ),
             )
         }
     }

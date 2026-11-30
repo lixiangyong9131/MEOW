@@ -24,6 +24,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -331,14 +334,16 @@ private fun TracksView(
     }
     val audioFocusIndex = audio.indexOfFirst { it.selected }.coerceAtLeast(0)
 
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 16.dp), contentAlignment = Alignment.Center) {
         Row(
-            horizontalArrangement = Arrangement.spacedBy(44.dp),
+            horizontalArrangement = Arrangement.spacedBy(28.dp),
             modifier = Modifier
-                .height(TracksPanelHeight)
-                .background(Color(0xE0101012), RoundedCornerShape(10.dp))
+                .heightIn(max = TracksPanelHeight)
+                .fillMaxHeight(0.86f)
+                .widthIn(max = 640.dp)
+                .background(Color(0xE6101014), RoundedCornerShape(12.dp))
                 .pointerInput(Unit) { detectTapGestures { } }
-                .padding(horizontal = 34.dp, vertical = 28.dp),
+                .padding(horizontal = 26.dp, vertical = 22.dp),
         ) {
             OptionColumn(
                 title = localizedStringResource(StringsR.string.player_audio),
@@ -347,7 +352,7 @@ private fun TracksView(
                 onClick = { it.onSelect() },
                 focusIndex = audioFocusIndex,
                 focusRequester = initialFocus,
-                modifier = Modifier.width(TrackColumnWidth),
+                modifier = Modifier.weight(1f).widthIn(max = TrackColumnWidth),
             )
             OptionColumn(
                 title = localizedStringResource(StringsR.string.player_subtitles),
@@ -356,7 +361,7 @@ private fun TracksView(
                 onClick = { it.onSelect() },
                 focusIndex = -1,
                 focusRequester = null,
-                modifier = Modifier.width(TrackColumnWidth),
+                modifier = Modifier.weight(1f).widthIn(max = TrackColumnWidth),
             )
         }
     }
@@ -370,6 +375,7 @@ internal fun SingleColumnSheet(
     showCloseButton: Boolean = true,
     onDismiss: () -> Unit,
 ) {
+    BackHandler(onBack = onDismiss)
     val initialFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         withFrameNanos { }
@@ -377,24 +383,26 @@ internal fun SingleColumnSheet(
     }
     val focusIdx = initialFocusIndex.coerceIn(0, (options.size - 1).coerceAtLeast(0))
     val sheetWidth = 340.dp
-    val sheetHeight = (options.size * 58 + 86).coerceIn(180, 390).dp
+    val sheetHeight = (options.size * 58 + 86).coerceIn(170, 360).dp
 
     Box(
         Modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.62f))
+            .padding(horizontal = 16.dp, vertical = 16.dp)
             .pointerInput(Unit) { detectTapGestures { onDismiss() } }
             .onBackKey(enabled = true, onBack = onDismiss),
         contentAlignment = Alignment.Center,
     ) {
         Box(
             Modifier
-                .width(sheetWidth)
-                .height(sheetHeight)
-                .clip(RoundedCornerShape(10.dp))
+                .widthIn(max = sheetWidth)
+                .fillMaxWidth()
+                .heightIn(max = sheetHeight)
+                .clip(RoundedCornerShape(12.dp))
                 .background(Color(0xF0121214))
                 .pointerInput(Unit) { detectTapGestures { } }
-                .padding(horizontal = 18.dp, vertical = 20.dp),
+                .padding(horizontal = 18.dp, vertical = 18.dp),
         ) {
             OptionColumn(
                 title = title,

@@ -129,9 +129,8 @@ internal fun FeaturedCarousel(
             }
             .tvClickable { onOpen(current.item) },
     ) {
-        Crossfade(targetState = current, animationSpec = tween(500), label = "featured") { featured ->
-            FeaturedSlide(featured)
-        }
+        // Static immediate slide swap per physical TV box frame-time rules (Crossfade caused 133ms spikes).
+        FeaturedSlide(current)
         if (items.size > 1) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),

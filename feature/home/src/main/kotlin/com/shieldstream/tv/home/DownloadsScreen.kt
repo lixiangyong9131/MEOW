@@ -8,11 +8,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -56,9 +59,11 @@ import com.shieldstream.tv.ui.component.ActionMenuDialog
 import com.shieldstream.tv.ui.component.ActionMenuItem
 import com.shieldstream.tv.ui.component.AppIcons
 import com.shieldstream.tv.ui.component.LineIcons
+import com.shieldstream.tv.ui.component.TouchBackButton
 import com.shieldstream.tv.ui.component.requestFocusWithRetry
 import com.shieldstream.tv.ui.component.tvClickable
 import com.shieldstream.tv.ui.theme.AppColors
+import com.shieldstream.tv.ui.theme.LocalAdaptiveLayout
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
@@ -117,19 +122,32 @@ class DownloadsViewModel @Inject constructor(
 
 /** Pantalla completa de Descargas (se abre desde el indicador de arriba a la derecha). */
 @Composable
-fun DownloadsRoute(onPlay: () -> Unit) {
+fun DownloadsRoute(
+    onPlay: () -> Unit,
+    onBack: (() -> Unit)? = null,
+) {
+    val adaptive = LocalAdaptiveLayout.current
+    val statusTop = if (adaptive.isTv) 0.dp else WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     Column(
         Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .padding(top = 36.dp),
+            .padding(top = (if (adaptive.isPhone) 16.dp else 36.dp) + statusTop),
     ) {
-        Text(
-            localizedStringResource(StringsR.string.downloads_title),
-            color = Color.White,
-            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-            modifier = Modifier.padding(start = 56.dp, bottom = 8.dp),
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(start = adaptive.screenEdge, end = adaptive.screenEdge, bottom = 8.dp),
+        ) {
+            if (onBack != null && adaptive.showTouchControls) {
+                TouchBackButton(onClick = onBack)
+                Spacer(Modifier.width(12.dp))
+            }
+            Text(
+                localizedStringResource(StringsR.string.downloads_title),
+                color = Color.White,
+                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+            )
+        }
         Box(Modifier.weight(1f)) { DownloadsScreen(onPlay = onPlay) }
     }
 }
@@ -154,9 +172,10 @@ fun DownloadsScreen(
             )
         }
     } else {
+        val edge = LocalAdaptiveLayout.current.screenEdge
         val sorted = remember(downloads) { downloads.sortedWith(compareBy<Download> { !it.isActive }.thenByDescending { it.createdAt }) }
         LazyColumn(
-            contentPadding = PaddingValues(horizontal = 56.dp, vertical = 20.dp),
+            contentPadding = PaddingValues(horizontal = edge, vertical = 20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.fillMaxSize(),
         ) {

@@ -1,6 +1,7 @@
 package com.shieldstream.tv.ui.component
 
 import com.shieldstream.tv.ui.theme.AppColors
+import com.shieldstream.tv.ui.theme.LocalAdaptiveLayout
 import com.shieldstream.tv.ui.theme.LocalLightweightUi
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -75,7 +76,7 @@ fun PosterCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onFocused: () -> Unit = {},
-    width: Dp = PosterWidth,
+    width: Dp = LocalAdaptiveLayout.current.posterWidth,
     onLongClick: (() -> Unit)? = null,
     newEpisodeCount: Int = 0,
     showYearOnFocus: Boolean = false,
@@ -185,7 +186,7 @@ fun CatalogPosterCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onFocused: () -> Unit = {},
-    width: Dp = PosterWidth,
+    width: Dp = LocalAdaptiveLayout.current.posterWidth,
     onLongClick: (() -> Unit)? = null,
     newEpisodeCount: Int = 0,
 ) {
@@ -344,7 +345,7 @@ fun LabeledPosterCard(
 }
 
 /**
- * Tarjeta "Top 10": número gigante con contorno gris + póster, como en Netflix.
+ * Tarjeta "Top 10": número gigante con contorno vectorial + póster, como en Netflix.
  */
 @Composable
 fun Top10Card(
@@ -356,14 +357,50 @@ fun Top10Card(
     onLongClick: (() -> Unit)? = null,
     newEpisodeCount: Int = 0,
 ) {
-    // Modified build: same size as regular poster cards.
-    PosterCard(
-        item = item,
-        onClick = onClick,
-        onFocused = onFocused,
-        onLongClick = onLongClick,
-        newEpisodeCount = newEpisodeCount,
-        showYearOnFocus = true,
-        modifier = modifier,
-    )
+    val posterW = LocalAdaptiveLayout.current.posterWidth
+    val numberSlot = if (rank >= 10) 58.dp else 44.dp
+    Box(
+        modifier = modifier.width(posterW + numberSlot),
+        contentAlignment = Alignment.BottomEnd,
+    ) {
+        val rankText = rank.toString()
+        val fontSize = if (rank >= 10) 94.sp else 112.sp
+        // Pure vector fill + stroke glyph: zero bitmap allocation, crisp at every DPI.
+        Text(
+            text = rankText,
+            style = TextStyle(
+                color = Color(0xFF141418),
+                fontSize = fontSize,
+                fontWeight = FontWeight.Black,
+                letterSpacing = (-6).sp,
+            ),
+            maxLines = 1,
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .offset(x = if (rank >= 10) (-4).dp else 2.dp, y = 10.dp),
+        )
+        Text(
+            text = rankText,
+            style = TextStyle(
+                color = Color.White.copy(alpha = 0.42f),
+                fontSize = fontSize,
+                fontWeight = FontWeight.Black,
+                letterSpacing = (-6).sp,
+                drawStyle = Stroke(width = 3.5f),
+            ),
+            maxLines = 1,
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .offset(x = if (rank >= 10) (-4).dp else 2.dp, y = 10.dp),
+        )
+        PosterCard(
+            item = item,
+            onClick = onClick,
+            onFocused = onFocused,
+            onLongClick = onLongClick,
+            newEpisodeCount = newEpisodeCount,
+            showYearOnFocus = true,
+            width = posterW,
+        )
+    }
 }

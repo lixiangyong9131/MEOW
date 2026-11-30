@@ -16,11 +16,14 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import com.shieldstream.tv.ui.theme.DisplayFont
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
@@ -92,6 +95,7 @@ import com.shieldstream.tv.ui.component.onBackKey
 import com.shieldstream.tv.ui.component.rememberLoopingRowState
 import com.shieldstream.tv.ui.component.requestFocusWithRetry
 import com.shieldstream.tv.ui.component.shouldLoop
+import com.shieldstream.tv.ui.theme.LocalAdaptiveLayout
 import com.shieldstream.tv.ui.theme.LocalLightweightUi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -456,44 +460,47 @@ internal fun RowsBrowser(
                 if (now - lastVerticalRepeat < com.shieldstream.tv.ui.component.VERTICAL_REPEAT_MS) true else { lastVerticalRepeat = now; false }
             },
     ) {
-        if (!LocalLightweightUi.current) {
+        val adaptive = LocalAdaptiveLayout.current
+        val lightweight = LocalLightweightUi.current
+        if (!lightweight) {
             Box(Modifier.fillMaxSize().graphicsLayer {}) {
                 HeroBackdropSlot(heroState)
             }
         }
-        val railFadeStart by androidx.compose.animation.core.animateDpAsState(
-            targetValue = if (railFocused) 172.dp else 48.dp,
-            animationSpec = androidx.compose.animation.core.tween(180),
-            label = "railFadeStart",
-        )
-        val railFadeEnd by androidx.compose.animation.core.animateDpAsState(
-            targetValue = if (railFocused) 288.dp else 120.dp,
-            animationSpec = androidx.compose.animation.core.tween(180),
-            label = "railFadeEnd",
-        )
+        // Performance critical: NEVER allocate a full-screen Offscreen FBO during normal vertical/horizontal
+        // browsing (!railFocused). Only apply the rail feather mask while the expanded NavRail overlay is open.
+        val applyRailMask = railFocused && !lightweight && !adaptive.useBottomNav
+        val statusTop = if (adaptive.isTv) 0.dp else WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         Column(
             Modifier
                 .fillMaxSize()
-                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                .drawWithContent {
-                    drawContent()
-                    if (size.width > 0f) {
-                        val s = (railFadeStart.toPx() / size.width).coerceIn(0f, 1f)
-                        val e = (railFadeEnd.toPx() / size.width).coerceIn(s, 1f)
-                        val span = (e - s).coerceAtLeast(0.001f)
-                        drawRect(
-                            brush = Brush.horizontalGradient(
-                                0f to Color.Transparent,
-                                s to Color.Transparent,
-                                (s + span * 0.25f) to Color.Black.copy(alpha = 0.14f),
-                                (s + span * 0.55f) to Color.Black.copy(alpha = 0.48f),
-                                (s + span * 0.82f) to Color.Black.copy(alpha = 0.84f),
-                                e to Color.Black,
-                            ),
-                            blendMode = BlendMode.DstIn,
-                        )
-                    }
-                },
+                .then(
+                    if (applyRailMask) {
+                        Modifier
+                            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                            .drawWithContent {
+                                drawContent()
+                                if (size.width > 0f) {
+                                    val s = (172.dp.toPx() / size.width).coerceIn(0f, 1f)
+                                    val e = (288.dp.toPx() / size.width).coerceIn(s, 1f)
+                                    val span = (e - s).coerceAtLeast(0.001f)
+                                    drawRect(
+                                        brush = Brush.horizontalGradient(
+                                            0f to Color.Transparent,
+                                            s to Color.Transparent,
+                                            (s + span * 0.25f) to Color.Black.copy(alpha = 0.14f),
+                                            (s + span * 0.55f) to Color.Black.copy(alpha = 0.48f),
+                                            (s + span * 0.82f) to Color.Black.copy(alpha = 0.84f),
+                                            e to Color.Black,
+                                        ),
+                                        blendMode = BlendMode.DstIn,
+                                    )
+                                }
+                            }
+                    } else {
+                        Modifier
+                    },
+                ),
         ) {
             topBar(
                 Modifier.onPreviewKeyEvent { event ->
@@ -507,11 +514,23 @@ internal fun RowsBrowser(
                     }
                 },
             )
+            val heroBoxHeight = when {
+                adaptive.isCompactHeight -> 112.dp + statusTop
+                adaptive.useBottomNav -> 158.dp + statusTop
+                adaptive.isTablet -> 178.dp + statusTop
+                else -> 194.dp
+            }
+            val heroEndPadding = when {
+                adaptive.useBottomNav -> 20.dp
+                adaptive.isPhone -> 140.dp
+                adaptive.isTablet -> 220.dp
+                else -> 360.dp
+            }
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .height(194.dp)
-                    .padding(start = startPadding, top = 14.dp, end = 360.dp),
+                    .height(heroBoxHeight)
+                    .padding(start = startPadding, top = 10.dp + statusTop, end = heroEndPadding),
             ) {
                 Column(
                     Modifier.align(Alignment.BottomStart),
@@ -521,11 +540,11 @@ internal fun RowsBrowser(
                         Text(
                             text = it.uppercase(Lang.locale),
                             fontFamily = DisplayFont,
-                            fontSize = 30.sp,
+                            fontSize = if (adaptive.isPhone) 22.sp else 30.sp,
                             color = AppColors.Accent,
                         )
                     }
-                    HeroInfoSlot(heroState)
+                    HeroInfoSlot(heroState, onOpenItem = onItemClick)
                 }
             }
             Box(
@@ -550,11 +569,11 @@ internal fun RowsBrowser(
                         .focusProperties { canFocus = verticalParkingActive }
                         .focusTarget(),
                 )
-                ProvidePivotScroll(leading = 51.dp) {
+                ProvidePivotScroll(leading = if (adaptive.isPhone) 16.dp else 51.dp) {
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize().clipToBounds().graphicsLayer {},
-                        contentPadding = PaddingValues(bottom = 260.dp),
+                        contentPadding = PaddingValues(bottom = if (adaptive.isPhone) 96.dp else 260.dp),
                     ) {
                         itemsIndexed(sectionedRows, key = { _, entry -> rowStorageKey(entry) }, contentType = { _, entry -> entry.row.style }) { rowIndex, entry ->
                             val row = entry.row
@@ -654,17 +673,19 @@ internal fun RowsBrowser(
                 }
             }
         }
-        Box(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(150.dp)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color.Transparent, Color.Black),
+        if (!adaptive.useBottomNav) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(if (adaptive.isCompactHeight) 56.dp else 150.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Transparent, Color.Black),
+                        ),
                     ),
-                ),
-        )
+            )
+        }
         quickNoticeRes?.let { msgRes ->
             Text(
                 text = localizedStringResource(msgRes),
@@ -791,9 +812,9 @@ private fun HeroBackdropSlot(heroState: StateFlow<CatalogItem>) {
 }
 
 @Composable
-private fun HeroInfoSlot(heroState: StateFlow<CatalogItem>) {
+private fun HeroInfoSlot(heroState: StateFlow<CatalogItem>, onOpenItem: ((CatalogItem) -> Unit)? = null) {
     val hero by heroState.collectAsState()
-    HeroInfo(item = hero)
+    HeroInfo(item = hero, onClick = onOpenItem?.let { open -> { open(hero) } })
 }
 
 @Composable
@@ -1176,6 +1197,20 @@ private fun CatalogRowView(
                                         return@onPreviewKeyEvent event.nativeKeyEvent.repeatCount > 0
                                     }
                                     driveFocusToSlot(currentSlot - 1)
+                                    true
+                                }
+                                Key.Menu, Key.Bookmark -> {
+                                    val idx = if (loops) currentSlot % row.items.size else currentSlot.coerceIn(0, row.items.lastIndex)
+                                    val focusedItem = row.items.getOrNull(idx) ?: return@onPreviewKeyEvent false
+                                    when (row.style) {
+                                        RowStyle.CONTINUE -> onContinueMenu(currentSlot, focusedItem)
+                                        RowStyle.MY_LIST -> onMyListMenu(currentSlot, focusedItem)
+                                        RowStyle.UP_NEXT -> {
+                                            val ep = row.upNext[focusedItem.key]?.episode
+                                            if (ep != null) onUpNextMenu(currentSlot, focusedItem, ep) else onQuickMenu(focusedItem)
+                                        }
+                                        else -> onQuickMenu(focusedItem)
+                                    }
                                     true
                                 }
                                 Key.DirectionUp, Key.DirectionDown -> {

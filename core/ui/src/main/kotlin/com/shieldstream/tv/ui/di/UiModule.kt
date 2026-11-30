@@ -21,6 +21,12 @@ object UiModule {
     @Singleton
     fun provideImageLoader(@ApplicationContext context: Context): ImageLoader {
         val model = Build.MODEL
+        val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+        val memoryInfo = android.app.ActivityManager.MemoryInfo().also { info ->
+            activityManager?.getMemoryInfo(info)
+        }
+        val totalRamBytes = memoryInfo.totalMem.takeIf { it > 0L }
+        val isLowRam = activityManager?.isLowRamDevice == true
         val httpClient = okhttp3.OkHttpClient.Builder()
             .connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
             .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
@@ -41,13 +47,13 @@ object UiModule {
             .okHttpClient(httpClient)
             .memoryCache(
                 MemoryCache.Builder(context)
-                    .maxSizeBytes(DeviceProfile.imageMemoryCacheBytes(model))
+                    .maxSizeBytes(DeviceProfile.imageMemoryCacheBytes(model, totalRamBytes, isLowRam))
                     .build(),
             )
             .diskCache(
                 DiskCache.Builder()
                     .directory(context.cacheDir.resolve("image_cache"))
-                    .maxSizeBytes(DeviceProfile.imageDiskCacheBytes(model))
+                    .maxSizeBytes(DeviceProfile.imageDiskCacheBytes(model, totalRamBytes, isLowRam))
                     .build(),
             )
             .build()

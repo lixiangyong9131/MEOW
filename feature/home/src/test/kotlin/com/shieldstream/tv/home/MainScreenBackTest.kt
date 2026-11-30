@@ -46,4 +46,24 @@ class MainScreenBackTest {
             resolveMainBackOutcome(categoryOpen = true, topBarFocused = true, exitArmed = true),
         )
     }
+
+    @Test
+    fun `portrait phone bottom nav skips side rail and steps home then exit`() {
+        assertEquals(
+            MainBackOutcome.CLOSE_SEARCH,
+            resolveMainBackOutcome(categoryOpen = false, searchOpen = true, topBarFocused = false, onHomeSection = false, exitArmed = false, useBottomNav = true),
+        )
+        assertEquals(
+            MainBackOutcome.BACK_TO_HOME,
+            resolveMainBackOutcome(categoryOpen = false, searchOpen = false, topBarFocused = false, onHomeSection = false, exitArmed = false, useBottomNav = true),
+        )
+        assertEquals(
+            MainBackOutcome.ARM_EXIT_PROMPT,
+            resolveMainBackOutcome(categoryOpen = false, searchOpen = false, topBarFocused = false, onHomeSection = true, exitArmed = false, useBottomNav = true),
+        )
+        assertEquals(
+            MainBackOutcome.EXIT_APP,
+            resolveMainBackOutcome(categoryOpen = false, searchOpen = false, topBarFocused = false, onHomeSection = true, exitArmed = true, useBottomNav = true),
+        )
+    }
 }

@@ -4,6 +4,7 @@ import androidx.annotation.StringRes
 import com.shieldstream.tv.strings.localizedStringResource
 import com.shieldstream.tv.strings.R as StringsR
 import com.shieldstream.tv.ui.theme.AppColors
+import com.shieldstream.tv.ui.theme.LocalAdaptiveLayout
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
@@ -11,6 +12,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
@@ -18,9 +20,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -101,14 +106,14 @@ fun NavRail(
     val railBrush = remember(expanded) {
         if (expanded) {
             Brush.horizontalGradient(
-                0f to Color.Black.copy(alpha = 0.28f),
-                0.75f to Color.Black.copy(alpha = 0.14f),
+                0f to Color.Black.copy(alpha = 0.86f),
+                0.76f to Color.Black.copy(alpha = 0.62f),
                 1f to Color.Transparent,
             )
         } else {
             Brush.horizontalGradient(
-                0f to Color.Black.copy(alpha = 0.16f),
-                0.68f to Color.Black.copy(alpha = 0.06f),
+                0f to Color.Black.copy(alpha = 0.64f),
+                0.68f to Color.Black.copy(alpha = 0.28f),
                 1f to Color.Transparent,
             )
         }
@@ -215,7 +220,7 @@ fun NavRail(
                             .width(3.dp)
                             .height(20.dp)
                             .clip(RoundedCornerShape(2.dp))
-                            .background(Color(0xFFE50914)),
+                            .background(AppColors.Accent),
                     )
                 }
             }
@@ -229,6 +234,89 @@ fun NavRail(
                 onClick = { onSelect(RailDestination.SETTINGS) },
                 modifier = if (selected == RailDestination.SETTINGS) Modifier.focusRequester(selectedRequester) else Modifier,
             )
+        }
+    }
+}
+
+/**
+ * Bottom navigation bar used on portrait phones where thumb reachability and full horizontal
+ * content width matter far more than a side rail.
+ */
+@Composable
+fun MobileBottomBar(
+    selected: RailDestination,
+    onSelect: (RailDestination) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val ordered = remember {
+        listOf(
+            RailDestination.HOME,
+            RailDestination.TV,
+            RailDestination.MOVIES,
+            RailDestination.ANIME,
+            RailDestination.SEARCH,
+            RailDestination.SETTINGS,
+        )
+    }
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(Color(0xF20D0D10)),
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(0.5.dp)
+                .background(Color.White.copy(alpha = 0.12f)),
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 6.dp)
+                .padding(bottom = navBottom),
+            horizontalArrangement = Arrangement.SpaceAround,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ordered.forEach { dest ->
+                val isSelected = dest == selected
+                val label = localizedStringResource(dest.labelResource)
+                val tint = if (isSelected) Color.White else Color.White.copy(alpha = 0.52f)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .tvClickable { onSelect(dest) }
+                        .padding(vertical = 4.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (isSelected) {
+                            Box(
+                                Modifier
+                                    .width(36.dp)
+                                    .height(26.dp)
+                                    .background(AppColors.Accent.copy(alpha = 0.22f), RoundedCornerShape(50)),
+                            )
+                        }
+                        Icon(
+                            imageVector = dest.icon,
+                            contentDescription = label,
+                            tint = if (isSelected) AppColors.Accent else tint,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = label,
+                        color = tint,
+                        fontSize = 10.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
+            }
         }
     }
 }
@@ -272,7 +360,7 @@ private fun RailItem(
                 .width(3.dp)
                 .height(20.dp)
                 .clip(RoundedCornerShape(2.dp))
-                .background(if (showStaticIndicator && selected && !focused) Color(0xFFE50914) else Color.Transparent),
+                .background(if (showStaticIndicator && selected && !focused) AppColors.Accent else Color.Transparent),
         )
         Spacer(Modifier.width(7.dp))
         Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {

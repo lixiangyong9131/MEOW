@@ -1,7 +1,10 @@
 package com.shieldstream.tv.details
 
+import android.content.Context
+import android.net.ConnectivityManager
 import com.shieldstream.tv.media.DohDns
 import com.shieldstream.tv.model.StreamSource
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -25,7 +28,15 @@ import javax.inject.Singleton
  * an unusable result so probing one bad source doesn't stop the others.
  */
 @Singleton
-class SourceProber @Inject constructor() {
+class SourceProber @Inject constructor(
+    @ApplicationContext private val context: Context?,
+) {
+    constructor() : this(null)
+
+    fun isMeteredNetwork(): Boolean {
+        val cm = context?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+        return cm.isActiveNetworkMetered
+    }
 
     data class Result(
         val pingMs: Long?,
@@ -71,7 +82,7 @@ class SourceProber @Inject constructor() {
         .callTimeout(FOLLOW_TIMEOUT_MS, TimeUnit.MILLISECONDS)
         .build()
 
-    suspend fun probe(source: StreamSource): Result = withContext(Dispatchers.IO) {
+    suspend fun probe(source: StreamSource, skipSegmentSample: Boolean = isMeteredNetwork()): Result = withContext(Dispatchers.IO) {
         val url = source.directUrl?.takeIf { it.startsWith("http") }
             ?: return@withContext Result(null, "", "", false)
         val probeStartedNs = System.nanoTime()
@@ -127,7 +138,7 @@ class SourceProber @Inject constructor() {
                 var speedSample: FetchSample = mediaSample
                 var detectedQuality = ""
 
-                if (segmentUrl != null && remainingBudgetMs(probeStartedNs) >= MIN_FOLLOW_BUDGET_MS) {
+                if (!skipSegmentSample && segmentUrl != null && remainingBudgetMs(probeStartedNs) >= MIN_FOLLOW_BUDGET_MS) {
                     val seg = fetchSample(followClient, segmentUrl, MAX_SEGMENT_BYTES)
                     if (seg != null) {
                         if (seg.httpCode == 404 || seg.httpCode == 410 || seg.httpCode >= 500) {

@@ -1,19 +1,27 @@
 package com.shieldstream.tv.settings
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -63,11 +71,13 @@ import com.shieldstream.tv.ui.component.ActionMenuItem
 import com.shieldstream.tv.ui.component.AppIcons
 import com.shieldstream.tv.ui.component.LineIcons
 import com.shieldstream.tv.ui.component.ProvideMinimalScroll
+import com.shieldstream.tv.ui.component.TouchBackButton
 import com.shieldstream.tv.ui.component.TvButton
 import com.shieldstream.tv.ui.component.onBackKey
 import com.shieldstream.tv.ui.component.tvClickable
 import com.shieldstream.tv.ui.theme.AppColors
 import com.shieldstream.tv.ui.theme.AppShapes
+import com.shieldstream.tv.ui.theme.LocalAdaptiveLayout
 
 @Composable
 fun CmsSourcesScreen(
@@ -81,25 +91,37 @@ fun CmsSourcesScreen(
     var actionsFor by remember { mutableStateOf<CmsSource?>(null) }
     val firstRequester = remember { FocusRequester() }
 
+    val adaptive = LocalAdaptiveLayout.current
+    val statusTop = if (adaptive.isTv) 0.dp else WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBottom = if (adaptive.isTv) 0.dp else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val horizontalInset = if (adaptive.isTv) 96.dp else adaptive.screenEdge
+
     LaunchedEffect(actionsFor, editor) {
-        if (actionsFor != null || editor != null) return@LaunchedEffect
+        if (actionsFor != null || editor != null || !adaptive.isTv) return@LaunchedEffect
         withFrameNanos { }
         runCatching { firstRequester.requestFocus() }
     }
 
     val enabledCount = sources.count { it.enabled }
+    val handleBack: () -> Unit = {
+        if (actionsFor != null) actionsFor = null else onBack()
+    }
+    BackHandler(enabled = editor == null, onBack = handleBack)
 
     Box(
         Modifier
             .fillMaxSize()
             .background(SettingsBackground)
-            .onBackKey(enabled = editor == null) {
-                if (actionsFor != null) actionsFor = null else onBack()
-            },
+            .onBackKey(enabled = editor == null, onBack = handleBack),
     ) {
         ProvideMinimalScroll(margin = 56.dp) {
             LazyColumn(
-                contentPadding = PaddingValues(horizontal = 96.dp, vertical = 40.dp),
+                contentPadding = PaddingValues(
+                    start = horizontalInset,
+                    end = horizontalInset,
+                    top = (if (adaptive.isPhone) 16.dp else 40.dp) + statusTop,
+                    bottom = 40.dp + navBottom,
+                ),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
@@ -110,7 +132,11 @@ fun CmsSourcesScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f, fill = false)) {
+                                if (adaptive.showTouchControls) {
+                                    TouchBackButton(onClick = onBack)
+                                    Spacer(Modifier.width(12.dp))
+                                }
                                 Box(
                                     Modifier
                                         .width(4.dp)
@@ -120,10 +146,14 @@ fun CmsSourcesScreen(
                                 Spacer(Modifier.width(12.dp))
                                 Text(
                                     text = localizedStringResource(StringsR.string.settings_cms_sources_title),
-                                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                                    style = (if (adaptive.isPhone) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium)
+                                        .copy(fontWeight = FontWeight.Bold),
                                     color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
+                            Spacer(Modifier.width(8.dp))
                             Text(
                                 text = localizedStringResource(StringsR.string.settings_cms_sources_count, enabledCount, sources.size),
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
@@ -138,32 +168,51 @@ fun CmsSourcesScreen(
                             text = localizedStringResource(StringsR.string.settings_cms_sources_manage),
                             style = MaterialTheme.typography.bodyMedium,
                             color = SettingsMuted,
-                            modifier = Modifier.padding(start = 16.dp),
+                            modifier = Modifier.padding(start = if (adaptive.showTouchControls) 4.dp else 16.dp),
                         )
                     }
                 }
 
                 item(key = "top_actions") {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        ActionTile(
-                            icon = AppIcons.Add,
-                            title = localizedStringResource(StringsR.string.settings_cms_sources_add),
-                            subtitle = localizedStringResource(StringsR.string.settings_cms_sources_add_hint),
-                            onClick = { viewModel.openEditor() },
-                            modifier = Modifier
-                                .weight(1f)
-                                .focusRequester(firstRequester),
-                        )
-                        ActionTile(
-                            icon = AppIcons.List,
-                            title = localizedStringResource(StringsR.string.settings_cms_sources_scan_import),
-                            subtitle = localizedStringResource(StringsR.string.settings_cms_sources_scan_import_hint),
-                            onClick = onOpenPhoneConfig,
-                            modifier = Modifier.weight(1f),
-                        )
+                    if (adaptive.useBottomNav) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            ActionTile(
+                                icon = AppIcons.Add,
+                                title = localizedStringResource(StringsR.string.settings_cms_sources_add),
+                                subtitle = localizedStringResource(StringsR.string.settings_cms_sources_add_hint),
+                                onClick = { viewModel.openEditor() },
+                                modifier = Modifier.fillMaxWidth().focusRequester(firstRequester),
+                            )
+                            ActionTile(
+                                icon = AppIcons.List,
+                                title = localizedStringResource(StringsR.string.settings_cms_sources_scan_import),
+                                subtitle = localizedStringResource(StringsR.string.settings_cms_sources_scan_import_hint),
+                                onClick = onOpenPhoneConfig,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    } else {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            ActionTile(
+                                icon = AppIcons.Add,
+                                title = localizedStringResource(StringsR.string.settings_cms_sources_add),
+                                subtitle = localizedStringResource(StringsR.string.settings_cms_sources_add_hint),
+                                onClick = { viewModel.openEditor() },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .focusRequester(firstRequester),
+                            )
+                            ActionTile(
+                                icon = AppIcons.List,
+                                title = localizedStringResource(StringsR.string.settings_cms_sources_scan_import),
+                                subtitle = localizedStringResource(StringsR.string.settings_cms_sources_scan_import_hint),
+                                onClick = onOpenPhoneConfig,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
 
@@ -466,19 +515,27 @@ private fun CmsSourceEditorDialog(
         }
     }
 
+    val adaptive = LocalAdaptiveLayout.current
+    BackHandler(enabled = !editor.busy, onBack = onClose)
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.94f))
+            .pointerInput(editor.busy) {
+                detectTapGestures { if (!editor.busy) onClose() }
+            }
             .onBackKey(enabled = !editor.busy, onBack = onClose),
     ) {
         Column(
             Modifier
-                .width(740.dp)
+                .padding(horizontal = 16.dp)
+                .widthIn(max = adaptive.editorDialogMaxWidth)
+                .fillMaxWidth()
+                .pointerInput(Unit) { detectTapGestures { } }
                 .background(CardColor, AppShapes.Panel)
                 .border(1.dp, Color.White.copy(alpha = 0.14f), AppShapes.Panel)
-                .padding(36.dp),
+                .padding(if (adaptive.isPhone) 20.dp else 36.dp),
         ) {
             Text(
                 text = localizedStringResource(

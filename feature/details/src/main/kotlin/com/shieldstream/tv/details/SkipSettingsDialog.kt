@@ -1,5 +1,6 @@
 package com.shieldstream.tv.details
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -55,9 +57,10 @@ internal fun SkipSettingsDialog(
     val firstRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) { firstRequester.requestFocusWithRetry() }
 
+    BackHandler(onBack = onDismiss)
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false),
+        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = true),
     ) {
         Box(
             Modifier
@@ -70,12 +73,14 @@ internal fun SkipSettingsDialog(
             val shape = RoundedCornerShape(10.dp)
             Column(
                 Modifier
-                    .width(520.dp)
+                    .padding(horizontal = 16.dp)
+                    .widthIn(max = 520.dp)
+                    .fillMaxWidth()
                     .clip(shape)
                     .background(Color(0xFA121214))
                     .border(1.dp, Color.White.copy(alpha = 0.12f), shape)
                     .pointerInput(Unit) { detectTapGestures { } }
-                    .padding(26.dp),
+                    .padding(24.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(

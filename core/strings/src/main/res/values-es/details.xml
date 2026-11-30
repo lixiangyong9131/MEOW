@@ -103,4 +103,15 @@
     <string name="details_starring">Reparto: %1$s</string>
     <string name="details_episodes_order_asc">↑ Orden</string>
     <string name="details_episodes_order_desc">↓ Inverso</string>
+    <string name="details_expand">▼ Más</string>
+    <string name="details_collapse">▲ Menos</string>
+    <string name="details_no_synopsis">Sin sinopsis disponible</string>
+    <string name="details_probed_sources_ready">Fuentes verificadas · Pulsa para reproducir</string>
+    <string name="details_probed_sources_checking_suffix"> · verificando…</string>
+    <string name="details_probing_sources">Verificando fuentes disponibles…</string>
+    <string name="details_no_probed_sources">Sin líneas verificadas, pulsa Reproducir para reintentar</string>
+    <string name="details_douban_rating">Douban</string>
+    <string name="details_douban_votes">%1$d votos</string>
+    <string name="details_episode_watched_short">✓ Visto</string>
+    <string name="details_no_episodes_fallback">Sin episodios listados, pulsa Reproducir para buscar</string>
 </resources>

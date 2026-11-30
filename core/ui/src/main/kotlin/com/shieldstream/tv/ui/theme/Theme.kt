@@ -3,6 +3,7 @@ package com.shieldstream.tv.ui.theme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
@@ -23,16 +24,19 @@ fun ShieldStreamTheme(
     val accent = AppColors.Accent
     val onAccent = AppColors.OnAccent
     val accentDark = AppColors.AccentDark
-    MaterialTheme(
-        colorScheme = darkColorScheme(
-            primary = accent,
-            onPrimary = onAccent,
-            secondary = accentDark,
-            background = AppColors.Background,
-            onBackground = Color.White,
-            surface = AppColors.Surface,
-            onSurface = Color.White,
-        ),
-        content = content,
-    )
+    val adaptiveLayout = rememberAdaptiveLayoutSpec()
+    CompositionLocalProvider(LocalAdaptiveLayout provides adaptiveLayout) {
+        MaterialTheme(
+            colorScheme = darkColorScheme(
+                primary = accent,
+                onPrimary = onAccent,
+                secondary = accentDark,
+                background = AppColors.Background,
+                onBackground = Color.White,
+                surface = AppColors.Surface,
+                onSurface = Color.White,
+            ),
+            content = content,
+        )
+    }
 }

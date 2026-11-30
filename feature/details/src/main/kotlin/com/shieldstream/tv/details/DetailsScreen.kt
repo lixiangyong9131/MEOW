@@ -21,8 +21,13 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,6 +36,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.widthIn
@@ -92,11 +98,17 @@ import com.shieldstream.tv.model.WatchProgress
 import com.shieldstream.tv.ui.component.AmbientBackdropImage
 import com.shieldstream.tv.ui.component.FeatheredBackdropStage
 import com.shieldstream.tv.ui.component.AppIcons
+import com.shieldstream.tv.ui.component.LineIcons
 import com.shieldstream.tv.ui.component.ProvideMinimalScroll
+import com.shieldstream.tv.ui.component.TouchBackButton
 import com.shieldstream.tv.ui.component.TvButton
+import com.shieldstream.tv.ui.component.TvButtonEmphasis
 import com.shieldstream.tv.ui.component.formatEpisodeDate
 import com.shieldstream.tv.ui.component.onBackKey
 import com.shieldstream.tv.ui.component.tvClickable
+import com.shieldstream.tv.ui.theme.LocalAdaptiveLayout
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.graphics.graphicsLayer
 
 internal val Green = Color(0xFF46D369)
 
@@ -126,7 +138,7 @@ internal fun upcomingEpisodeDate(airDate: String?, today: String): String? =
 fun DetailsScreen(
     onBack: () -> Unit,
     onPlay: () -> Unit,
-    @Suppress("UNUSED_PARAMETER") onOpenPerson: (Int) -> Unit = {},
+    onOpenPerson: (Int) -> Unit = {},
     onOpenItem: (com.shieldstream.tv.model.CatalogItem) -> Unit = {},
     onOpenTrailer: (List<String>) -> Unit = {},
     viewModel: DetailsViewModel = hiltViewModel(),
@@ -157,7 +169,7 @@ fun DetailsScreen(
                 color = Color.White,
                 modifier = Modifier.align(Alignment.Center),
             )
-            is DetailsUiState.Content -> DetailsContent(s, viewModel, onBack, onOpenItem, onOpenTrailer)
+            is DetailsUiState.Content -> DetailsContent(s, viewModel, onBack, onOpenPerson, onOpenItem, onOpenTrailer)
         }
     }
 }
@@ -167,6 +179,7 @@ private fun DetailsContent(
     state: DetailsUiState.Content,
     viewModel: DetailsViewModel,
     onBack: () -> Unit,
+    onOpenPerson: (Int) -> Unit,
     onOpenItem: (com.shieldstream.tv.model.CatalogItem) -> Unit,
     onOpenTrailer: (List<String>) -> Unit,
 ) {
@@ -211,12 +224,17 @@ private fun DetailsContent(
 
     val playRequester = remember { FocusRequester() }
     val seriesRequester = remember { FocusRequester() }
+    val adaptive = LocalAdaptiveLayout.current
+    val inset = if (adaptive.isTv) 56.dp else adaptive.screenEdge
+    val statusTop = if (adaptive.isTv) 0.dp else WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     LaunchedEffect(Unit) {
-        withFrameNanos { }
-        runCatching { playRequester.requestFocus() }
+        if (adaptive.isTv) {
+            withFrameNanos { }
+            runCatching { playRequester.requestFocus() }
+        }
     }
     LaunchedEffect(panelOpen, actionsOpen, seriesOpen, episodeMenu, skipDialogOpen) {
-        if (!panelOpen && !actionsOpen && !seriesOpen && episodeMenu == null && !skipDialogOpen) {
+        if (adaptive.isTv && !panelOpen && !actionsOpen && !seriesOpen && episodeMenu == null && !skipDialogOpen) {
             withFrameNanos { }
             if (restoreFocusToSeries) {
                 restoreFocusToSeries = false
@@ -231,9 +249,6 @@ private fun DetailsContent(
     val item = state.details.item
 
     Box(Modifier.fillMaxSize().onBackKey(enabled = panelOpen && !actionsOpen && !seriesOpen) { panelOpen = false }) {
-        // Modified build: edge-extended ambient backdrop fills the entire Details viewport (top and
-        // bottom) so lower sections share the same color wash, while the lowered right cover artwork
-        // feathers cleanly into it without zooming or hard seams.
         val artworkUrl = item.posterUrl ?: item.backdropUrl
         if (artworkUrl != null) {
             AmbientBackdropImage(
@@ -244,11 +259,15 @@ private fun DetailsContent(
         FeatheredBackdropStage(
             heroUrl = artworkUrl,
             ambientUrl = null,
-            stageHeight = 520.dp,
-            heroWidthFraction = 0.43f,
+            stageHeight = if (adaptive.useBottomNav) 360.dp else 520.dp,
+            heroWidthFraction = if (adaptive.useBottomNav) 0.58f else 0.43f,
             leftScrimAlpha = 0f,
-            topPadding = 16.dp,
-            endPadding = 72.dp,
+            topPadding = if (adaptive.isPhone) 8.dp else 16.dp,
+            endPadding = when {
+                adaptive.isPhone -> 12.dp
+                adaptive.isTablet -> 36.dp
+                else -> 72.dp
+            },
             verticalBias = -0.05f,
             fadeBottomToBlack = false,
             modifier = Modifier.align(Alignment.TopCenter),
@@ -267,7 +286,7 @@ private fun DetailsContent(
                 Brush.verticalGradient(
                     0f to Color.Black.copy(alpha = 0.14f),
                     0.52f to Color.Black.copy(alpha = 0.44f),
-                    1f to Color.Black.copy(alpha = 0.68f),
+                    1f to Color.Black.copy(alpha = 0.74f),
                 ),
             ),
         )
@@ -280,48 +299,94 @@ private fun DetailsContent(
                 .zIndex(1f)
                 .fillMaxSize()
                 .verticalScroll(pageScroll)
-                .padding(top = 44.dp, bottom = 72.dp),
+                .padding(
+                    top = (if (adaptive.showTouchControls) 64.dp else 44.dp) + statusTop,
+                    bottom = 72.dp,
+                ),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 56.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Bottom,
-            ) {
-                InfoBlock(
-                    details = state.details,
-                    state = state,
-                    skipConfig = skipConfig,
-                    interactive = !panelOpen && !actionsOpen && !seriesOpen && episodeMenu == null,
-                    playRequester = playRequester,
-                    seriesRequester = seriesRequester,
-                    onPlay = { viewModel.play() },
-                    onPlaySource = { source -> viewModel.playSource(source) },
-                    onPlayFromStart = { viewModel.play(fromStart = true) },
-                    onToggleMyList = { viewModel.toggleMyList() },
-                    onOpenActions = { actionsOpen = true },
-                    onOpenSeriesWorks = if (state.isSeries && state.hasMultiSeasonSeries) {
-                        {
-                            restoreFocusToSeries = true
-                            seriesOpen = true
-                            viewModel.ensureSeriesWorksLoaded()
-                        }
-                    } else {
-                        null
-                    },
-                    onTrailer = state.details.trailerKey?.let { first -> { onOpenTrailer(state.details.trailerKeys.ifEmpty { listOf(first) }) } },
-                    // Al volver a los botones desde abajo, la página sube del todo: si no, la sinopsis quedaba cortada.
+            if (adaptive.useBottomNav) {
+                Column(
                     modifier = Modifier
-                        .weight(1f)
-                        .onFocusChanged { if (it.hasFocus && pageScroll.value > 0) pageScope.launch { pageScroll.scrollToTopFirmly() } },
-                )
-                DoubanRatingCard(
-                    rating = state.details.doubanRating,
-                    fallbackScore = item.rating,
-                    loading = state.detailsLoading,
-                    modifier = Modifier.padding(start = 24.dp, bottom = 6.dp),
-                )
+                        .fillMaxWidth()
+                        .padding(horizontal = inset),
+                ) {
+                    InfoBlock(
+                        details = state.details,
+                        state = state,
+                        skipConfig = skipConfig,
+                        interactive = !panelOpen && !actionsOpen && !seriesOpen && episodeMenu == null,
+                        playRequester = playRequester,
+                        seriesRequester = seriesRequester,
+                        onPlay = { viewModel.play() },
+                        onPlaySource = { source -> viewModel.playSource(source) },
+                        onPlayFromStart = { viewModel.play(fromStart = true) },
+                        onToggleMyList = { viewModel.toggleMyList() },
+                        onOpenActions = { actionsOpen = true },
+                        onOpenPerson = onOpenPerson,
+                        onOpenSeriesWorks = if (state.isSeries && state.hasMultiSeasonSeries) {
+                            {
+                                restoreFocusToSeries = true
+                                seriesOpen = true
+                                viewModel.ensureSeriesWorksLoaded()
+                            }
+                        } else {
+                            null
+                        },
+                        onTrailer = state.details.trailerKey?.let { first -> { onOpenTrailer(state.details.trailerKeys.ifEmpty { listOf(first) }) } },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    DoubanRatingCard(
+                        rating = state.details.doubanRating,
+                        fallbackScore = item.rating,
+                        loading = state.detailsLoading,
+                        compactFullWidth = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = inset),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    InfoBlock(
+                        details = state.details,
+                        state = state,
+                        skipConfig = skipConfig,
+                        interactive = !panelOpen && !actionsOpen && !seriesOpen && episodeMenu == null,
+                        playRequester = playRequester,
+                        seriesRequester = seriesRequester,
+                        onPlay = { viewModel.play() },
+                        onPlaySource = { source -> viewModel.playSource(source) },
+                        onPlayFromStart = { viewModel.play(fromStart = true) },
+                        onToggleMyList = { viewModel.toggleMyList() },
+                        onOpenActions = { actionsOpen = true },
+                        onOpenPerson = onOpenPerson,
+                        onOpenSeriesWorks = if (state.isSeries && state.hasMultiSeasonSeries) {
+                            {
+                                restoreFocusToSeries = true
+                                seriesOpen = true
+                                viewModel.ensureSeriesWorksLoaded()
+                            }
+                        } else {
+                            null
+                        },
+                        onTrailer = state.details.trailerKey?.let { first -> { onOpenTrailer(state.details.trailerKeys.ifEmpty { listOf(first) }) } },
+                        // Al volver a los botones desde abajo, la página sube del todo: si no, la sinopsis quedaba cortada.
+                        modifier = Modifier
+                            .weight(1f)
+                            .onFocusChanged { if (adaptive.isTv && it.hasFocus && pageScroll.value > 0) pageScope.launch { pageScroll.scrollToTopFirmly() } },
+                    )
+                    DoubanRatingCard(
+                        rating = state.details.doubanRating,
+                        fallbackScore = item.rating,
+                        loading = state.detailsLoading,
+                        modifier = Modifier.padding(start = 24.dp, bottom = 6.dp),
+                    )
+                }
             }
 
             if (state.isSeries) {
@@ -347,6 +412,16 @@ private fun DetailsContent(
                 )
             }
         }
+        }
+
+        if (adaptive.showTouchControls && !panelOpen && !actionsOpen && !seriesOpen && episodeMenu == null) {
+            TouchBackButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = inset, top = 14.dp + statusTop)
+                    .zIndex(5f),
+            )
         }
 
         val indicator = downloadIndicatorState(
@@ -510,6 +585,7 @@ private fun DetailsContent(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun InfoBlock(
     details: CatalogDetails,
@@ -519,20 +595,22 @@ private fun InfoBlock(
     playRequester: FocusRequester,
     seriesRequester: FocusRequester,
     onPlay: () -> Unit,
-    onPlayFromStart: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onPlayFromStart: () -> Unit,
     onToggleMyList: () -> Unit,
-    @Suppress("UNUSED_PARAMETER") onOpenActions: () -> Unit,
+    onOpenActions: () -> Unit,
+    onOpenPerson: (Int) -> Unit,
     onOpenSeriesWorks: (() -> Unit)?,
     onTrailer: (() -> Unit)?,
     onPlaySource: (com.shieldstream.tv.model.StreamSource) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val adaptive = LocalAdaptiveLayout.current
     val item = details.item
     val sourcesLoadingForPulse = state.sources is SourcesState.Idle || state.sources is SourcesState.Loading
     val skeletonPulse = rememberDetailsSkeletonPulse(active = state.detailsLoading || sourcesLoadingForPulse)
     val skeletonPrimary = Color.White.copy(alpha = 0.24f * skeletonPulse)
     val skeletonSecondary = Color.White.copy(alpha = 0.16f * skeletonPulse)
-    Column(modifier.widthIn(max = 580.dp)) {
+    Column(modifier.then(if (adaptive.useBottomNav) Modifier else Modifier.widthIn(max = 580.dp))) {
         if (details.logoUrl != null) {
             AsyncImage(
                 model = details.logoUrl,
@@ -576,10 +654,15 @@ private fun InfoBlock(
                 }
             } else {
                 val shownTags = if (tags.isNotEmpty()) tags else listOf(
-                    if (item.type == com.shieldstream.tv.model.MediaType.TV) "剧集" else "电影",
+                    localizedStringResource(
+                        if (item.type == com.shieldstream.tv.model.MediaType.TV) StringsR.string.person_shows else StringsR.string.person_movies,
+                    ),
                 )
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     shownTags.forEach { tag ->
                         Text(
                             text = tag,
@@ -604,30 +687,23 @@ private fun InfoBlock(
                 )
             } else {
                 if (details.directors.isNotEmpty()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = localizedStringResource(
-                            if (item.type == com.shieldstream.tv.model.MediaType.TV) StringsR.string.details_created_by else StringsR.string.details_directed_by,
-                            details.directors.take(2).joinToString(", ") { it.name },
+                    Spacer(Modifier.height(6.dp))
+                    CreditsPeopleRow(
+                        label = localizedStringResource(
+                            if (item.type == com.shieldstream.tv.model.MediaType.TV) StringsR.string.details_crew_creator else StringsR.string.details_crew_director,
                         ),
-                        color = Grey,
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        people = details.directors.take(2),
+                        interactive = interactive,
+                        onOpenPerson = onOpenPerson,
                     )
                 }
-                // Modified build: show main cast near the top, next to genres/runtime.
                 if (details.cast.isNotEmpty()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = localizedStringResource(
-                            StringsR.string.details_starring,
-                            details.cast.take(3).joinToString(", ") { it.name },
-                        ),
-                        color = Grey,
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    Spacer(Modifier.height(6.dp))
+                    CreditsPeopleRow(
+                        label = localizedStringResource(StringsR.string.person_dept_acting),
+                        people = details.cast.take(3),
+                        interactive = interactive,
+                        onOpenPerson = onOpenPerson,
                     )
                 }
             }
@@ -660,27 +736,30 @@ private fun InfoBlock(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = if (expanded) "▲ 收起" else "▼ 展开",
-                    color = if (synopsisFocused) Color.Black else Color.White.copy(alpha = 0.75f),
+                    text = localizedStringResource(if (expanded) StringsR.string.details_collapse else StringsR.string.details_expand),
+                    color = if (synopsisFocused) Color.Black else Color.White.copy(alpha = 0.82f),
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                     modifier = Modifier
                         .padding(top = 6.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(if (synopsisFocused) Color.White else Color.White.copy(alpha = 0.12f))
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (synopsisFocused) Color.White else Color.White.copy(alpha = 0.14f))
                         .onFocusChanged { synopsisFocused = it.isFocused }
                         .horizontalRowBoundary(stopLeft = true, stopRight = true)
                         .tvClickable(enabled = interactive) { expanded = !expanded }
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                        .padding(
+                            horizontal = if (adaptive.isTv) 10.dp else 14.dp,
+                            vertical = if (adaptive.isTv) 4.dp else 8.dp,
+                        ),
                 )
             } else if (state.detailsLoading) {
                 Spacer(Modifier.height(14.dp))
-                Box(Modifier.width(440.dp).height(15.dp).clip(RoundedCornerShape(4.dp)).background(skeletonPrimary))
+                Box(Modifier.fillMaxWidth(0.8f).height(15.dp).clip(RoundedCornerShape(4.dp)).background(skeletonPrimary))
                 Spacer(Modifier.height(8.dp))
-                Box(Modifier.width(310.dp).height(15.dp).clip(RoundedCornerShape(4.dp)).background(skeletonSecondary))
+                Box(Modifier.fillMaxWidth(0.55f).height(15.dp).clip(RoundedCornerShape(4.dp)).background(skeletonSecondary))
             } else {
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    text = "暂无剧情简介",
+                    text = localizedStringResource(StringsR.string.details_no_synopsis),
                     color = Color.White.copy(alpha = 0.45f),
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -698,32 +777,32 @@ private fun InfoBlock(
         val noSourcesTerminal = (sourcesReady != null && eligibleCount == 0 && sourcesReady.pending.isEmpty()) ||
             state.sources is SourcesState.Error
 
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.wrapContentWidth(Alignment.Start, unbounded = true),
+        val progress = state.mainProgress
+        val resumable = progress?.isResumable == true
+        val episodeCode = state.selectedEpisode?.takeIf { state.isSeries }?.let { " ${it.localizedCode()}" }.orEmpty()
+        val playLabel = when {
+            state.pendingPlay -> localizedStringResource(StringsR.string.details_preparing)
+            sourcesLoading -> localizedStringResource(StringsR.string.details_finding_sources)
+            noSourcesTerminal -> localizedStringResource(StringsR.string.details_no_sources)
+            resumable -> localizedStringResource(StringsR.string.details_resume_episode, episodeCode)
+            else -> localizedStringResource(StringsR.string.details_play_episode, episodeCode)
+        }
+        val showMoreButton = detailsMoreVisible(state.pendingPlay)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = if (adaptive.isTv) Modifier.wrapContentWidth(Alignment.Start, unbounded = true) else Modifier.fillMaxWidth(),
         ) {
-            val progress = state.mainProgress
-            val resumable = progress?.isResumable == true
-            val episodeCode = state.selectedEpisode?.takeIf { state.isSeries }?.let { " ${it.localizedCode()}" }.orEmpty()
-            val playLabel = when {
-                state.pendingPlay -> localizedStringResource(StringsR.string.details_preparing)
-                sourcesLoading -> localizedStringResource(StringsR.string.details_finding_sources)
-                noSourcesTerminal -> localizedStringResource(StringsR.string.details_no_sources)
-                resumable -> localizedStringResource(StringsR.string.details_resume_episode, episodeCode)
-                else -> localizedStringResource(StringsR.string.details_play_episode, episodeCode)
-            }
-            val hasSeriesWorks = onOpenSeriesWorks != null
-            val hasTrailer = onTrailer != null
             TvButton(
                 text = playLabel,
                 icon = AppIcons.Play,
                 loading = state.pendingPlay || sourcesLoading,
+                emphasis = TvButtonEmphasis.Primary,
                 onClick = onPlay,
                 enabled = interactive,
                 modifier = Modifier
                     .focusRequester(playRequester)
-                    .horizontalRowBoundary(stopLeft = true, stopRight = false),
+                    .then(if (adaptive.isTv) Modifier.horizontalRowBoundary(stopLeft = true, stopRight = false) else Modifier),
             )
             TvButton(
                 text = localizedStringResource(
@@ -732,7 +811,6 @@ private fun InfoBlock(
                 icon = if (state.inMyList) AppIcons.Check else AppIcons.Add,
                 onClick = onToggleMyList,
                 enabled = interactive,
-                modifier = Modifier.horizontalRowBoundary(stopLeft = false, stopRight = !hasSeriesWorks && !hasTrailer),
             )
             if (onOpenSeriesWorks != null) {
                 TvButton(
@@ -740,9 +818,7 @@ private fun InfoBlock(
                     icon = AppIcons.List,
                     onClick = onOpenSeriesWorks,
                     enabled = interactive,
-                    modifier = Modifier
-                        .focusRequester(seriesRequester)
-                        .horizontalRowBoundary(stopLeft = false, stopRight = !hasTrailer),
+                    modifier = Modifier.focusRequester(seriesRequester),
                 )
             }
             if (onTrailer != null) {
@@ -751,13 +827,18 @@ private fun InfoBlock(
                     icon = AppIcons.Movie,
                     onClick = onTrailer,
                     enabled = interactive,
-                    modifier = Modifier.horizontalRowBoundary(stopLeft = false, stopRight = true),
+                )
+            }
+            if (showMoreButton) {
+                TvButton(
+                    text = localizedStringResource(StringsR.string.details_more),
+                    icon = LineIcons.Settings,
+                    onClick = onOpenActions,
+                    enabled = interactive,
+                    modifier = if (adaptive.isTv) Modifier.horizontalRowBoundary(stopLeft = false, stopRight = true) else Modifier,
                 )
             }
         }
-        // Modified build: probed sources shown right under the play buttons, one card per
-        // completed probe. Always show either probed cards, pulsing skeletons while checking,
-        // or a clear fallback message if nothing could be probed.
         val probedSources = sourcesReady?.sources.orEmpty()
             .filter { state.sourceProbes.containsKey(it.id) }
         val probingInFlight = sourcesLoading ||
@@ -767,9 +848,10 @@ private fun InfoBlock(
             Text(
                 text = when {
                     probedSources.isNotEmpty() ->
-                        "已检测片源 · 点击直接播放" + if (!state.probingDone) " · 检测中…" else ""
-                    probingInFlight -> "正在检测可用片源…"
-                    else -> "暂无可用片源"
+                        localizedStringResource(StringsR.string.details_probed_sources_ready) +
+                            if (!state.probingDone) localizedStringResource(StringsR.string.details_probed_sources_checking_suffix) else ""
+                    probingInFlight -> localizedStringResource(StringsR.string.details_probing_sources)
+                    else -> localizedStringResource(StringsR.string.details_no_sources)
                 },
                 color = Grey,
                 style = MaterialTheme.typography.labelMedium,
@@ -778,6 +860,7 @@ private fun InfoBlock(
             when {
                 probedSources.isNotEmpty() -> androidx.compose.foundation.lazy.LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(vertical = 4.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     items(probedSources.size, key = { i -> probedSources[i].id }) { i ->
@@ -787,6 +870,7 @@ private fun InfoBlock(
                             label = src.title,
                             detail = probe?.summary.orEmpty(),
                             ok = probe?.ok == true,
+                            pingMs = probe?.pingMs,
                             onClick = { onPlaySource(src) },
                             modifier = Modifier.horizontalRowBoundary(
                                 stopLeft = i == 0,
@@ -796,10 +880,10 @@ private fun InfoBlock(
                     }
                 }
                 probingInFlight -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    repeat(3) {
+                    repeat(if (adaptive.isPhone) 2 else 3) {
                         Column(
                             Modifier
-                                .width(190.dp)
+                                .width(if (adaptive.isPhone) 156.dp else 190.dp)
                                 .height(58.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(skeletonSecondary)
@@ -813,7 +897,7 @@ private fun InfoBlock(
                     }
                 }
                 else -> Text(
-                    text = "暂无可用播放线路，可点击「播放」重试",
+                    text = localizedStringResource(StringsR.string.details_no_probed_sources),
                     color = Color.White.copy(alpha = 0.45f),
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(top = 6.dp),
@@ -844,10 +928,61 @@ private fun InfoBlock(
 }
 
 @Composable
+private fun CreditsPeopleRow(
+    label: String,
+    people: List<com.shieldstream.tv.model.Person>,
+    interactive: Boolean,
+    onOpenPerson: (Int) -> Unit,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = "$label：",
+            color = Grey,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            people.forEachIndexed { idx, person ->
+                if (person.id > 0) {
+                    var chipFocused by remember { mutableStateOf(false) }
+                    Text(
+                        text = person.name,
+                        color = if (chipFocused) Color.Black else Color.White.copy(alpha = 0.88f),
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = if (chipFocused) FontWeight.Bold else FontWeight.Medium,
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(if (chipFocused) Color.White else Color.White.copy(alpha = 0.10f))
+                            .onFocusChanged { chipFocused = it.isFocused }
+                            .horizontalRowBoundary(stopLeft = idx == 0, stopRight = idx == people.lastIndex)
+                            .tvClickable(enabled = interactive) { onOpenPerson(person.id) }
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                } else {
+                    Text(
+                        text = person.name + if (idx < people.lastIndex) "、" else "",
+                        color = Grey,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun DoubanRatingCard(
     rating: DoubanRatingInfo?,
     fallbackScore: Float?,
     loading: Boolean,
+    compactFullWidth: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val shownRating = rating ?: fallbackScore?.takeIf { it > 0f }?.let { score ->
@@ -867,14 +1002,14 @@ private fun DoubanRatingCard(
 
     Column(
         modifier = modifier
-            .width(236.dp)
+            .then(if (compactFullWidth) Modifier.fillMaxWidth() else Modifier.width(236.dp))
             .clip(cardShape)
             .background(cardBg)
             .border(1.dp, borderCol, cardShape)
             .padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
         Text(
-            text = "豆瓣评分",
+            text = localizedStringResource(StringsR.string.details_douban_rating),
             color = Color.White.copy(alpha = 0.65f),
             style = MaterialTheme.typography.labelMedium,
         )
@@ -949,7 +1084,7 @@ private fun DoubanRatingCard(
                     if (active.voteCount > 0) {
                         Spacer(Modifier.height(3.dp))
                         Text(
-                            text = "${active.voteCount}人评价",
+                            text = localizedStringResource(StringsR.string.details_douban_votes, active.voteCount),
                             color = Color(0xFF9FB4CC),
                             fontSize = 11.sp,
                         )
@@ -1129,31 +1264,65 @@ private fun ProbeCard(
     label: String,
     detail: String,
     ok: Boolean,
+    pingMs: Long? = null,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(if (focused) 1.03f else 1f, tween(110), label = "probeScale")
+    val shape = RoundedCornerShape(10.dp)
+    val dotColor = when {
+        !ok -> Color.White.copy(alpha = 0.28f)
+        pingMs != null && pingMs <= 350L -> AppColors.Success
+        pingMs != null && pingMs <= 900L -> AppColors.Warning
+        else -> AppColors.Success
+    }
     Column(
         modifier = modifier
             .width(190.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (focused) Color.White.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.08f))
+            .zIndex(if (focused) 1f else 0f)
             .onFocusChanged { focused = it.isFocused }
             .tvClickable(onClick = onClick)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(shape)
+            .background(if (focused) Color.White else Color.White.copy(alpha = 0.09f))
+            .border(
+                width = if (focused) 2.dp else 1.dp,
+                color = if (focused) Color.White else Color.White.copy(alpha = 0.14f),
+                shape = shape,
+            )
             .padding(horizontal = 14.dp, vertical = 10.dp),
     ) {
-        Text(
-            text = label,
-            color = Color.White,
-            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(7.dp)
+                    .background(dotColor, CircleShape),
+            )
+            Spacer(Modifier.width(7.dp))
+            Text(
+                text = label,
+                color = if (focused) Color.Black else Color.White,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         Spacer(Modifier.height(4.dp))
         Text(
             text = detail,
-            color = if (ok) Color(0xFF7EC8E3) else Color.White.copy(alpha = 0.5f),
-            style = MaterialTheme.typography.labelSmall,
+            color = when {
+                focused && ok -> Color(0xFF0A6940)
+                focused -> Color.Black.copy(alpha = 0.65f)
+                ok -> Color(0xFF7EC8E3)
+                else -> Color.White.copy(alpha = 0.5f)
+            },
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Normal,
+            ),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

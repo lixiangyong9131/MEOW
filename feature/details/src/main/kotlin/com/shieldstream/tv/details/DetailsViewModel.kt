@@ -862,8 +862,10 @@ class DetailsViewModel @Inject constructor(
     private fun startProbing(sources: List<com.shieldstream.tv.model.StreamSource>) {
         if (playbackRequested) return
         probeJob?.cancel()
+        val metered = sourceProber.isMeteredNetwork()
+        val maxCandidates = if (metered) 4 else 12
         // Only direct-playable sources can be probed without a debrid service.
-        val candidates = sources.filter { it.directUrl?.startsWith("http") == true }.distinctBy { it.id }.take(12)
+        val candidates = sources.filter { it.directUrl?.startsWith("http") == true }.distinctBy { it.id }.take(maxCandidates)
         if (candidates.isEmpty()) {
             updateContent { it.copy(probingDone = true) }
             return
@@ -876,7 +878,7 @@ class DetailsViewModel @Inject constructor(
         updateContent { it.copy(sourceProbes = preserved, probingDone = pending.isEmpty()) }
         if (pending.isEmpty()) return
         probeJob = viewModelScope.launch {
-            val gate = Semaphore(6)
+            val gate = Semaphore(if (metered) 2 else 6)
             withTimeoutOrNull(10_000L) {
                 coroutineScope {
                     pending.map { src ->

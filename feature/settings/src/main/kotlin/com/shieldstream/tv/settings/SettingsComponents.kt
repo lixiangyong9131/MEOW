@@ -58,7 +58,7 @@ internal val SettingsGreen = Color(0xFF46D369)
 
 internal val SettingsAmber = Color(0xFFF5B83D)
 
-internal val SettingsRed = Color(0xFFE50914)
+internal val SettingsRed: Color get() = AppColors.Accent
 
 @Composable
 internal fun SectionTitle(text: String) {

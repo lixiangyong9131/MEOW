@@ -12,8 +12,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,12 +49,14 @@ import com.shieldstream.tv.model.Episode
 import com.shieldstream.tv.strings.R as StringsR
 import com.shieldstream.tv.strings.localizedStringResource
 import com.shieldstream.tv.ui.component.DownloadIndicator
+import com.shieldstream.tv.ui.component.MobileBottomBar
 import com.shieldstream.tv.ui.component.NavRail
 import com.shieldstream.tv.ui.component.RailCollapsedWidth
 import com.shieldstream.tv.ui.component.RailDestination
 import com.shieldstream.tv.ui.component.downloadIndicatorState
 import com.shieldstream.tv.ui.component.onBackKey
 import com.shieldstream.tv.ui.component.requestFocusWithRetry
+import com.shieldstream.tv.ui.theme.LocalAdaptiveLayout
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -86,11 +90,43 @@ fun MainScreen(
     val downloadList by downloadsViewModel.downloads.collectAsState()
     val scope = rememberCoroutineScope()
 
+    val adaptive = LocalAdaptiveLayout.current
+    val useBottomNav = adaptive.useBottomNav
     val selectedRail = if (searchOpen) RailDestination.SEARCH else activeSection
 
-    LaunchedEffect(railOpen) {
-        if (railOpen) {
+    val onSelectDestination: (RailDestination) -> Unit = { dest ->
+        exitPromptVisible = false
+        when (dest) {
+            RailDestination.SETTINGS -> {
+                railOpen = false
+                onOpenSettings()
+            }
+            RailDestination.SEARCH -> {
+                searchOpen = true
+                railOpen = false
+                if (!useBottomNav) {
+                    scope.launch { searchRequester.requestFocusWithRetry() }
+                }
+            }
+            RailDestination.HOME,
+            RailDestination.TV,
+            RailDestination.MOVIES,
+            RailDestination.ANIME,
+            -> {
+                searchOpen = false
+                railOpen = false
+                activeSection = dest
+                scrollJumpTick++
+                scrollToSectionRequest = dest to scrollJumpTick
+            }
+        }
+    }
+
+    LaunchedEffect(railOpen, useBottomNav) {
+        if (railOpen && !useBottomNav) {
             railRequester.requestFocusWithRetry()
+        } else if (useBottomNav && railOpen) {
+            railOpen = false
         }
     }
     LaunchedEffect(exitPromptVisible) {
@@ -129,6 +165,7 @@ fun MainScreen(
                 topBarFocused = railOpen,
                 onHomeSection = activeSection == RailDestination.HOME,
                 exitArmed = exitPromptVisible,
+                useBottomNav = useBottomNav,
             )
         ) {
             MainBackOutcome.CLOSE_CATEGORY -> Unit
@@ -166,97 +203,84 @@ fun MainScreen(
     ) {
         // Handle system Back gesture on tablets / phones (gesture nav doesn't fire Key.Back).
         BackHandler(enabled = true) { handleRootBack() }
-        Box(
-            Modifier
-                .fillMaxSize()
-                .then(if (searchOpen) Modifier.padding(start = RailCollapsedWidth) else Modifier)
-                .focusProperties { canFocus = !railOpen },
-        ) {
-            if (searchOpen) {
-                saveable.SaveableStateProvider("tab_search") {
-                    SearchScreen(
-                        onItemClick = onOpenItem,
-                        onQuickPlay = { item -> onPlaySomething(item, null) },
-                        initialFocusRequester = searchRequester,
-                        onOpenRail = openRail,
-                    )
+        Column(Modifier.fillMaxSize()) {
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .then(if (searchOpen && !useBottomNav) Modifier.padding(start = RailCollapsedWidth) else Modifier)
+                    .focusProperties { canFocus = !railOpen },
+            ) {
+                if (searchOpen) {
+                    saveable.SaveableStateProvider("tab_search") {
+                        SearchScreen(
+                            onItemClick = onOpenItem,
+                            onQuickPlay = { item -> onPlaySomething(item, null) },
+                            initialFocusRequester = searchRequester,
+                            onOpenRail = if (useBottomNav) null else openRail,
+                        )
+                    }
+                } else {
+                    saveable.SaveableStateProvider("unified_feed") {
+                        UnifiedHomeScreen(
+                            onItemClick = onOpenItem,
+                            onContinueClick = onContinue,
+                            onNewEpisodeClick = onOpenNewEpisode,
+                            onUpNextClick = onUpNext,
+                            onQuickPlay = { item -> onPlaySomething(item, null) },
+                            onBackToTop = openRail,
+                            contentFocusRequester = feedRequester,
+                            onOpenRail = openRail,
+                            railFocused = railOpen && !useBottomNav,
+                            backToTopTick = backToTopTick,
+                            onActiveSectionChange = { section ->
+                                if (section != activeSection) {
+                                    activeSection = section
+                                }
+                            },
+                            scrollToSectionRequest = scrollToSectionRequest,
+                            onScrollToSectionConsumed = { scrollToSectionRequest = null },
+                        )
+                    }
                 }
-            } else {
-                saveable.SaveableStateProvider("unified_feed") {
-                    UnifiedHomeScreen(
-                        onItemClick = onOpenItem,
-                        onContinueClick = onContinue,
-                        onNewEpisodeClick = onOpenNewEpisode,
-                        onUpNextClick = onUpNext,
-                        onQuickPlay = { item -> onPlaySomething(item, null) },
-                        onBackToTop = openRail,
-                        contentFocusRequester = feedRequester,
-                        onOpenRail = openRail,
-                        railFocused = railOpen,
-                        backToTopTick = backToTopTick,
-                        onActiveSectionChange = { section ->
-                            if (section != activeSection) {
-                                activeSection = section
-                            }
-                        },
-                        scrollToSectionRequest = scrollToSectionRequest,
-                        onScrollToSectionConsumed = { scrollToSectionRequest = null },
-                    )
-                }
+            }
+            if (useBottomNav) {
+                MobileBottomBar(
+                    selected = selectedRail,
+                    onSelect = onSelectDestination,
+                )
             }
         }
 
-        AnimatedVisibility(
-            visible = railOpen,
-            enter = fadeIn(tween(140)),
-            exit = fadeOut(tween(120)),
-            modifier = Modifier
-                .fillMaxSize()
-                .zIndex(4f),
-        ) {
-            Box(
-                Modifier
+        if (!useBottomNav) {
+            AnimatedVisibility(
+                visible = railOpen,
+                enter = fadeIn(tween(140)),
+                exit = fadeOut(tween(120)),
+                modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.16f))
-                    .pointerInput(Unit) { detectTapGestures { closeRailToContent() } },
+                    .zIndex(4f),
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.16f))
+                        .pointerInput(Unit) { detectTapGestures { closeRailToContent() } },
+                )
+            }
+
+            NavRail(
+                selected = selectedRail,
+                expanded = railOpen,
+                onLogoClick = { if (railOpen) closeRailToContent() else openRail() },
+                onSelect = onSelectDestination,
+                selectedRequester = railRequester,
+                onRightExit = closeRailToContent,
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .zIndex(5f),
             )
         }
-
-        NavRail(
-            selected = selectedRail,
-            expanded = railOpen,
-            onLogoClick = { if (railOpen) closeRailToContent() else openRail() },
-            onSelect = { dest ->
-                exitPromptVisible = false
-                when (dest) {
-                    RailDestination.SETTINGS -> {
-                        railOpen = false
-                        onOpenSettings()
-                    }
-                    RailDestination.SEARCH -> {
-                        searchOpen = true
-                        railOpen = false
-                        scope.launch { searchRequester.requestFocusWithRetry() }
-                    }
-                    RailDestination.HOME,
-                    RailDestination.TV,
-                    RailDestination.MOVIES,
-                    RailDestination.ANIME,
-                    -> {
-                        searchOpen = false
-                        railOpen = false
-                        activeSection = dest
-                        scrollJumpTick++
-                        scrollToSectionRequest = dest to scrollJumpTick
-                    }
-                }
-            },
-            selectedRequester = railRequester,
-            onRightExit = closeRailToContent,
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .zIndex(5f),
-        )
 
         downloadIndicatorState(downloadList)?.let { indicator ->
             DownloadIndicator(
@@ -311,10 +335,11 @@ internal fun resolveMainBackOutcome(
     topBarFocused: Boolean,
     onHomeSection: Boolean = true,
     exitArmed: Boolean,
+    useBottomNav: Boolean = false,
 ): MainBackOutcome = when {
     categoryOpen -> MainBackOutcome.CLOSE_CATEGORY
     searchOpen -> MainBackOutcome.CLOSE_SEARCH
-    !topBarFocused -> MainBackOutcome.OPEN_RAIL_IN_PLACE
+    !useBottomNav && !topBarFocused -> MainBackOutcome.OPEN_RAIL_IN_PLACE
     !onHomeSection -> MainBackOutcome.BACK_TO_HOME
     exitArmed -> MainBackOutcome.EXIT_APP
     else -> MainBackOutcome.ARM_EXIT_PROMPT

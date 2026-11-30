@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.shieldstream.tv.ui.component.PosterWidth
 import com.shieldstream.tv.ui.component.TvButton
+import com.shieldstream.tv.ui.theme.LocalAdaptiveLayout
 import com.shieldstream.tv.ui.theme.LocalLightweightUi
 import kotlinx.coroutines.delay
 
@@ -81,6 +82,9 @@ internal fun HomeSkeleton(
     hasHeader: Boolean = false,
     modifier: Modifier = Modifier.fillMaxSize(),
 ) {
+    val adaptive = LocalAdaptiveLayout.current
+    val startInset = adaptive.homeStartPadding
+    val posterW = adaptive.posterWidth
     val alpha = delayedSkeletonAlpha() * skeletonPulse()
     Box(modifier.background(RowBackground)) {
         // Subtle ambient glow in the upper-right backdrop stage.
@@ -88,7 +92,7 @@ internal fun HomeSkeleton(
             Modifier
                 .align(Alignment.TopEnd)
                 .fillMaxWidth(0.56f)
-                .height(348.dp)
+                .height(if (adaptive.isPhone) 240.dp else 348.dp)
                 .graphicsLayer { this.alpha = alpha }
                 .background(
                     Brush.radialGradient(
@@ -104,39 +108,41 @@ internal fun HomeSkeleton(
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .height(172.dp)
-                    .padding(start = 84.dp, top = 8.dp, end = 320.dp),
+                    .height(if (adaptive.isPhone) 148.dp else 172.dp)
+                    .padding(
+                        start = startInset,
+                        top = 8.dp,
+                        end = if (adaptive.isTv) 320.dp else 24.dp,
+                    ),
                 verticalArrangement = Arrangement.Bottom,
             ) {
                 if (hasHeader) {
                     Box(Modifier.width(140.dp).height(24.dp).background(SkeletonTitleColor, AppShapes.Badge))
                     Spacer(Modifier.height(10.dp))
                 }
-                Box(Modifier.width(260.dp).height(30.dp).background(SkeletonTitleColor, AppShapes.Badge))
+                Box(Modifier.width(220.dp).height(28.dp).background(SkeletonTitleColor, AppShapes.Badge))
                 Spacer(Modifier.height(10.dp))
-                Box(Modifier.width(170.dp).height(14.dp).background(SkeletonColor, AppShapes.Badge))
+                Box(Modifier.width(150.dp).height(14.dp).background(SkeletonColor, AppShapes.Badge))
                 Spacer(Modifier.height(10.dp))
-                Box(Modifier.width(420.dp).height(14.dp).background(SkeletonColor, AppShapes.Badge))
-                Spacer(Modifier.height(6.dp))
-                Box(Modifier.width(300.dp).height(14.dp).background(SkeletonColor, AppShapes.Badge))
+                Box(Modifier.fillMaxWidth(0.75f).height(14.dp).background(SkeletonColor, AppShapes.Badge))
             }
             Column(Modifier.fillMaxWidth().weight(1f)) {
                 repeat(2) { rowIdx ->
                     Box(
                         Modifier
-                            .padding(start = 84.dp, top = 4.dp)
+                            .padding(start = startInset, top = 4.dp)
                             .width(if (rowIdx == 0) 140.dp else 170.dp)
                             .height(20.dp)
                             .background(SkeletonTitleColor, AppShapes.Badge),
                     )
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.padding(start = 84.dp, end = ContentStart, top = 14.dp, bottom = 14.dp),
+                        modifier = Modifier.padding(start = startInset, end = adaptive.screenEdge, top = 14.dp, bottom = 14.dp),
                     ) {
                         repeat(7) {
                             Box(
                                 Modifier
-                                    .width(PosterWidth)
+                                    .width(posterW)
                                     .aspectRatio(2f / 3f)
                                     .background(SkeletonColor, SkeletonCardShape),
                             )
@@ -149,7 +155,7 @@ internal fun HomeSkeleton(
             Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .height(150.dp)
+                .height(if (adaptive.isPhone) 64.dp else 150.dp)
                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black))),
         )
     }

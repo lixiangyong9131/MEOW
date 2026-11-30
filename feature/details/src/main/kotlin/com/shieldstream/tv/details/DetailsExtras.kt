@@ -41,15 +41,18 @@ import androidx.compose.ui.unit.dp
 import com.shieldstream.tv.model.CatalogItem
 import com.shieldstream.tv.ui.component.PosterCard
 import com.shieldstream.tv.ui.component.ProvidePivotScroll
+import com.shieldstream.tv.ui.theme.LocalAdaptiveLayout
 import kotlin.math.abs
 
 @Composable
 internal fun SectionTitle(text: String, modifier: Modifier = Modifier) {
+    val edge = LocalAdaptiveLayout.current.screenEdge
+    val inset = if (LocalAdaptiveLayout.current.isTv) 56.dp else edge
     Text(
         text = text,
         color = Color.White,
         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-        modifier = modifier.padding(start = 56.dp, bottom = 4.dp),
+        modifier = modifier.padding(start = inset, bottom = 4.dp),
     )
 }
 
@@ -156,11 +159,13 @@ internal fun PosterStrip(
     highlightId: String? = null,
     modifier: Modifier = Modifier,
 ) {
-    ProvidePivotScroll(leading = 56.dp) {
+    val adaptive = LocalAdaptiveLayout.current
+    val inset = if (adaptive.isTv) 56.dp else adaptive.screenEdge
+    ProvidePivotScroll(leading = inset) {
         LazyRow(
             modifier = modifier,
-            contentPadding = PaddingValues(horizontal = 56.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            contentPadding = PaddingValues(horizontal = inset, vertical = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (adaptive.isPhone) 12.dp else 16.dp),
         ) {
             itemsIndexed(items, key = { _, item -> item.key }) { index, item ->
                 Column {

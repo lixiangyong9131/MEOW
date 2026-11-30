@@ -5,6 +5,7 @@ import com.shieldstream.tv.strings.R as StringsR
 import com.shieldstream.tv.strings.localizedStringResource
 import com.shieldstream.tv.domain.TraktRatingTarget
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -17,6 +18,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.input.pointer.pointerInput
+import com.shieldstream.tv.ui.theme.LocalAdaptiveLayout
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -331,17 +335,23 @@ internal fun MoreSidePanel(
     onBack: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val adaptive = LocalAdaptiveLayout.current
     Box(
         Modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.65f))
+            .pointerInput(Unit) { detectTapGestures { onBack() } }
             .onBackKey(enabled = true, onBack = onBack),
     ) {
         Row(
             Modifier
                 .align(Alignment.CenterEnd)
                 .fillMaxHeight()
-                .width(460.dp)
+                .then(
+                    if (adaptive.isPhone) Modifier.fillMaxWidth(0.92f).widthIn(max = 420.dp)
+                    else Modifier.width(460.dp),
+                )
+                .pointerInput(Unit) { detectTapGestures { } }
                 .background(Color(0xFA101012)),
         ) {
             Box(Modifier.width(1.dp).fillMaxHeight().background(Color.White.copy(alpha = 0.10f)))

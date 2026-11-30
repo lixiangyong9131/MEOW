@@ -41,7 +41,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -57,6 +61,7 @@ import com.shieldstream.tv.ui.component.AppIcons
 import com.shieldstream.tv.ui.component.ProvidePivotScroll
 import com.shieldstream.tv.ui.component.formatEpisodeDate
 import com.shieldstream.tv.ui.component.tvClickable
+import com.shieldstream.tv.ui.theme.LocalAdaptiveLayout
 
 // Ficha → temporadas y episodios, con lo visto.
 
@@ -75,6 +80,40 @@ internal fun episodeWatchedAction(state: DetailsUiState.Content): EpisodeWatched
 internal fun seasonAllWatched(state: DetailsUiState.Content): Boolean {
     val episodes = (state.episodes as? EpisodesState.Ready)?.episodes.orEmpty()
     return episodes.isNotEmpty() && episodes.all { state.progressOf(it)?.isWatched == true }
+}
+
+internal const val EPISODE_RANGE_PAGE_SIZE = 30
+
+internal data class EpisodeRange(
+    val index: Int,
+    val label: String,
+    val episodes: List<Episode>,
+)
+
+internal fun chunkEpisodeRanges(
+    episodes: List<Episode>,
+    pageSize: Int = EPISODE_RANGE_PAGE_SIZE,
+): List<EpisodeRange> {
+    if (episodes.isEmpty()) return emptyList()
+    val safeSize = pageSize.coerceAtLeast(1)
+    if (episodes.size <= safeSize) {
+        val label = if (episodes.size == 1) "${episodes.first().number}" else "${episodes.first().number}-${episodes.last().number}"
+        return listOf(EpisodeRange(0, label, episodes))
+    }
+    return episodes.chunked(safeSize).mapIndexed { idx, chunk ->
+        val label = if (chunk.size == 1) "${chunk.first().number}" else "${chunk.first().number}-${chunk.last().number}"
+        EpisodeRange(idx, label, chunk)
+    }
+}
+
+internal fun rangeIndexForEpisode(
+    ranges: List<EpisodeRange>,
+    selectedEpisode: Episode?,
+): Int {
+    if (ranges.isEmpty() || selectedEpisode == null) return 0
+    return ranges.indexOfFirst { r ->
+        r.episodes.any { it.season == selectedEpisode.season && it.number == selectedEpisode.number }
+    }.coerceAtLeast(0)
 }
 
 internal fun orderEpisodes(episodes: List<Episode>, descending: Boolean): List<Episode> =
@@ -115,6 +154,8 @@ internal fun SeasonsAndEpisodes(
     onEpisodeLongPress: (Episode) -> Unit,
     onEpisodeFocused: (Episode) -> Unit = {},
 ) {
+    val adaptive = LocalAdaptiveLayout.current
+    val inset = if (adaptive.isTv) 56.dp else adaptive.screenEdge
     val seasons = state.details.seasons
     val loadedEpisodes = (state.episodes as? EpisodesState.Ready)?.episodes.orEmpty()
     val watched = loadedEpisodes.count { state.progressOf(it)?.isWatched == true }
@@ -126,7 +167,7 @@ internal fun SeasonsAndEpisodes(
         if (seasons.size > 1) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 56.dp),
+                modifier = Modifier.padding(horizontal = inset),
             ) {
                 ProvidePivotScroll(leading = 0.dp) {
                     LazyRow(
@@ -152,7 +193,7 @@ internal fun SeasonsAndEpisodes(
         } else {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(start = 56.dp, bottom = 10.dp),
+                modifier = Modifier.padding(start = inset, end = inset, bottom = 10.dp),
             ) {
                 Text(
                     text = localizedStringResource(StringsR.string.details_episodes),
@@ -183,7 +224,7 @@ internal fun SeasonsAndEpisodes(
             // Con varias temporadas el recuento va aquí: al lado de las pestañas lo tapaban al desplazarlas.
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(start = 56.dp, bottom = 4.dp),
+                modifier = Modifier.padding(start = inset, end = inset, bottom = 4.dp),
             ) {
                 Text(
                     text = localizedStringResource(StringsR.string.details_watched_count_short, watched, loadedEpisodes.size),
@@ -202,66 +243,107 @@ internal fun SeasonsAndEpisodes(
                 }
             }
         }
-        Text(
-            text = if (loadedEpisodes.isNotEmpty()) localizedStringResource(StringsR.string.details_hold_ok_for_episode_options) else "",
-            color = Color.White.copy(alpha = 0.38f),
-            style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.padding(start = 56.dp).height(18.dp),
-        )
+        if (adaptive.isTv) {
+            Text(
+                text = if (loadedEpisodes.isNotEmpty()) localizedStringResource(StringsR.string.details_hold_ok_for_episode_options) else "",
+                color = Color.White.copy(alpha = 0.38f),
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.padding(start = inset).height(18.dp),
+            )
+        }
         when (val eps = state.episodes) {
-            EpisodesState.Loading -> Column(Modifier.padding(horizontal = 56.dp, vertical = 12.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    repeat(6) {
+            EpisodesState.Loading -> Column(Modifier.padding(horizontal = inset, vertical = 12.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    repeat(if (adaptive.isPhone) 4 else 6) {
                         Column(
                             Modifier
-                                .width(120.dp)
-                                .height(86.dp)
+                                .width(if (adaptive.isPhone) 72.dp else 84.dp)
+                                .height(if (adaptive.isPhone) 54.dp else 62.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(Color.White.copy(alpha = 0.10f)),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center,
                         ) {
-                            Box(Modifier.width(34.dp).height(22.dp).clip(RoundedCornerShape(4.dp)).background(Color.White.copy(alpha = 0.22f)))
-                            Spacer(Modifier.height(8.dp))
-                            Box(Modifier.width(46.dp).height(10.dp).clip(RoundedCornerShape(3.dp)).background(Color.White.copy(alpha = 0.14f)))
+                            Box(Modifier.width(28.dp).height(18.dp).clip(RoundedCornerShape(4.dp)).background(Color.White.copy(alpha = 0.22f)))
                         }
                     }
                 }
             }
-            is EpisodesState.Error -> Text(eps.message, color = Grey, modifier = Modifier.padding(start = 56.dp, top = 12.dp))
+            is EpisodesState.Error -> Text(eps.message, color = Grey, modifier = Modifier.padding(start = inset, top = 12.dp))
             is EpisodesState.Ready -> if (eps.episodes.isEmpty()) {
                 Text(
-                    text = "暂无可用剧集信息，可点击「播放」尝试查找",
+                    text = localizedStringResource(StringsR.string.details_no_episodes_fallback),
                     color = Grey,
                     style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(start = 56.dp, top = 12.dp),
+                    modifier = Modifier.padding(start = inset, end = inset, top = 12.dp),
                 )
-            } else ProvidePivotScroll(leading = 56.dp) {
+            } else {
                 val displayedEpisodes = remember(eps.episodes, descending) {
                     orderEpisodes(eps.episodes, descending)
                 }
-                val episodeRowBoundary = remember { FlowRowFocusBoundary() }
-                // Modified build: FlowRow folds episodes left-to-right (1 2 3 4 5 ...) with no
-                // fixed height / infinite-constraint issues from a nested LazyVerticalGrid.
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                    modifier = Modifier.padding(horizontal = 56.dp, vertical = 12.dp),
-                ) {
-                    displayedEpisodes.forEachIndexed { idx, ep ->
-                        val itemKey = "${descending}_${idx}_${ep.season}_${ep.number}"
-                        key(descending, idx, ep.season, ep.number) {
-                            EpisodeCard(
-                                episode = ep,
-                                progress = state.progressOf(ep),
-                                selected = ep == state.selectedEpisode,
-                                loading = ep == state.selectedEpisode && state.pendingPlay,
-                                enabled = interactive,
-                                onClick = { onEpisode(ep) },
-                                onLongClick = { onEpisodeLongPress(ep) },
-                                onFocused = { onEpisodeFocused(ep) },
-                                modifier = Modifier.flowRowFocusItem(episodeRowBoundary, itemKey),
-                            )
+                val ranges = remember(displayedEpisodes) {
+                    chunkEpisodeRanges(displayedEpisodes)
+                }
+                var selectedRangeIndex by rememberSaveable(state.details.item.id, state.selectedSeason, descending) {
+                    mutableStateOf(rangeIndexForEpisode(ranges, state.selectedEpisode))
+                }
+                LaunchedEffect(state.selectedEpisode, ranges) {
+                    val match = rangeIndexForEpisode(ranges, state.selectedEpisode)
+                    if (match in ranges.indices && selectedRangeIndex !in ranges.indices) {
+                        selectedRangeIndex = match
+                    }
+                }
+                val safeRangeIdx = selectedRangeIndex.coerceIn(0, (ranges.size - 1).coerceAtLeast(0))
+                val activeEpisodes = ranges.getOrNull(safeRangeIdx)?.episodes.orEmpty()
+
+                if (ranges.size > 1) {
+                    Spacer(Modifier.height(6.dp))
+                    ProvidePivotScroll(leading = inset) {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = inset),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            itemsIndexed(ranges, key = { _, r -> r.index }) { idx, range ->
+                                SeasonChip(
+                                    label = range.label,
+                                    selected = idx == safeRangeIdx,
+                                    enabled = interactive,
+                                    onClick = { selectedRangeIndex = idx },
+                                    modifier = Modifier.horizontalRowBoundary(
+                                        stopLeft = idx == 0,
+                                        stopRight = idx == ranges.lastIndex,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                ProvidePivotScroll(leading = inset) {
+                    val episodeRowBoundary = remember(safeRangeIdx, descending) { FlowRowFocusBoundary() }
+                    val gap = if (adaptive.isPhone) 10.dp else 14.dp
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(gap),
+                        verticalArrangement = Arrangement.spacedBy(gap),
+                        modifier = Modifier.padding(horizontal = inset, vertical = 12.dp),
+                    ) {
+                        activeEpisodes.forEachIndexed { idx, ep ->
+                            val itemKey = "${descending}_${safeRangeIdx}_${idx}_${ep.season}_${ep.number}"
+                            key(descending, safeRangeIdx, idx, ep.season, ep.number) {
+                                EpisodeCard(
+                                    episode = ep,
+                                    progress = state.progressOf(ep),
+                                    selected = ep == state.selectedEpisode,
+                                    loading = ep == state.selectedEpisode && state.pendingPlay,
+                                    enabled = interactive,
+                                    compact = adaptive.isPhone,
+                                    onClick = { onEpisode(ep) },
+                                    onLongClick = { onEpisodeLongPress(ep) },
+                                    onFocused = { onEpisodeFocused(ep) },
+                                    modifier = Modifier.flowRowFocusItem(episodeRowBoundary, itemKey),
+                                )
+                            }
                         }
                     }
                 }
@@ -310,6 +392,7 @@ private fun EpisodeCard(
     selected: Boolean,
     loading: Boolean,
     enabled: Boolean,
+    compact: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onFocused: () -> Unit = {},
@@ -321,18 +404,26 @@ private fun EpisodeCard(
     val watched = progress?.isWatched == true
     Box(
         modifier
-            .width(84.dp)
-            .height(62.dp)
+            .width(if (compact) 72.dp else 84.dp)
+            .height(if (compact) 54.dp else 62.dp)
             .zIndex(if (focused) 1f else 0f)
-            .graphicsLayer { scaleX = scale; scaleY = scale }
-            .clip(shape)
-            .background(if (selected || focused) Color(0xFF2E2E34) else Color(0xFF1C1C20))
-            .then(if (focused) Modifier.border(2.dp, Color.White, shape) else Modifier)
             .onFocusChanged {
                 focused = it.isFocused
                 if (it.isFocused) onFocused()
             }
-            .then(if (enabled) Modifier.tvClickable(onLongClick = onLongClick, onClick = onClick) else Modifier.tvClickable(enabled = false) {}),
+            .onPreviewKeyEvent { event ->
+                if (enabled && event.type == KeyEventType.KeyDown && (event.key == Key.Menu || event.key == Key.Bookmark)) {
+                    onLongClick()
+                    true
+                } else {
+                    false
+                }
+            }
+            .then(if (enabled) Modifier.tvClickable(onLongClick = onLongClick, onClick = onClick) else Modifier.tvClickable(enabled = false) {})
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clip(shape)
+            .background(if (selected || focused) Color(0xFF2E2E34) else Color(0xFF1C1C20))
+            .then(if (focused) Modifier.border(2.dp, Color.White, shape) else if (selected) Modifier.border(1.dp, Color.White.copy(alpha = 0.4f), shape) else Modifier),
         contentAlignment = Alignment.Center,
     ) {
         if (loading) {
@@ -341,17 +432,18 @@ private fun EpisodeCard(
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
-                modifier = Modifier.padding(horizontal = 8.dp),
+                modifier = Modifier.padding(horizontal = 6.dp),
             ) {
                 Text(
                     text = "${episode.number}",
                     color = if (watched) Green else if (selected || focused) Color.White else Color.White.copy(alpha = 0.88f),
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    style = (if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge)
+                        .copy(fontWeight = FontWeight.Bold),
                 )
                 if (watched) {
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = "✓ 已看",
+                        text = localizedStringResource(StringsR.string.details_episode_watched_short),
                         color = Green,
                         style = MaterialTheme.typography.labelSmall,
                     )
@@ -363,7 +455,7 @@ private fun EpisodeCard(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
                 )
             }
         }

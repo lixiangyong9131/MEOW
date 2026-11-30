@@ -1,5 +1,6 @@
 package com.shieldstream.tv.settings
 
+import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
@@ -19,13 +20,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -80,15 +85,18 @@ import com.shieldstream.tv.strings.R as StringsR
 import com.shieldstream.tv.strings.localizedStringResource
 import com.shieldstream.tv.strings.sectionResource
 import com.shieldstream.tv.ui.component.ProvideMinimalScroll
+import com.shieldstream.tv.ui.component.TouchBackButton
 import com.shieldstream.tv.ui.component.onBackKey
 import com.shieldstream.tv.ui.component.requestFocusWithRetry
 import com.shieldstream.tv.ui.component.restartApp
 import com.shieldstream.tv.ui.component.tvClickable
 import com.shieldstream.tv.ui.theme.AppColors
+import com.shieldstream.tv.ui.theme.LocalAdaptiveLayout
 import kotlinx.coroutines.launch
 
 private enum class SettingsSectionTab(@param:StringRes val labelRes: Int) {
     SOURCES(StringsR.string.settings_cms_sources_title),
+    PLAYBACK(StringsR.string.settings_playback),
     SYSTEM(StringsR.string.settings_about),
 }
 
@@ -208,8 +216,12 @@ private fun NetflixSettingsLayout(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
+    val adaptive = LocalAdaptiveLayout.current
+    val statusTop = if (adaptive.isTv) 0.dp else WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBottom = if (adaptive.isTv) 0.dp else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
     LaunchedEffect(Unit) {
-        if (state.editor == null) {
+        if (state.editor == null && adaptive.isTv) {
             railRequesters[activeTab]?.requestFocusWithRetry()
         }
     }
@@ -226,23 +238,191 @@ private fun NetflixSettingsLayout(
         listState.scrollToItem(0)
     }
 
-    val debridUi = state.services.first { it.service == state.debrid.apiService }
-    val otherServices = state.services.filter { !it.service.isDebrid }
-    val providerSections = SourceProvider.entries.map { it to localizedStringResource(it.sectionResource) }
+    val handleBack: () -> Unit = {
+        if (!adaptive.useBottomNav && rightPaneFocused && adaptive.isTv) {
+            scope.launch { railRequesters[activeTab]?.requestFocusWithRetry() }
+        } else {
+            onBack()
+        }
+    }
+    BackHandler(enabled = state.editor == null, onBack = handleBack)
+
+    @Composable
+    fun SectionContentPane(currentTab: SettingsSectionTab, horizontalInset: androidx.compose.ui.unit.Dp) {
+        LazyColumn(
+            state = listState,
+            contentPadding = PaddingValues(
+                start = horizontalInset,
+                end = horizontalInset,
+                top = if (adaptive.useBottomNav) 16.dp else 30.dp,
+                bottom = 30.dp + navBottom,
+            ),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            if (!adaptive.useBottomNav) {
+                item(key = "pane_header") {
+                    Column(Modifier.padding(bottom = 6.dp)) {
+                        Text(
+                            text = localizedStringResource(currentTab.labelRes),
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.10f)))
+                    }
+                }
+            }
+
+            when (currentTab) {
+                SettingsSectionTab.SOURCES -> {
+                    item(key = "cms_sources_entry") {
+                        CmsSourcesEntryCard(
+                            enabledCount = cmsEnabledCount,
+                            totalCount = cmsTotalCount,
+                            onClick = onOpenCmsSources,
+                            modifier = Modifier.focusRequester(contentFirstRequester),
+                        )
+                    }
+                    if (brokenSourceCount > 0) {
+                        item(key = "broken_sources") {
+                            BrokenSourcesCard(
+                                count = brokenSourceCount,
+                                onRestore = onRestoreBrokenSources,
+                            )
+                        }
+                    }
+                }
+
+                SettingsSectionTab.PLAYBACK -> {
+                    item(key = "match_frame_rate") {
+                        Box(Modifier.focusRequester(contentFirstRequester)) {
+                            MatchContentFrameRateCard(
+                                enabled = matchContentFrameRate,
+                                onChange = onMatchContentFrameRate,
+                            )
+                        }
+                    }
+                    item(key = "lightweight_ui") { LightweightModeCard() }
+                    item(key = "device_opt") {
+                        DeviceOptimizationCard(
+                            optimization = state.optimization,
+                            capabilities = state.capabilities,
+                            memoryProfile = state.memoryProfile,
+                            onChange = onDeviceOptimization,
+                        )
+                    }
+                    item(key = "buffer") {
+                        BufferCard(
+                            seconds = state.bufferSeconds,
+                            enabled = state.optimization == DeviceOptimization.CUSTOM,
+                            onChange = onBuffer,
+                        )
+                    }
+                    item(key = "seek_mode") {
+                        SeekModeCard(
+                            thumbnails = state.seekThumbnails,
+                            enabled = state.optimization == DeviceOptimization.CUSTOM,
+                            onChange = onSeekMode,
+                        )
+                    }
+                    item(key = "smart_ad_filter") { SmartAdFilterCard() }
+                    item(key = "auto_next") { AutoNextCard() }
+                    item(key = "auto_skip_intro") { AutoSkipIntroCard() }
+                    item(key = "language") {
+                        LanguageCard(current = state.language, onApply = onLanguage)
+                    }
+                }
+
+                SettingsSectionTab.SYSTEM -> {
+                    item(key = "about") {
+                        Box(Modifier.focusRequester(contentFirstRequester)) { AboutCard() }
+                    }
+                    item(key = "update") { UpdateCard() }
+                }
+            }
+        }
+    }
+
+    if (adaptive.useBottomNav) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .focusProperties { canFocus = state.editor == null }
+                .padding(top = statusTop + 12.dp)
+                .onBackKey(enabled = state.editor == null, onBack = handleBack),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+            ) {
+                TouchBackButton(onClick = onBack)
+                Spacer(Modifier.width(12.dp))
+                Image(
+                    painter = painterResource(UiR.drawable.blackcat_logo),
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(26.dp).clip(RoundedCornerShape(6.dp)),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = localizedStringResource(StringsR.string.settings_settings),
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = Color.White,
+                )
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            ) {
+                SettingsSectionTab.entries.forEach { tab ->
+                    val selected = tab == activeTab
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(38.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(if (selected) Color.White else Color.White.copy(alpha = 0.08f))
+                            .tvClickable { activeTab = tab }
+                            .padding(horizontal = 8.dp),
+                    ) {
+                        Text(
+                            text = localizedStringResource(tab.labelRes),
+                            color = if (selected) Color.Black else Color.White.copy(alpha = 0.75f),
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                AnimatedContent(
+                    targetState = activeTab,
+                    transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(100)) },
+                    label = "mobileSettingsTabContent",
+                ) { currentTab ->
+                    SectionContentPane(currentTab, horizontalInset = 16.dp)
+                }
+            }
+        }
+        return
+    }
 
     Row(
         Modifier
             .fillMaxSize()
             .focusProperties { canFocus = state.editor == null }
-            .onBackKey(enabled = state.editor == null) {
-                if (rightPaneFocused) {
-                    scope.launch { railRequesters[activeTab]?.requestFocusWithRetry() }
-                } else {
-                    onBack()
-                }
-            },
+            .onBackKey(enabled = state.editor == null, onBack = handleBack),
     ) {
-        // Left Netflix TV Settings Sidebar
+        // Left Netflix TV / Tablet Settings Sidebar
         val tabIndex = SettingsSectionTab.entries.indexOf(activeTab).coerceAtLeast(0)
         val tabIndicatorY by animateDpAsState(
             targetValue = (tabIndex * 54 + 14).dp,
@@ -251,12 +431,21 @@ private fun NetflixSettingsLayout(
         )
         Column(
             modifier = Modifier
-                .width(280.dp)
+                .width(if (adaptive.isTablet) 236.dp else 280.dp)
                 .fillMaxHeight()
                 .background(Color(0xFF09090B))
-                .padding(start = 28.dp, end = 18.dp, top = 36.dp, bottom = 32.dp),
+                .padding(
+                    start = if (adaptive.isTablet) 20.dp else 28.dp,
+                    end = 18.dp,
+                    top = 28.dp + statusTop,
+                    bottom = 32.dp,
+                ),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 6.dp)) {
+                if (adaptive.showTouchControls) {
+                    TouchBackButton(onClick = onBack)
+                    Spacer(Modifier.width(10.dp))
+                }
                 Image(
                     painter = painterResource(UiR.drawable.blackcat_logo),
                     contentDescription = null,
@@ -279,6 +468,8 @@ private fun NetflixSettingsLayout(
                     text = "· ${localizedStringResource(StringsR.string.settings_settings)}",
                     style = MaterialTheme.typography.titleMedium,
                     color = SettingsMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             Spacer(Modifier.height(28.dp))
@@ -289,7 +480,12 @@ private fun NetflixSettingsLayout(
                             label = localizedStringResource(tab.labelRes),
                             selected = tab == activeTab,
                             onFocused = { activeTab = tab },
-                            onEnterPane = { scope.launch { contentFirstRequester.requestFocusWithRetry() } },
+                            onEnterPane = {
+                                activeTab = tab
+                                if (adaptive.isTv) {
+                                    scope.launch { contentFirstRequester.requestFocusWithRetry() }
+                                }
+                            },
                             modifier = Modifier.focusRequester(railRequesters.getValue(tab)),
                         )
                     }
@@ -304,12 +500,14 @@ private fun NetflixSettingsLayout(
                 )
             }
             Spacer(Modifier.weight(1f))
-            Text(
-                text = localizedStringResource(StringsR.string.player_back_to_return_to_the_movie),
-                style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.42f),
-                modifier = Modifier.padding(start = 10.dp),
-            )
+            if (adaptive.isTv) {
+                Text(
+                    text = localizedStringResource(StringsR.string.player_back_to_return_to_the_movie),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.42f),
+                    modifier = Modifier.padding(start = 10.dp),
+                )
+            }
         }
 
         // Hairline vertical divider
@@ -320,6 +518,7 @@ private fun NetflixSettingsLayout(
             Modifier
                 .weight(1f)
                 .fillMaxHeight()
+                .padding(top = statusTop)
                 .onFocusChanged { rightPaneFocused = it.hasFocus },
         ) {
             ProvideMinimalScroll(margin = 48.dp) {
@@ -330,48 +529,14 @@ private fun NetflixSettingsLayout(
                     },
                     label = "settingsTabContent",
                 ) { currentTab ->
-                    LazyColumn(
-                        state = listState,
-                        contentPadding = PaddingValues(horizontal = 44.dp, vertical = 30.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        item(key = "pane_header") {
-                            Column(Modifier.padding(bottom = 6.dp)) {
-                                Text(
-                                    text = localizedStringResource(currentTab.labelRes),
-                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = Color.White,
-                                )
-                                Spacer(Modifier.height(8.dp))
-                                Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.10f)))
-                            }
-                        }
-
-                        when (currentTab) {
-                            SettingsSectionTab.SOURCES -> {
-                                item(key = "cms_sources_entry") {
-                                    CmsSourcesEntryCard(
-                                        enabledCount = cmsEnabledCount,
-                                        totalCount = cmsTotalCount,
-                                        onClick = onOpenCmsSources,
-                                        modifier = Modifier.focusRequester(contentFirstRequester),
-                                    )
-                                }
-                            }
-
-                            SettingsSectionTab.SYSTEM -> {
-                                item(key = "about") {
-                                    Box(Modifier.focusRequester(contentFirstRequester)) { AboutCard() }
-                                }
-                                item(key = "update") { UpdateCard() }
-                            }
-                        }
-                    }
+                    SectionContentPane(
+                        currentTab = currentTab,
+                        horizontalInset = if (adaptive.isTablet) 28.dp else 44.dp,
+                    )
+                }
             }
         }
     }
-}
 }
 
 @Composable

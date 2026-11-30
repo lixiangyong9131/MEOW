@@ -257,7 +257,7 @@ private fun PickerSeasonChip(
                 Modifier
                     .width(28.dp)
                     .height(3.dp)
-                    .background(Color(0xFFE50914)),
+                    .background(AppColors.Accent),
             )
         }
     }

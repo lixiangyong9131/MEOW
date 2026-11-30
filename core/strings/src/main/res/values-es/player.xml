@@ -114,4 +114,9 @@
     <string name="player_episode_picker_hint">◀ ▶ Elegir · OK cambiar · Atrás cerrar</string>
     <string name="player_ok_pause_seek_episodes_tracks">OK pausa · ◀ ▶ buscar · ▲ Episodios · ▼ Audio y subtítulos</string>
     <string name="player_ok_pause_10_s_episodes_tracks">OK pausa · ◀ ▶ 10 s · ▲ Episodios · ▼ Audio y subtítulos</string>
+    <string name="player_hold_2x">⚡ Velocidad 2.0x</string>
+    <string name="player_screen_locked">Bloqueado · Toca para desbloquear</string>
+    <string name="player_brightness_value">Brillo %1$d%%</string>
+    <string name="player_volume_value">Volumen %1$d%%</string>
+    <string name="player_pip">PiP</string>
 </resources>
