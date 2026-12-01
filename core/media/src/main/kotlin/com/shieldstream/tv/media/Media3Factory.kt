@@ -49,8 +49,9 @@ class Media3Factory @Inject constructor(
         .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
-    val dataSourceFactory: DataSource.Factory = androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(mediaOkHttp)
+    private val httpDataSourceFactory = androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(mediaOkHttp)
         .setUserAgent("Mozilla/5.0 (SMART-TV; LINUX)")
+    val dataSourceFactory: DataSource.Factory = DefaultDataSource.Factory(context, httpDataSourceFactory)
 
     /** Diagnostic: fetch the first bytes of a media URL (uses the same DoH resolver as playback). */
     fun probeUrl(url: String): String = runCatching {

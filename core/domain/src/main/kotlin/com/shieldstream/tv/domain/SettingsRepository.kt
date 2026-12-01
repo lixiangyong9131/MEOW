@@ -99,8 +99,11 @@ interface SettingsRepository {
     val tracksPanelCard: Flow<Boolean>
     suspend fun setTracksPanelCard(enabled: Boolean)
 
-    val searchQwerty: Flow<Boolean>
-    suspend fun setSearchQwerty(enabled: Boolean)
+    /** Recent search queries entered by the user (most recent first, max 10). */
+    val searchHistory: Flow<List<String>> get() = kotlinx.coroutines.flow.flowOf(emptyList())
+    suspend fun addSearchHistory(query: String) {}
+    suspend fun removeSearchHistory(query: String) {}
+    suspend fun clearSearchHistory() {}
 
     val hiddenCategories: Flow<Set<String>>
     suspend fun setHiddenCategories(names: Set<String>)

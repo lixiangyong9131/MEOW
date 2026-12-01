@@ -129,7 +129,13 @@ class CmsStreams @Inject constructor(
     }
 
     /** Titles that exist in the CMS catalog (has playable resources). Used for search. */
-    data class Hit(val title: String, val id: String, val type: String, val remarks: String)
+    data class Hit(
+        val title: String,
+        val id: String,
+        val type: String,
+        val remarks: String,
+        val posterUrl: String? = null,
+    )
 
     /** Cached CMS title metadata (description + episodes + raw detail per site) to avoid duplicate lookups across Details/Play. */
     private data class TitleBundle(val at: Long, val description: String, val episodes: List<EpisodeInfo>)
@@ -213,12 +219,15 @@ class CmsStreams @Inject constructor(
     private suspend fun getInitialPool(): List<InitialEntry> = initialPoolLock.withLock {
         val now = System.currentTimeMillis()
         initialPool?.takeIf { now - it.at < CACHE_TTL_MS }?.let { return@withLock it.entries }
-        val base = searchSources().firstOrNull() ?: return@withLock emptyList()
+        val bases = searchSources().take(2)
+        if (bases.isEmpty()) return@withLock emptyList()
         val pool = withContext(Dispatchers.IO) {
-            val pages = (1..5).map { pg ->
-                async {
-                    val body = (getForSite(base, "$base?ac=vod&pg=$pg") as? SiteResponse.Ok)?.body
-                    runCatching { parseList(body) }.getOrNull().orEmpty()
+            val pages = bases.flatMap { base ->
+                (1..5).map { pg ->
+                    async {
+                        val body = (getForSite(base, "$base?ac=vod&pg=$pg") as? SiteResponse.Ok)?.body
+                        runCatching { parseList(body) }.getOrNull().orEmpty()
+                    }
                 }
             }.awaitAll()
             val names = LinkedHashSet<String>()
@@ -253,6 +262,7 @@ class CmsStreams @Inject constructor(
                     id = str(r, "vod_id"),
                     type = str(r, "type_name"),
                     remarks = str(r, "vod_remarks"),
+                    posterUrl = str(r, "vod_pic").trim().takeIf { it.startsWith("http") },
                 )
             }.filter { it.title.isNotBlank() }
         }

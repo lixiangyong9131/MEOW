@@ -9,6 +9,8 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,14 +32,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -79,20 +79,16 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.unit.sp
-import kotlin.math.abs
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlin.math.abs
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.shieldstream.tv.model.CatalogItem
@@ -113,9 +109,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
-// 5 列大键位，遥控器上下左右移动更少、更好按。
-private val PINYIN_ROWS = listOf("qwert", "yuiop", "asdfg", "hjklz", "xcvbn", "m1234")
-private val QWERTY_ROWS = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
 private const val COMPACT_GENRE_COUNT = 9
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -130,11 +123,11 @@ fun SearchScreen(
     val query by viewModel.query.collectAsStateWithLifecycle()
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val filterState by viewModel.filterState.collectAsStateWithLifecycle()
+    val searchHistory by viewModel.searchHistory.collectAsStateWithLifecycle()
     val notice by viewModel.notice.collectAsStateWithLifecycle()
     val myListKeys by viewModel.myListKeys.collectAsStateWithLifecycle()
     var lockedPick by remember { mutableStateOf<CatalogItem?>(null) }
     var quickMenuItem by remember { mutableStateOf<CatalogItem?>(null) }
-    var keyboardOpen by rememberSaveable { mutableStateOf(false) }
     var genresExpanded by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(notice) {
@@ -180,24 +173,19 @@ fun SearchScreen(
         )
     }
 
-    val qwerty by viewModel.qwerty.collectAsStateWithLifecycle()
-    val composing by viewModel.composing.collectAsStateWithLifecycle()
-    val candidates by viewModel.candidates.collectAsStateWithLifecycle()
-
     val searchBoxRequester = initialFocusRequester ?: remember { FocusRequester() }
     val topActionRequester = remember { FocusRequester() }
-    val firstKeyRequester = remember { FocusRequester() }
-    val layoutKeyRequester = remember { FocusRequester() }
+    val firstHistoryRequester = remember { FocusRequester() }
     val firstFilterRequester = remember { FocusRequester() }
     val firstResultRequester = remember { FocusRequester() }
     val visibleResultRequester = remember { FocusRequester() }
+    val firstResultFilterRequester = remember { FocusRequester() }
     val cardRequester = remember { FocusRequester() }
     var lastCardKey by rememberSaveable { mutableStateOf<String?>(null) }
     val gridTracker = remember { GridFocusTracker() }
     val leftFocusTracker = remember { PaneFocusTracker() }
     val gridState = rememberLazyGridState()
     val focusManager = LocalFocusManager.current
-    val inputModeManager = LocalInputModeManager.current
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
@@ -217,78 +205,65 @@ fun SearchScreen(
     val keyboard = LocalSoftwareKeyboardController.current
     val fieldRequester = remember { FocusRequester() }
     var systemKeyboard by remember { mutableStateOf(false) }
+    var suppressAutoIme by remember { mutableStateOf(false) }
     var field by remember { mutableStateOf(TextFieldValue(query, TextRange(query.length))) }
 
-    // In on-screen IME mode the field mirrors "committed text + pinyin being composed".
-    // The composing part is tinted so the user can see it is not committed yet.
-    val display = remember(query, composing, systemKeyboard) {
-        if (systemKeyboard) return@remember field
-        val text = query + composing
-        val styled = buildAnnotatedString {
-            append(query)
-            if (composing.isNotEmpty()) {
-                withStyle(SpanStyle(color = Color(0xFF7FD4FF))) { append(composing) }
-            }
+    LaunchedEffect(query) {
+        if (field.text != query) {
+            field = TextFieldValue(query, TextRange(query.length))
         }
-        TextFieldValue(styled, TextRange(text.length))
     }
 
     LaunchedEffect(systemKeyboard) {
         if (systemKeyboard) {
-            val full = query + composing
-            field = TextFieldValue(full, TextRange(full.length))
+            field = TextFieldValue(query, TextRange(query.length))
             withFrameNanos { }
             runCatching { fieldRequester.requestFocus() }
             keyboard?.show()
         }
     }
 
-    var wasKeyboardOpen by remember { mutableStateOf(keyboardOpen) }
-    LaunchedEffect(keyboardOpen) {
-        if (keyboardOpen && !wasKeyboardOpen) {
-            withFrameNanos { }
-            firstKeyRequester.requestFocusWithRetry()
-        } else if (!keyboardOpen && wasKeyboardOpen) {
-            withFrameNanos { }
-            searchBoxRequester.requestFocusWithRetry()
-        }
-        wasKeyboardOpen = keyboardOpen
-    }
-
-    fun closeSystemKeyboard() {
-        keyboard?.hide()
-        systemKeyboard = false
-        runCatching { layoutKeyRequester.requestFocus() }
-    }
-
-    fun collapseKeyboard() {
-        if (systemKeyboard) {
-            keyboard?.hide()
-            systemKeyboard = false
-        }
-        keyboardOpen = false
-    }
-
     val adaptive = LocalAdaptiveLayout.current
     val singleColumnMobile = adaptive.useBottomNav || (adaptive.isPhone && adaptive.screenWidthDp < 600)
     var mobileFiltersOpen by rememberSaveable { mutableStateOf(false) }
 
-    val interceptBack = lockedPick != null || systemKeyboard || keyboardOpen || (singleColumnMobile && mobileFiltersOpen)
+    val menuOpen = lockedPick != null || quickMenuItem != null
+    var wasMenuOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(menuOpen) {
+        if (menuOpen) {
+            wasMenuOpen = true
+        } else if (wasMenuOpen) {
+            wasMenuOpen = false
+            if (!singleColumnMobile) {
+                withFrameNanos { }
+                val restored = runCatching { cardRequester.requestFocus() }.getOrDefault(false)
+                if (!restored) {
+                    runCatching { firstResultRequester.requestFocus() }
+                }
+            }
+        }
+    }
+
+    fun closeSystemKeyboard(nextFocus: FocusRequester? = null) {
+        suppressAutoIme = nextFocus == null
+        keyboard?.hide()
+        systemKeyboard = false
+        if (!singleColumnMobile) {
+            runCatching { (nextFocus ?: searchBoxRequester).requestFocus() }
+        }
+    }
+
+    val interceptBack = lockedPick != null || systemKeyboard || (singleColumnMobile && mobileFiltersOpen)
     val handleLocalBack: () -> Unit = {
         when {
             lockedPick != null -> lockedPick = null
             systemKeyboard -> closeSystemKeyboard()
-            keyboardOpen -> collapseKeyboard()
             singleColumnMobile && mobileFiltersOpen -> mobileFiltersOpen = false
         }
     }
     BackHandler(enabled = interceptBack, onBack = handleLocalBack)
 
-    val leftColumnWidth = when {
-        adaptive.isTablet -> if (keyboardOpen && qwerty) 400.dp else 332.dp
-        keyboardOpen && qwerty -> 452.dp
-        else -> 390.dp
-    }
+    val leftColumnWidth = if (adaptive.isTablet) 332.dp else 390.dp
     val currentGridItems = when (val s = state) {
         is SearchUiState.Browse -> s.items
         is SearchUiState.Results -> s.items
@@ -308,8 +283,7 @@ fun SearchScreen(
     }
     val moveFocusToLeftPane: () -> Boolean = {
         runCatching { leftFocusTracker.lastRequester?.requestFocus() == true }.getOrDefault(false) ||
-            (keyboardOpen && runCatching { firstKeyRequester.requestFocus() }.getOrDefault(false)) ||
-            (!keyboardOpen && runCatching { firstFilterRequester.requestFocus() }.getOrDefault(false)) ||
+            runCatching { firstFilterRequester.requestFocus() }.getOrDefault(false) ||
             runCatching { searchBoxRequester.requestFocus() }.getOrDefault(false)
     }
 
@@ -348,13 +322,57 @@ fun SearchScreen(
                 }
             }
 
+            val results = state as? SearchUiState.Results
+            if (results != null && results.totalCount > 0) {
+                val filterRequesters = remember { Array(SearchResultFilter.entries.size) { FocusRequester() } }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .padding(start = if (singleColumnMobile) 4.dp else 12.dp, bottom = 10.dp),
+                ) {
+                    SearchResultFilter.entries.forEachIndexed { idx, option ->
+                        val chipModifier = if (idx == 0) {
+                            Modifier.focusRequester(firstResultFilterRequester)
+                        } else {
+                            Modifier
+                        }
+                        FilterPillChip(
+                            label = localizedStringResource(option.labelRes),
+                            selected = results.resultFilter == option,
+                            compact = true,
+                            onClick = { viewModel.selectResultFilter(option) },
+                            modifier = chipModifier
+                                .focusRequester(filterRequesters[idx])
+                                .onPreviewKeyEvent { event ->
+                                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                    when (event.key) {
+                                        Key.DirectionLeft -> if (idx > 0) {
+                                            runCatching { filterRequesters[idx - 1].requestFocus() }.getOrDefault(false)
+                                        } else {
+                                            moveFocusToLeftPane()
+                                        }
+                                        Key.DirectionRight -> if (idx < filterRequesters.lastIndex) {
+                                            runCatching { filterRequesters[idx + 1].requestFocus() }.getOrDefault(false)
+                                        } else {
+                                            false
+                                        }
+                                        Key.DirectionDown -> moveFocusToResults()
+                                        else -> false
+                                    }
+                                },
+                        )
+                    }
+                }
+            }
+
             val items = when (val s = state) {
                 is SearchUiState.Browse -> s.items
                 is SearchUiState.Results -> s.items
                 else -> emptyList()
             }
             val browseState = state as? SearchUiState.Browse
-            val results = state as? SearchUiState.Results
             val locked = results?.locked.orEmpty()
             val pending = results?.pending.orEmpty()
 
@@ -440,6 +458,22 @@ fun SearchScreen(
                                     onClick = viewModel::resetFilters,
                                 )
                             }
+                        }
+                    }
+                }
+                results != null && items.isEmpty() && locked.isEmpty() && results.totalCount > 0 -> {
+                    Box(Modifier.fillMaxSize().padding(12.dp), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(
+                                text = localizedStringResource(StringsR.string.home_search_results_filtered_empty, results.query),
+                                color = Color.White.copy(alpha = 0.75f),
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                            CompactActionChip(
+                                label = localizedStringResource(StringsR.string.home_search_result_all),
+                                primary = true,
+                                onClick = { viewModel.selectResultFilter(SearchResultFilter.ALL) },
+                            )
                         }
                     }
                 }
@@ -575,7 +609,7 @@ fun SearchScreen(
                     Spacer(Modifier.width(8.dp))
                     Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                         BasicTextField(
-                            value = if (systemKeyboard) field else display,
+                            value = field,
                             onValueChange = {
                                 if (systemKeyboard) {
                                     field = it
@@ -594,7 +628,7 @@ fun SearchScreen(
                                 .focusRequester(fieldRequester)
                                 .onFocusChanged { if (!it.isFocused && systemKeyboard) systemKeyboard = false },
                         )
-                        if (query.isEmpty() && composing.isEmpty()) {
+                        if (query.isEmpty()) {
                             Text(
                                 text = localizedStringResource(StringsR.string.home_search_touch_hint),
                                 color = Color.White.copy(alpha = 0.46f),
@@ -605,17 +639,16 @@ fun SearchScreen(
                         }
                     }
                 }
-                if (query.isNotEmpty() || composing.isNotEmpty()) {
+                if (query.isNotEmpty()) {
                     CompactActionChip(
                         label = localizedStringResource(StringsR.string.home_clear),
                         onClick = {
                             field = TextFieldValue("")
-                            viewModel.clearComposing()
                             viewModel.clear()
                         },
                     )
                 }
-                if (query.isEmpty() && composing.isEmpty()) {
+                if (query.isEmpty()) {
                     CompactActionChip(
                         label = localizedStringResource(StringsR.string.home_filters_button) +
                             if (filterState.canReset) " •" else "",
@@ -627,8 +660,41 @@ fun SearchScreen(
                     )
                 }
             }
+            if (query.isEmpty() && searchHistory.isNotEmpty() && !mobileFiltersOpen) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                        .horizontalScroll(rememberScrollState()),
+                ) {
+                    Text(
+                        text = localizedStringResource(StringsR.string.home_recent_searches),
+                        color = Color.White.copy(alpha = 0.56f),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                    searchHistory.forEach { term ->
+                        FilterPillChip(
+                            label = term,
+                            selected = false,
+                            compact = true,
+                            onClick = {
+                                if (systemKeyboard) closeSystemKeyboard()
+                                mobileFiltersOpen = false
+                                viewModel.selectHistoryQuery(term)
+                            },
+                        )
+                    }
+                    CompactActionChip(
+                        label = localizedStringResource(StringsR.string.home_clear_history),
+                        compact = true,
+                        onClick = viewModel::clearHistory,
+                    )
+                }
+            }
             AnimatedVisibility(
-                visible = mobileFiltersOpen && query.isEmpty() && composing.isEmpty(),
+                visible = mobileFiltersOpen && query.isEmpty(),
                 enter = fadeIn() + expandVertically(),
                 exit = fadeOut() + shrinkVertically(),
             ) {
@@ -644,12 +710,16 @@ fun SearchScreen(
                 ) {
                     SearchFilterPanel(
                         filterState = filterState,
+                        searchHistory = emptyList(),
                         genresExpanded = genresExpanded,
+                        firstHistoryRequester = firstHistoryRequester,
                         firstFilterRequester = firstFilterRequester,
                         searchBoxRequester = searchBoxRequester,
                         leftFocusTracker = leftFocusTracker,
                         onMoveRightToResults = { false },
                         onOpenRail = null,
+                        onSelectHistory = {},
+                        onClearHistory = {},
                         onToggleGenresExpanded = { genresExpanded = !genresExpanded },
                         onSelectMediaType = viewModel::selectMediaType,
                         onSelectSort = viewModel::selectSort,
@@ -714,7 +784,9 @@ fun SearchScreen(
                     }
                 },
         ) {
-            val hasTopAction = keyboardOpen || query.isNotEmpty() || composing.isNotEmpty()
+            val hasTopAction = query.isNotEmpty()
+            val showHistoryInPanel = query.isEmpty() && searchHistory.isNotEmpty()
+            val downFromSearchRequester = if (showHistoryInPanel) firstHistoryRequester else firstFilterRequester
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -725,38 +797,33 @@ fun SearchScreen(
                     Modifier
                         .weight(1f)
                         .height(46.dp)
-                        .onFocusChanged { searchBoxFocused = it.isFocused }
+                        .onFocusChanged { focusState ->
+                            searchBoxFocused = focusState.isFocused
+                            if (focusState.isFocused && adaptive.isTv && !suppressAutoIme && !systemKeyboard) {
+                                systemKeyboard = true
+                            } else if (!focusState.hasFocus && !systemKeyboard) {
+                                suppressAutoIme = false
+                            }
+                        }
                         .clip(RoundedCornerShape(8.dp))
                         .background(
-                            when {
-                                systemKeyboard -> Color(0xFF1C1C1F)
-                                searchBoxFocused -> Color.White
-                                else -> Color(0xFF1C1C1F)
-                            },
+                            if (searchBoxFocused && !systemKeyboard) Color.White else Color(0xFF1C1C1F),
                         )
                         .border(
                             width = 1.dp,
-                            color = when {
-                                systemKeyboard -> Color.White
-                                searchBoxFocused -> Color.White
-                                keyboardOpen -> AppColors.Accent
-                                else -> Color.White.copy(alpha = 0.16f)
-                            },
+                            color = if (systemKeyboard || searchBoxFocused) Color.White else Color.White.copy(alpha = 0.16f),
                             shape = RoundedCornerShape(8.dp),
                         )
+                        .trackLeftFocus(leftFocusTracker, searchBoxRequester)
                         .then(
                             if (systemKeyboard) {
                                 Modifier
                             } else {
                                 Modifier
-                                    .trackLeftFocus(leftFocusTracker, searchBoxRequester)
                                     .onPreviewKeyEvent { event ->
                                         if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                                         when (event.key) {
-                                            Key.DirectionDown -> {
-                                                val target = if (keyboardOpen) firstKeyRequester else firstFilterRequester
-                                                runCatching { target.requestFocus() }.getOrDefault(false)
-                                            }
+                                            Key.DirectionDown -> runCatching { downFromSearchRequester.requestFocus() }.getOrDefault(false)
                                             Key.DirectionRight -> {
                                                 if (hasTopAction) {
                                                     runCatching { topActionRequester.requestFocus() }.getOrDefault(false)
@@ -764,15 +831,18 @@ fun SearchScreen(
                                                     moveFocusToResults()
                                                 }
                                             }
+                                            Key.DirectionLeft -> if (onOpenRail != null) {
+                                                onOpenRail()
+                                                true
+                                            } else {
+                                                false
+                                            }
                                             else -> false
                                         }
                                     }
                                     .tvClickable {
-                                        if (inputModeManager.inputMode == InputMode.Touch) {
-                                            systemKeyboard = true
-                                        } else {
-                                            keyboardOpen = !keyboardOpen
-                                        }
+                                        suppressAutoIme = false
+                                        systemKeyboard = true
                                     }
                             },
                         )
@@ -784,7 +854,7 @@ fun SearchScreen(
                     Spacer(Modifier.width(8.dp))
                     Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                         BasicTextField(
-                            value = if (systemKeyboard) field else display,
+                            value = field,
                             onValueChange = {
                                 if (systemKeyboard) {
                                     field = it
@@ -800,25 +870,67 @@ fun SearchScreen(
                             ),
                             cursorBrush = SolidColor(Color.White),
                             keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = { closeSystemKeyboard() }, onDone = { closeSystemKeyboard() }),
+                            keyboardActions = KeyboardActions(
+                                onSearch = { closeSystemKeyboard() },
+                                onDone = { closeSystemKeyboard() },
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .focusRequester(fieldRequester)
                                 .focusProperties { canFocus = systemKeyboard }
                                 .onPreviewKeyEvent { event ->
-                                    val exit = event.key == Key.DirectionDown || event.key == Key.Back || event.key == Key.Escape
-                                    if (!exit) return@onPreviewKeyEvent false
-                                    if (event.type == KeyEventType.KeyUp) closeSystemKeyboard()
-                                    true
+                                    when (event.key) {
+                                        Key.Back, Key.Escape -> {
+                                            if (event.type == KeyEventType.KeyUp) closeSystemKeyboard()
+                                            true
+                                        }
+                                        Key.DirectionDown -> {
+                                            if (event.type == KeyEventType.KeyDown) closeSystemKeyboard(downFromSearchRequester)
+                                            true
+                                        }
+                                        Key.DirectionRight -> {
+                                            if (field.selection.end >= field.text.length) {
+                                                if (event.type == KeyEventType.KeyDown) {
+                                                    if (hasTopAction) {
+                                                        closeSystemKeyboard(topActionRequester)
+                                                    } else {
+                                                        keyboard?.hide()
+                                                        systemKeyboard = false
+                                                        suppressAutoIme = false
+                                                        moveFocusToResults()
+                                                    }
+                                                }
+                                                true
+                                            } else {
+                                                false
+                                            }
+                                        }
+                                        Key.DirectionLeft -> {
+                                            if (field.selection.start == 0 && onOpenRail != null) {
+                                                if (event.type == KeyEventType.KeyDown) {
+                                                    keyboard?.hide()
+                                                    systemKeyboard = false
+                                                    suppressAutoIme = false
+                                                    onOpenRail()
+                                                }
+                                                true
+                                            } else {
+                                                false
+                                            }
+                                        }
+                                        else -> false
+                                    }
                                 }
-                                .onFocusChanged { if (!it.isFocused && systemKeyboard) systemKeyboard = false },
+                                .onFocusChanged {
+                                    if (!it.isFocused && systemKeyboard) {
+                                        systemKeyboard = false
+                                        suppressAutoIme = false
+                                    }
+                                },
                         )
-                        if (query.isEmpty() && composing.isEmpty()) {
+                        if (query.isEmpty()) {
                             Text(
-                                text = localizedStringResource(
-                                    if (adaptive.isTv) StringsR.string.home_search_open_keyboard_hint
-                                    else StringsR.string.home_search_touch_hint,
-                                ),
+                                text = localizedStringResource(StringsR.string.home_search_touch_hint),
                                 color = if (searchBoxFocused && !systemKeyboard) Color.Black.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.48f),
                                 style = MaterialTheme.typography.bodyMedium,
                                 maxLines = 1,
@@ -835,24 +947,15 @@ fun SearchScreen(
                         when (event.key) {
                             Key.DirectionRight -> moveFocusToResults()
                             Key.DirectionLeft -> runCatching { searchBoxRequester.requestFocus() }.getOrDefault(false)
-                            Key.DirectionDown -> {
-                                val target = if (keyboardOpen) firstKeyRequester else firstFilterRequester
-                                runCatching { target.requestFocus() }.getOrDefault(false)
-                            }
+                            Key.DirectionDown -> runCatching { downFromSearchRequester.requestFocus() }.getOrDefault(false)
                             else -> false
                         }
                     }
-                if (keyboardOpen) {
-                    CompactActionChip(
-                        label = localizedStringResource(StringsR.string.home_search_close_keyboard),
-                        onClick = { collapseKeyboard() },
-                        modifier = topActionKeyModifier,
-                    )
-                } else if (query.isNotEmpty() || composing.isNotEmpty()) {
+                if (query.isNotEmpty()) {
                     CompactActionChip(
                         label = localizedStringResource(StringsR.string.home_clear),
                         onClick = {
-                            viewModel.clearComposing()
+                            field = TextFieldValue("")
                             viewModel.clear()
                         },
                         modifier = topActionKeyModifier,
@@ -862,75 +965,30 @@ fun SearchScreen(
 
             Spacer(Modifier.height(12.dp))
 
-            if (keyboardOpen) {
-                // 候选词条固定在键盘上方，且始终占位：否则候选出现/消失会把按键推上推下，
-                // 遥控器用户点一次 G 再点 Y 就点到别的键上了。
-                if (!qwerty) {
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.fillMaxWidth().height(44.dp),
-                    ) {
-                        itemsIndexed(candidates, key = { _, cand -> cand }) { _, cand ->
-                            CandidateChip(
-                                text = cand,
-                                onClick = {
-                                    viewModel.commitCandidate(cand)
-                                    scope.launch {
-                                        withFrameNanos { }
-                                        runCatching { firstKeyRequester.requestFocus() }
-                                    }
-                                },
-                                modifier = Modifier.trackLeftFocus(leftFocusTracker),
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                }
-                OnScreenKeyboard(
-                    qwerty = qwerty,
-                    composing = composing,
-                    candidateCount = if (qwerty) 0 else candidates.size,
-                    columnWidth = leftColumnWidth,
-                    firstKeyRequester = firstKeyRequester,
-                    layoutKeyRequester = layoutKeyRequester,
-                    leftFocusTracker = leftFocusTracker,
-                    onChar = { c ->
-                        if (qwerty) viewModel.type(c) else viewModel.typeLetter(c)
-                    },
-                    onBackspace = {
-                        // En modo pinyin, primero borra el buffer; si está vacío, borra la consulta.
-                        if (qwerty || !viewModel.backspaceComposing()) viewModel.backspace()
-                    },
-                    onClear = {
-                        viewModel.clearComposing()
-                        viewModel.clear()
-                    },
-                    onToggleLayout = viewModel::toggleKeyboardLayout,
-                    onSystemKeyboard = { systemKeyboard = true },
-                    onSearch = {
-                        viewModel.flushComposingToQuery()
-                    },
-                    onCollapse = { collapseKeyboard() },
-                )
-            } else {
-                SearchFilterPanel(
-                    filterState = filterState,
-                    genresExpanded = genresExpanded,
-                    firstFilterRequester = firstFilterRequester,
-                    searchBoxRequester = searchBoxRequester,
-                    leftFocusTracker = leftFocusTracker,
-                    onMoveRightToResults = moveFocusToResults,
-                    onOpenRail = onOpenRail,
-                    onToggleGenresExpanded = { genresExpanded = !genresExpanded },
-                    onSelectMediaType = viewModel::selectMediaType,
-                    onSelectSort = viewModel::selectSort,
-                    onToggleGenre = viewModel::toggleGenre,
-                    onClearGenres = viewModel::clearGenres,
-                    onSelectRegion = viewModel::selectRegion,
-                    onSelectEra = viewModel::selectEra,
-                    onReset = viewModel::resetFilters,
-                )
-            }
+            SearchFilterPanel(
+                filterState = filterState,
+                searchHistory = if (query.isEmpty()) searchHistory else emptyList(),
+                genresExpanded = genresExpanded,
+                firstHistoryRequester = firstHistoryRequester,
+                firstFilterRequester = firstFilterRequester,
+                searchBoxRequester = searchBoxRequester,
+                leftFocusTracker = leftFocusTracker,
+                onMoveRightToResults = moveFocusToResults,
+                onOpenRail = onOpenRail,
+                onSelectHistory = { term ->
+                    closeSystemKeyboard()
+                    viewModel.selectHistoryQuery(term)
+                },
+                onClearHistory = viewModel::clearHistory,
+                onToggleGenresExpanded = { genresExpanded = !genresExpanded },
+                onSelectMediaType = viewModel::selectMediaType,
+                onSelectSort = viewModel::selectSort,
+                onToggleGenre = viewModel::toggleGenre,
+                onClearGenres = viewModel::clearGenres,
+                onSelectRegion = viewModel::selectRegion,
+                onSelectEra = viewModel::selectEra,
+                onReset = viewModel::resetFilters,
+            )
         }
 
         ResultsPaneContent(
@@ -1017,12 +1075,16 @@ private fun formatBrowseSummary(filter: SearchFilterState): String {
 @Composable
 private fun SearchFilterPanel(
     filterState: SearchFilterState,
+    searchHistory: List<String>,
     genresExpanded: Boolean,
+    firstHistoryRequester: FocusRequester,
     firstFilterRequester: FocusRequester,
     searchBoxRequester: FocusRequester,
     leftFocusTracker: PaneFocusTracker,
     onMoveRightToResults: () -> Boolean,
     onOpenRail: (() -> Unit)?,
+    onSelectHistory: (String) -> Unit,
+    onClearHistory: () -> Unit,
     onToggleGenresExpanded: () -> Unit,
     onSelectMediaType: (SearchMediaType) -> Unit,
     onSelectSort: (SearchSort) -> Unit,
@@ -1057,6 +1119,54 @@ private fun SearchFilterPanel(
             contentPadding = PaddingValues(top = 2.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (searchHistory.isNotEmpty()) {
+                item(key = "search_history") {
+                    FilterGroupBlock(
+                        title = localizedStringResource(StringsR.string.home_recent_searches),
+                        trailing = {
+                            CompactActionChip(
+                                label = localizedStringResource(StringsR.string.home_clear_history),
+                                onClick = onClearHistory,
+                                compact = true,
+                                modifier = Modifier
+                                    .trackLeftFocus(leftFocusTracker)
+                                    .onPreviewKeyEvent { event ->
+                                        if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionRight) {
+                                            onMoveRightToResults()
+                                        } else {
+                                            false
+                                        }
+                                    },
+                            )
+                        },
+                    ) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            verticalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            searchHistory.forEachIndexed { idx, term ->
+                                val req = if (idx == 0) firstHistoryRequester else null
+                                FilterPillChip(
+                                    label = term,
+                                    selected = false,
+                                    compact = true,
+                                    onClick = { onSelectHistory(term) },
+                                    modifier = Modifier
+                                        .trackLeftFocus(leftFocusTracker, req)
+                                        .onPreviewKeyEvent { event ->
+                                            if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp) {
+                                                runCatching { searchBoxRequester.requestFocus() }.getOrDefault(false)
+                                            } else {
+                                                false
+                                            }
+                                        },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             item(key = "media_and_sort") {
                 @Composable
                 fun topChipKeyMod(slot: Int): Modifier = Modifier
@@ -1064,7 +1174,10 @@ private fun SearchFilterPanel(
                     .onPreviewKeyEvent { event ->
                         if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         when (event.key) {
-                            Key.DirectionUp -> runCatching { searchBoxRequester.requestFocus() }.getOrDefault(false)
+                            Key.DirectionUp -> {
+                                val target = if (searchHistory.isNotEmpty()) firstHistoryRequester else searchBoxRequester
+                                runCatching { target.requestFocus() }.getOrDefault(false)
+                            }
                             Key.DirectionRight -> {
                                 if (slot < mediaSortRequesters.lastIndex) {
                                     runCatching { mediaSortRequesters[slot + 1].requestFocus() }.getOrDefault(false)
@@ -1345,181 +1458,6 @@ private fun CompactActionChip(
             ),
             maxLines = 1,
         )
-    }
-}
-
-@Composable
-private fun OnScreenKeyboard(
-    qwerty: Boolean,
-    composing: String,
-    candidateCount: Int,
-    columnWidth: Dp,
-    firstKeyRequester: FocusRequester,
-    layoutKeyRequester: FocusRequester,
-    leftFocusTracker: PaneFocusTracker,
-    onChar: (Char) -> Unit,
-    onBackspace: () -> Unit,
-    onClear: () -> Unit,
-    onToggleLayout: () -> Unit,
-    onSystemKeyboard: () -> Unit,
-    onSearch: () -> Unit,
-    onCollapse: () -> Unit,
-) {
-    var toggled by remember { mutableStateOf(false) }
-    LaunchedEffect(qwerty) {
-        if (toggled) {
-            withFrameNanos { }
-            runCatching { layoutKeyRequester.requestFocus() }
-        }
-    }
-    // 拼音模式 5 列大键位（遥控器好按），英文模式 10 列紧凑排列。
-    val rows = if (qwerty) QWERTY_ROWS else PINYIN_ROWS
-    val contentWidth = columnWidth - 52.dp
-    val perRow = rows.first().length
-    val keyGap = if (qwerty) 4.dp else 5.dp
-    val keyWidth = (contentWidth - keyGap * (perRow - 1)) / perRow
-    val fullWidth = keyWidth * perRow + keyGap * (perRow - 1)
-    // 拼音模式 6 行字母 + 候选条 + 3 行功能键要在一屏 1080 里放下，键高缩到 36dp。
-    val keyHeight = if (qwerty) 40.dp else 36.dp
-    Column(verticalArrangement = Arrangement.spacedBy(if (qwerty) 6.dp else 5.dp)) {
-        rows.forEachIndexed { rowIndex, rowKeys ->
-            Row(horizontalArrangement = Arrangement.spacedBy(keyGap)) {
-                rowKeys.forEachIndexed { colIndex, c ->
-                    val mod = Modifier.trackLeftFocus(
-                        leftFocusTracker,
-                        if (rowIndex == 0 && colIndex == 0) firstKeyRequester else null,
-                    )
-                    KeyButton(width = keyWidth, height = keyHeight, onClick = { onChar(c) }, modifier = mod) {
-                        Text(c.uppercase(), style = MaterialTheme.typography.titleMedium, color = it)
-                    }
-                }
-            }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(keyGap)) {
-            val backWidth = keyWidth * 1.0f + keyGap
-            val clearWidth = keyWidth * 1.5f + keyGap
-            KeyButton(
-                width = fullWidth - backWidth - clearWidth - keyGap * 2,
-                height = keyHeight,
-                onClick = { onChar(' ') },
-                modifier = Modifier.trackLeftFocus(leftFocusTracker),
-            ) {
-                Text(localizedStringResource(StringsR.string.home_space), style = MaterialTheme.typography.bodyMedium, color = it)
-            }
-            KeyButton(
-                width = backWidth,
-                height = keyHeight,
-                onClick = onBackspace,
-                modifier = Modifier.trackLeftFocus(leftFocusTracker),
-            ) {
-                Icon(AppIcons.Backspace, contentDescription = localizedStringResource(StringsR.string.home_clear), tint = it, modifier = Modifier.size(20.dp))
-            }
-            KeyButton(
-                width = clearWidth,
-                height = keyHeight,
-                onClick = onClear,
-                modifier = Modifier.trackLeftFocus(leftFocusTracker),
-            ) {
-                Text(localizedStringResource(StringsR.string.home_clear), style = MaterialTheme.typography.bodyMedium, color = it)
-            }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(keyGap)) {
-            val sideWidth = fullWidth * 0.34f - keyGap
-            val sysWidth = fullWidth - sideWidth * 2 - keyGap * 2
-            KeyButton(
-                width = sideWidth,
-                height = keyHeight,
-                onClick = {
-                    toggled = true
-                    onToggleLayout()
-                },
-                modifier = Modifier.trackLeftFocus(leftFocusTracker, layoutKeyRequester),
-            ) {
-                Text(if (qwerty) "拼音" else "英文", style = MaterialTheme.typography.bodyMedium, color = it)
-            }
-            KeyButton(
-                width = sideWidth,
-                height = keyHeight,
-                onClick = onSearch,
-                modifier = Modifier.trackLeftFocus(leftFocusTracker),
-            ) {
-                // 把还在拼音缓冲里的字母落成正文并立即搜索。
-                Text("搜索", style = MaterialTheme.typography.bodyMedium, color = it)
-            }
-            KeyButton(
-                width = sysWidth,
-                height = keyHeight,
-                onClick = onSystemKeyboard,
-                modifier = Modifier.trackLeftFocus(leftFocusTracker),
-            ) {
-                Text(localizedStringResource(StringsR.string.home_system_keyboard), style = MaterialTheme.typography.bodySmall, color = it, maxLines = 1)
-            }
-        }
-        KeyButton(
-            width = fullWidth,
-            height = 34.dp,
-            onClick = onCollapse,
-            modifier = Modifier.trackLeftFocus(leftFocusTracker),
-        ) {
-            Text(localizedStringResource(StringsR.string.home_search_close_keyboard), style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = it)
-        }
-        // 当前拼音缓冲：让用户知道这些字母还没上屏。
-        if (!qwerty && composing.isNotEmpty()) {
-            Text(
-                text = "拼音 “$composing”" + if (candidateCount == 0) " · 无匹配，可点「搜索」按字母查" else "",
-                color = Color.White.copy(alpha = 0.5f),
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 1,
-            )
-        }
-    }
-}
-
-/** 拼音候选词：一个汉字/词组一格，遥控器左右移动选择。 */
-@Composable
-private fun CandidateChip(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    var focused by remember { mutableStateOf(false) }
-    Box(
-        modifier = modifier
-            .height(44.dp)
-            .onFocusChanged { focused = it.isFocused }
-            .clip(RoundedCornerShape(6.dp))
-            .background(if (focused) Color.White else Color(0xFF1C1C1F))
-            .then(if (focused) Modifier else Modifier.border(1.dp, Color(0xFF2C2C30), RoundedCornerShape(6.dp)))
-            .tvClickable(onClick = onClick)
-            .padding(horizontal = 14.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = text,
-            color = if (focused) Color.Black else Color.White,
-            style = MaterialTheme.typography.titleMedium,
-            maxLines = 1,
-        )
-    }
-}
-
-@Composable
-private fun KeyButton(
-    width: Dp,
-    height: Dp = 40.dp,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    content: @Composable (Color) -> Unit,
-) {
-    var focused by remember { mutableStateOf(false) }
-    Box(
-        modifier = modifier
-            .width(width)
-            .height(height)
-            .onFocusChanged { focused = it.isFocused }
-            .clip(RoundedCornerShape(4.dp))
-            .background(if (focused) Color.White else Color(0xFF1C1C1F))
-            .then(if (focused) Modifier else Modifier.border(1.dp, Color(0xFF2C2C30), RoundedCornerShape(4.dp)))
-            .tvClickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        content(if (focused) Color.Black else Color.White)
     }
 }
 

@@ -89,7 +89,9 @@ fun CmsSourcesScreen(
     val editor by viewModel.editor.collectAsStateWithLifecycle()
     val testStatus by viewModel.testStatus.collectAsStateWithLifecycle()
     var actionsFor by remember { mutableStateOf<CmsSource?>(null) }
+    var lastSourceId by remember { mutableStateOf<String?>(null) }
     val firstRequester = remember { FocusRequester() }
+    val itemRequester = remember { FocusRequester() }
 
     val adaptive = LocalAdaptiveLayout.current
     val statusTop = if (adaptive.isTv) 0.dp else WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -99,7 +101,8 @@ fun CmsSourcesScreen(
     LaunchedEffect(actionsFor, editor) {
         if (actionsFor != null || editor != null || !adaptive.isTv) return@LaunchedEffect
         withFrameNanos { }
-        runCatching { firstRequester.requestFocus() }
+        val restored = lastSourceId != null && runCatching { itemRequester.requestFocus() }.getOrDefault(false)
+        if (!restored) runCatching { firstRequester.requestFocus() }
     }
 
     val enabledCount = sources.count { it.enabled }
@@ -220,7 +223,11 @@ fun CmsSourcesScreen(
                     CmsSourceCard(
                         source = source,
                         testStatus = testStatus[source.id],
-                        onClick = { actionsFor = source },
+                        onClick = {
+                            lastSourceId = source.id
+                            actionsFor = source
+                        },
+                        modifier = if (source.id == lastSourceId) Modifier.focusRequester(itemRequester) else Modifier,
                     )
                 }
 
@@ -395,8 +402,9 @@ private fun CmsSourceCard(
     source: CmsSource,
     testStatus: CmsSourceTestStatus?,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    FocusCard(onClick = onClick) {
+    FocusCard(onClick = onClick, modifier = modifier) {
         Column(Modifier.fillMaxWidth()) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,

@@ -59,6 +59,8 @@ data class DoubanSuggestDto(
     val id: String = "",
     val episode: String = "",
     val year: String = "",
+    val genres: List<String> = emptyList(),
+    val rating: Double = 0.0,
 )
 
 @Serializable

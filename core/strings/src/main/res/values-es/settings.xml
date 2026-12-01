@@ -317,4 +317,23 @@
     <string name="settings_cms_sources_remove_builtin_error">Las fuentes integradas no se pueden borrar; desactívalas en su lugar.</string>
     <string name="settings_smart_ad_filter">Filtro inteligente de anuncios HLS</string>
     <string name="settings_smart_ad_filter_detail">Detecta y omite automáticamente anuncios intercalados en listas .m3u8 sin afectar a la reproducción normal.</string>
+    <string name="update_button_title">Versión y actualizaciones</string>
+    <string name="update_current_version_line">Versión actual v%1$s</string>
+    <string name="update_badge_new">Nueva versión</string>
+    <string name="update_badge_install">Instalar</string>
+    <string name="update_badge_check">Comprobar</string>
+    <string name="update_badge_latest">Al día</string>
+    <string name="update_button_available_hint">Actual v%1$s · Nueva v%2$s disponible, pulsa para ver detalles</string>
+    <string name="update_button_downloaded_hint">Actual v%1$s · v%2$s descargada, pulsa para instalar</string>
+    <string name="update_button_downloading_hint">Actual v%1$s · Descargando v%2$s en segundo plano (%3$d%%)</string>
+    <string name="update_button_latest_hint">Actual v%1$s · Estás al día, pulsa para volver a comprobar</string>
+    <string name="update_button_idle_hint">Actual v%1$s · Pulsa para buscar actualizaciones</string>
+    <string name="update_download_now">Descargar ahora</string>
+    <string name="update_install_now">Instalar ahora</string>
+    <string name="update_downloaded_ready_title">v%1$s descargada</string>
+    <string name="update_downloaded_ready_desc">El paquete está listo para instalar. Se conservarán tus perfiles y ajustes.</string>
+    <string name="update_size_mb">Tamaño: %1$.1f MB</string>
+    <string name="update_checking_desc">Versión actual v%1$s. Buscando una nueva versión…</string>
+    <string name="update_latest_version_desc">Tu versión actual v%1$s ya es la más reciente.</string>
+    <string name="update_recheck">Volver a comprobar</string>
 </resources>

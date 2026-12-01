@@ -57,6 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.shieldstream.tv.ui.theme.LocalAdaptiveLayout
 import kotlin.math.roundToInt
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
@@ -334,35 +335,68 @@ private fun TracksView(
     }
     val audioFocusIndex = audio.indexOfFirst { it.selected }.coerceAtLeast(0)
 
+    val adaptive = LocalAdaptiveLayout.current
     Box(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 16.dp), contentAlignment = Alignment.Center) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(28.dp),
-            modifier = Modifier
-                .heightIn(max = TracksPanelHeight)
-                .fillMaxHeight(0.86f)
-                .widthIn(max = 640.dp)
-                .background(Color(0xE6101014), RoundedCornerShape(12.dp))
-                .pointerInput(Unit) { detectTapGestures { } }
-                .padding(horizontal = 26.dp, vertical = 22.dp),
-        ) {
-            OptionColumn(
-                title = localizedStringResource(StringsR.string.player_audio),
-                options = audio,
-                emptyText = localizedStringResource(StringsR.string.player_no_audio_tracks),
-                onClick = { it.onSelect() },
-                focusIndex = audioFocusIndex,
-                focusRequester = initialFocus,
-                modifier = Modifier.weight(1f).widthIn(max = TrackColumnWidth),
-            )
-            OptionColumn(
-                title = localizedStringResource(StringsR.string.player_subtitles),
-                options = text,
-                emptyText = "",
-                onClick = { it.onSelect() },
-                focusIndex = -1,
-                focusRequester = null,
-                modifier = Modifier.weight(1f).widthIn(max = TrackColumnWidth),
-            )
+        if (adaptive.useBottomNav) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+                modifier = Modifier
+                    .fillMaxHeight(0.84f)
+                    .fillMaxWidth()
+                    .widthIn(max = 420.dp)
+                    .background(Color(0xE6101014), RoundedCornerShape(12.dp))
+                    .pointerInput(Unit) { detectTapGestures { } }
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
+            ) {
+                OptionColumn(
+                    title = localizedStringResource(StringsR.string.player_audio),
+                    options = audio,
+                    emptyText = localizedStringResource(StringsR.string.player_no_audio_tracks),
+                    onClick = { it.onSelect() },
+                    focusIndex = audioFocusIndex,
+                    focusRequester = initialFocus,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                )
+                OptionColumn(
+                    title = localizedStringResource(StringsR.string.player_subtitles),
+                    options = text,
+                    emptyText = "",
+                    onClick = { it.onSelect() },
+                    focusIndex = -1,
+                    focusRequester = null,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                )
+            }
+        } else {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(28.dp),
+                modifier = Modifier
+                    .heightIn(max = TracksPanelHeight)
+                    .fillMaxHeight(0.86f)
+                    .widthIn(max = 640.dp)
+                    .background(Color(0xE6101014), RoundedCornerShape(12.dp))
+                    .pointerInput(Unit) { detectTapGestures { } }
+                    .padding(horizontal = 26.dp, vertical = 22.dp),
+            ) {
+                OptionColumn(
+                    title = localizedStringResource(StringsR.string.player_audio),
+                    options = audio,
+                    emptyText = localizedStringResource(StringsR.string.player_no_audio_tracks),
+                    onClick = { it.onSelect() },
+                    focusIndex = audioFocusIndex,
+                    focusRequester = initialFocus,
+                    modifier = Modifier.weight(1f).widthIn(max = TrackColumnWidth),
+                )
+                OptionColumn(
+                    title = localizedStringResource(StringsR.string.player_subtitles),
+                    options = text,
+                    emptyText = "",
+                    onClick = { it.onSelect() },
+                    focusIndex = -1,
+                    focusRequester = null,
+                    modifier = Modifier.weight(1f).widthIn(max = TrackColumnWidth),
+                )
+            }
         }
     }
 }

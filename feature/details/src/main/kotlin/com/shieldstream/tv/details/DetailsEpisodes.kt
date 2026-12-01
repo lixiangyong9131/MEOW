@@ -38,6 +38,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -50,9 +52,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import com.shieldstream.tv.domain.NewEpisodes
+import com.shieldstream.tv.model.Download
+import com.shieldstream.tv.model.DownloadStatus
 import com.shieldstream.tv.model.Episode
 import com.shieldstream.tv.model.Lang
 import com.shieldstream.tv.strings.localizedCode
@@ -149,6 +154,9 @@ internal fun seasonWatchedLabel(state: DetailsUiState.Content): String? {
 internal fun SeasonsAndEpisodes(
     state: DetailsUiState.Content,
     interactive: Boolean,
+    restoreEpisodeKey: Pair<Int, Int>? = null,
+    episodeRequester: FocusRequester? = null,
+    downloads: Map<String, Download> = emptyMap(),
     onSeason: (Int) -> Unit,
     onEpisode: (Episode) -> Unit,
     onEpisodeLongPress: (Episode) -> Unit,
@@ -243,13 +251,17 @@ internal fun SeasonsAndEpisodes(
                 }
             }
         }
-        if (adaptive.isTv) {
+        if (loadedEpisodes.isNotEmpty()) {
             Text(
-                text = if (loadedEpisodes.isNotEmpty()) localizedStringResource(StringsR.string.details_hold_ok_for_episode_options) else "",
+                text = localizedStringResource(
+                    if (adaptive.isTv) StringsR.string.details_hold_ok_for_episode_options else StringsR.string.downloads_touch_episode_hint,
+                ),
                 color = Color.White.copy(alpha = 0.38f),
                 style = MaterialTheme.typography.labelSmall,
                 modifier = Modifier.padding(start = inset).height(18.dp),
             )
+        } else if (adaptive.isTv) {
+            Spacer(Modifier.height(18.dp))
         }
         when (val eps = state.episodes) {
             EpisodesState.Loading -> Column(Modifier.padding(horizontal = inset, vertical = 12.dp)) {
@@ -331,17 +343,24 @@ internal fun SeasonsAndEpisodes(
                         activeEpisodes.forEachIndexed { idx, ep ->
                             val itemKey = "${descending}_${safeRangeIdx}_${idx}_${ep.season}_${ep.number}"
                             key(descending, safeRangeIdx, idx, ep.season, ep.number) {
+                                val restoreMod = if (episodeRequester != null && restoreEpisodeKey == (ep.season to ep.number)) {
+                                    Modifier.focusRequester(episodeRequester)
+                                } else {
+                                    Modifier
+                                }
                                 EpisodeCard(
                                     episode = ep,
                                     progress = state.progressOf(ep),
+                                    download = if (adaptive.isTv) null else downloads[WatchProgress.episodeKey(state.details.item.id, ep.season, ep.number)],
                                     selected = ep == state.selectedEpisode,
                                     loading = ep == state.selectedEpisode && state.pendingPlay,
                                     enabled = interactive,
                                     compact = adaptive.isPhone,
+                                    touchSized = !adaptive.isTv,
                                     onClick = { onEpisode(ep) },
                                     onLongClick = { onEpisodeLongPress(ep) },
                                     onFocused = { onEpisodeFocused(ep) },
-                                    modifier = Modifier.flowRowFocusItem(episodeRowBoundary, itemKey),
+                                    modifier = restoreMod.flowRowFocusItem(episodeRowBoundary, itemKey),
                                 )
                             }
                         }
@@ -389,10 +408,12 @@ private fun SeasonChip(
 private fun EpisodeCard(
     episode: Episode,
     progress: WatchProgress?,
+    download: Download? = null,
     selected: Boolean,
     loading: Boolean,
     enabled: Boolean,
     compact: Boolean = false,
+    touchSized: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onFocused: () -> Unit = {},
@@ -402,10 +423,20 @@ private fun EpisodeCard(
     val scale by animateFloatAsState(if (focused) 1.06f else 1f, tween(100), label = "episodeScale")
     val shape = RoundedCornerShape(8.dp)
     val watched = progress?.isWatched == true
+    val cardWidth = when {
+        compact -> 78.dp
+        touchSized -> 88.dp
+        else -> 84.dp
+    }
+    val cardHeight = when {
+        compact -> 60.dp
+        touchSized -> 68.dp
+        else -> 62.dp
+    }
     Box(
         modifier
-            .width(if (compact) 72.dp else 84.dp)
-            .height(if (compact) 54.dp else 62.dp)
+            .width(cardWidth)
+            .height(cardHeight)
             .zIndex(if (focused) 1f else 0f)
             .onFocusChanged {
                 focused = it.isFocused
@@ -423,7 +454,14 @@ private fun EpisodeCard(
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(shape)
             .background(if (selected || focused) Color(0xFF2E2E34) else Color(0xFF1C1C20))
-            .then(if (focused) Modifier.border(2.dp, Color.White, shape) else if (selected) Modifier.border(1.dp, Color.White.copy(alpha = 0.4f), shape) else Modifier),
+            .then(
+                when {
+                    focused -> Modifier.border(2.dp, Color.White, shape)
+                    selected -> Modifier.border(1.dp, Color.White.copy(alpha = 0.4f), shape)
+                    download?.isDone == true -> Modifier.border(1.dp, Color(0xFF34D399).copy(alpha = 0.45f), shape)
+                    else -> Modifier
+                },
+            ),
         contentAlignment = Alignment.Center,
     ) {
         if (loading) {
@@ -449,6 +487,47 @@ private fun EpisodeCard(
                     )
                 }
             }
+            when {
+                download?.isDone == true -> Text(
+                    text = localizedStringResource(StringsR.string.downloads_episode_cached_short),
+                    color = Color(0xFF86EFAC),
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(4.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color(0xCC144732))
+                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                )
+                download?.isActive == true -> Text(
+                    text = "${(download.progress * 100).toInt()}%",
+                    color = Color.White,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(4.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color(0xCCE50914))
+                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                )
+                download?.status == DownloadStatus.PAUSED -> Text(
+                    text = localizedStringResource(StringsR.string.downloads_episode_paused_short),
+                    color = Color.White.copy(alpha = 0.8f),
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(4.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color.White.copy(alpha = 0.16f))
+                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                )
+            }
             if (progress != null && !watched && progress.fraction > 0.01f) {
                 WatchBar(
                     fraction = progress.fraction,
@@ -457,6 +536,23 @@ private fun EpisodeCard(
                         .fillMaxWidth()
                         .padding(horizontal = 8.dp, vertical = 5.dp),
                 )
+            } else if (download?.isActive == true && download.progress > 0.01f) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(Color.White.copy(alpha = 0.2f)),
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth(download.progress)
+                            .height(3.dp)
+                            .background(Color(0xFFE50914)),
+                    )
+                }
             }
         }
     }

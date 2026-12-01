@@ -1,6 +1,5 @@
 package com.shieldstream.tv.home
 
-import android.content.Context
 import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -10,11 +9,10 @@ import com.shieldstream.tv.domain.RequestRepository
 import com.shieldstream.tv.domain.SettingsRepository
 import com.shieldstream.tv.model.CatalogItem
 import com.shieldstream.tv.model.HomeFilter
+import com.shieldstream.tv.model.MediaType
 import com.shieldstream.tv.strings.R as StringsR
 import com.shieldstream.tv.strings.Texts
 import dagger.hilt.android.lifecycle.HiltViewModel
-import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -25,7 +23,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -45,6 +42,12 @@ enum class SearchSort(
     POPULAR("U", StringsR.string.home_filter_sort_popular),
     TOP_RATED("S", StringsR.string.home_filter_sort_top_rated),
     LATEST("R", StringsR.string.home_filter_sort_latest),
+}
+
+enum class SearchResultFilter(@param:StringRes val labelRes: Int) {
+    ALL(StringsR.string.home_search_result_all),
+    TV(StringsR.string.common_tv_shows),
+    MOVIES(StringsR.string.common_movies),
 }
 
 data class SearchFilterState(
@@ -74,6 +77,8 @@ sealed interface SearchUiState {
         val items: List<CatalogItem>,
         val locked: List<CatalogItem> = emptyList(),
         val pending: Set<String> = emptySet(),
+        val resultFilter: SearchResultFilter = SearchResultFilter.ALL,
+        val totalCount: Int = items.size,
     ) : SearchUiState
 
     data class Empty(val query: String) : SearchUiState
@@ -87,7 +92,6 @@ class SearchViewModel @Inject constructor(
     private val texts: Texts,
     private val requests: RequestRepository,
     private val myList: MyListRepository,
-    @param:ApplicationContext private val appContext: Context,
 ) : ViewModel() {
 
     val myListKeys: StateFlow<Set<String>> = myList.entries
@@ -117,92 +121,14 @@ class SearchViewModel @Inject constructor(
         _notice.value = texts.get(StringsR.string.home_request_sent)
     }
 
-    val qwerty: StateFlow<Boolean> = settings.searchQwerty.stateIn(viewModelScope, SharingStarted.Eagerly, false)
-
-    fun toggleKeyboardLayout() {
-        viewModelScope.launch { settings.setSearchQwerty(!qwerty.value) }
-    }
+    val searchHistory: StateFlow<List<String>> = settings.searchHistory
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query.asStateFlow()
 
     private val _filterState = MutableStateFlow(SearchFilterState())
     val filterState: StateFlow<SearchFilterState> = _filterState.asStateFlow()
-
-    // ---- 拼音输入法状态 ----
-    /**
-     * Currently composed pinyin (e.g. "guyu") shown after the committed [query].
-     * Committing a candidate moves it into [query] and clears this buffer.
-     */
-    private val _composing = MutableStateFlow("")
-    val composing: StateFlow<String> = _composing.asStateFlow()
-
-    /** Chinese candidates for the current [composing] buffer; empty when idle. */
-    private val _candidates = MutableStateFlow<List<String>>(emptyList())
-    val candidates: StateFlow<List<String>> = _candidates.asStateFlow()
-    private var candidateJob: Job? = null
-
-    private fun refreshCandidates() {
-        val buf = _composing.value
-        candidateJob?.cancel()
-        if (buf.isEmpty()) {
-            _candidates.value = emptyList()
-            return
-        }
-        candidateJob = viewModelScope.launch(Dispatchers.Default) {
-            val result = PinyinEngine.candidates(appContext, buf)
-            if (isActive && _composing.value == buf) {
-                _candidates.value = result
-            }
-        }
-    }
-
-    /** A candidate was picked: append it to the query and clear the pinyin buffer. */
-    fun commitCandidate(text: String) {
-        if (text.isEmpty()) return
-        _composing.value = ""
-        refreshCandidates()
-        setQuery(_query.value + text)
-    }
-
-    /** Type one letter into the pinyin buffer instead of straight into the query. */
-    fun typeLetter(char: Char) {
-        val c = char.lowercaseChar()
-        if (c !in 'a'..'z') {
-            // Digits/symbols go straight through, flushing whatever was composing.
-            _composing.value = ""
-            refreshCandidates()
-            setQuery(_query.value + char)
-            return
-        }
-        _composing.value += c
-        refreshCandidates()
-    }
-
-    /** Backspace removes the pinyin buffer first, then the committed query. */
-    fun backspaceComposing(): Boolean {
-        val buf = _composing.value
-        if (buf.isEmpty()) return false
-        _composing.value = buf.dropLast(1)
-        refreshCandidates()
-        return true
-    }
-
-    fun clearComposing() {
-        _composing.value = ""
-        refreshCandidates()
-    }
-
-    /** Search now, keeping whatever letters are still composing as plain text. */
-    fun flushComposingToQuery(): String {
-        val buf = _composing.value
-        if (buf.isNotEmpty()) {
-            _composing.value = ""
-            refreshCandidates()
-            setQuery(_query.value + buf)
-        }
-        return _query.value
-    }
 
     private val _uiState = MutableStateFlow<SearchUiState>(
         SearchUiState.Browse(
@@ -220,11 +146,10 @@ class SearchViewModel @Inject constructor(
     private var browseExhausted = false
     private var lastBrowseFilter: SearchFilterState? = null
     private var lastBrowseItems: List<CatalogItem> = emptyList()
+    private var allSearchItems: List<CatalogItem> = emptyList()
+    private var activeResultFilter: SearchResultFilter = SearchResultFilter.ALL
 
     init {
-        viewModelScope.launch(Dispatchers.IO) {
-            PinyinEngine.ensureLoaded(appContext)
-        }
         loadBrowse(_filterState.value, debounceMs = 0L)
     }
 
@@ -324,11 +249,11 @@ class SearchViewModel @Inject constructor(
     private fun applyFilterChange(next: SearchFilterState) {
         searchJob?.cancel()
         loadMoreJob?.cancel()
-        val hadQuery = _query.value.isNotEmpty() || _composing.value.isNotEmpty()
+        val hadQuery = _query.value.isNotEmpty()
         if (hadQuery) {
-            _composing.value = ""
-            refreshCandidates()
             _query.value = ""
+            allSearchItems = emptyList()
+            activeResultFilter = SearchResultFilter.ALL
         }
         _filterState.value = next
         loadBrowse(next, debounceMs = if (hadQuery) 0L else FILTER_DEBOUNCE_MS)
@@ -387,20 +312,38 @@ class SearchViewModel @Inject constructor(
         }
     }
 
-    fun type(char: Char) = setQuery(_query.value + char)
+    fun selectHistoryQuery(term: String) = setQuery(term, immediate = true)
 
-    fun backspace() = setQuery(_query.value.dropLast(1))
+    fun removeHistoryQuery(term: String) {
+        viewModelScope.launch { settings.removeSearchHistory(term) }
+    }
+
+    fun clearHistory() {
+        viewModelScope.launch { settings.clearSearchHistory() }
+    }
+
+    fun selectResultFilter(filter: SearchResultFilter) {
+        if (activeResultFilter == filter) return
+        activeResultFilter = filter
+        val current = _uiState.value as? SearchUiState.Results ?: return
+        _uiState.value = current.copy(
+            items = filterSearchItems(allSearchItems, filter),
+            resultFilter = filter,
+        )
+    }
 
     fun clear() = setQuery("")
 
-    fun setQuery(value: String) {
+    fun setQuery(value: String, immediate: Boolean = false) {
         _query.value = value
         searchJob?.cancel()
         val q = value.trim()
-        // Modified build: a single Chinese character is a valid query ("谷" -> 211 CMS hits),
+        // A single Chinese character is a valid query ("谷" -> 211 CMS hits),
         // whereas a single Latin letter is not worth a round-trip.
         val minLen = if (PinyinEngine.hasChinese(q)) 1 else 2
         if (q.length < minLen) {
+            allSearchItems = emptyList()
+            activeResultFilter = SearchResultFilter.ALL
             val activeFilter = _filterState.value
             if (lastBrowseFilter == activeFilter && lastBrowseItems.isNotEmpty()) {
                 _uiState.value = SearchUiState.Browse(
@@ -418,8 +361,9 @@ class SearchViewModel @Inject constructor(
         }
         filterJob?.cancel()
         loadMoreJob?.cancel()
+        activeResultFilter = SearchResultFilter.ALL
         searchJob = viewModelScope.launch {
-            delay(450)
+            if (!immediate) delay(SEARCH_DEBOUNCE_MS)
             _uiState.value = SearchUiState.Loading
             runCatching {
                 coroutineScope {
@@ -432,18 +376,34 @@ class SearchViewModel @Inject constructor(
                     // Lo que un adulto ya aprobó deja de estar bloqueado.
                     val (approved, locked) = outside.partition { requests.isApproved(it) }
                     val items = (allowed + approved).distinctBy { it.key }
-                    _uiState.value = if (items.isEmpty() && locked.isEmpty()) {
-                        SearchUiState.Empty(q)
+                    allSearchItems = items
+                    if (items.isEmpty() && locked.isEmpty()) {
+                        _uiState.value = SearchUiState.Empty(q)
                     } else {
-                        SearchUiState.Results(q, items, locked, locked.filter(requests::isPending).map { it.key }.toSet())
+                        viewModelScope.launch { settings.addSearchHistory(q) }
+                        _uiState.value = SearchUiState.Results(
+                            query = q,
+                            items = filterSearchItems(items, activeResultFilter),
+                            locked = locked,
+                            pending = locked.filter(requests::isPending).map { it.key }.toSet(),
+                            resultFilter = activeResultFilter,
+                            totalCount = items.size,
+                        )
                     }
                 }
                 .onFailure { e -> _uiState.value = SearchUiState.Error(e.message ?: texts.get(StringsR.string.home_search_error)) }
         }
     }
 
+    private fun filterSearchItems(items: List<CatalogItem>, filter: SearchResultFilter): List<CatalogItem> = when (filter) {
+        SearchResultFilter.ALL -> items
+        SearchResultFilter.TV -> items.filter { it.type == MediaType.TV }
+        SearchResultFilter.MOVIES -> items.filter { it.type == MediaType.MOVIE }
+    }
+
     private companion object {
         const val FILTER_DEBOUNCE_MS = 260L
+        const val SEARCH_DEBOUNCE_MS = 450L
         const val MAX_FILTER_PAGES = 5
     }
 }

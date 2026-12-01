@@ -28,8 +28,8 @@ class DetailsOverlayTest {
     }
 
     @Test
-    fun `more is hidden while playback is pending`() {
-        assertTrue(detailsMoreVisible(pendingPlay = false))
+    fun `more button stays hidden on details`() {
+        assertFalse(detailsMoreVisible(pendingPlay = false))
         assertFalse(detailsMoreVisible(pendingPlay = true))
     }
 

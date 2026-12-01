@@ -1,6 +1,5 @@
 package com.shieldstream.tv.home
 
-import android.content.Context
 import com.shieldstream.tv.domain.CatalogRepository
 import com.shieldstream.tv.domain.MyListEntry
 import com.shieldstream.tv.domain.MyListRepository
@@ -24,22 +23,12 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import java.io.ByteArrayInputStream
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SearchViewModelTest {
 
     @get:Rule
     val mainDispatcher = MainDispatcherRule()
-
-    private fun sampleDictStream() = ByteArrayInputStream(
-        """
-        S	gu	谷,古
-        S	yu	雨,鱼
-        W	guyu	谷雨,古玉
-        W	guyuan	古元
-        """.trimIndent().toByteArray(Charsets.UTF_8),
-    )
 
     private fun testItem(id: String, type: MediaType = MediaType.TV, title: String = "Title $id") = CatalogItem(
         id = id,
@@ -53,12 +42,19 @@ class SearchViewModelTest {
         rating = 8.5f,
     )
 
-    private fun createViewModel(catalog: CatalogRepository): SearchViewModel {
-        val context = mockk<Context>(relaxed = true) {
-            every { assets } returns mockk(relaxed = true)
-        }
+    private fun createViewModel(
+        catalog: CatalogRepository,
+        historyFlow: MutableStateFlow<List<String>> = MutableStateFlow(emptyList()),
+    ): SearchViewModel {
         val settings = mockk<SettingsRepository>(relaxed = true) {
-            every { searchQwerty } returns MutableStateFlow(false)
+            every { searchHistory } returns historyFlow
+            coEvery { addSearchHistory(any()) } coAnswers {
+                val q = firstArg<String>().trim()
+                if (q.isNotEmpty()) {
+                    historyFlow.value = listOf(q) + historyFlow.value.filterNot { it.equals(q, ignoreCase = true) }
+                }
+            }
+            coEvery { clearSearchHistory() } coAnswers { historyFlow.value = emptyList() }
         }
         return SearchViewModel(
             catalogRepository = catalog,
@@ -66,51 +62,52 @@ class SearchViewModelTest {
             texts = mockk<Texts>(relaxed = true),
             requests = mockk<RequestRepository>(relaxed = true),
             myList = mockk<MyListRepository>(relaxed = true),
-            appContext = context,
         )
     }
 
     @Test
-    fun `typing letters composes pinyin and commits Chinese candidate asynchronously`() = runTest {
-        PinyinEngine.loadFromStream(sampleDictStream())
+    fun `search results support local media filtering and record search history`() = runTest {
+        val historyFlow = MutableStateFlow(emptyList<String>())
+        val tvHit = testItem("tv-10", MediaType.TV, "庆余年")
+        val movieHit = testItem("mv-20", MediaType.MOVIE, "庆余年之帝王业")
         val catalog = mockk<CatalogRepository>(relaxed = true) {
             coEvery { browseCategoryFilter(any(), any(), any(), any()) } returns emptyList()
-            coEvery { search(any()) } returns emptyList()
-            coEvery { searchOutsideKids(any()) } returns emptyList()
+            coEvery { search("庆余年") } returns listOf(tvHit, movieHit)
+            coEvery { searchOutsideKids("庆余年") } returns emptyList()
         }
-        val viewModel = createViewModel(catalog)
-
-        viewModel.typeLetter('g')
-        viewModel.typeLetter('u')
-        viewModel.typeLetter('y')
-        viewModel.typeLetter('u')
-        val deadline = System.currentTimeMillis() + 2_000
-        while ("谷雨" !in viewModel.candidates.value && System.currentTimeMillis() < deadline) {
-            Thread.sleep(5)
-        }
+        val viewModel = createViewModel(catalog, historyFlow)
         advanceUntilIdle()
 
-        assertEquals("guyu", viewModel.composing.value)
-        assertTrue("谷雨" in viewModel.candidates.value)
+        viewModel.setQuery("庆余年")
+        advanceUntilIdle()
 
-        viewModel.commitCandidate("谷雨")
-        assertEquals("", viewModel.composing.value)
-        assertEquals("谷雨", viewModel.query.value)
-        assertTrue(viewModel.candidates.value.isEmpty())
-    }
+        val allState = viewModel.uiState.value as SearchUiState.Results
+        assertEquals(2, allState.totalCount)
+        assertEquals(listOf("tv-10", "mv-20"), allState.items.map { it.id })
+        assertEquals(listOf("庆余年"), viewModel.searchHistory.value)
 
-    @Test
-    fun `backspace clears composing buffer before committed query`() = runTest {
-        PinyinEngine.loadFromStream(sampleDictStream())
-        val catalog = mockk<CatalogRepository>(relaxed = true) {
-            coEvery { browseCategoryFilter(any(), any(), any(), any()) } returns emptyList()
-        }
-        val viewModel = createViewModel(catalog)
+        // Switching result filter narrows items in memory without re-querying network
+        viewModel.selectResultFilter(SearchResultFilter.TV)
+        val tvOnly = viewModel.uiState.value as SearchUiState.Results
+        assertEquals(SearchResultFilter.TV, tvOnly.resultFilter)
+        assertEquals(listOf("tv-10"), tvOnly.items.map { it.id })
+        assertEquals(2, tvOnly.totalCount)
 
-        viewModel.typeLetter('g')
-        assertTrue(viewModel.backspaceComposing())
-        assertEquals("", viewModel.composing.value)
-        assertFalse(viewModel.backspaceComposing())
+        viewModel.selectResultFilter(SearchResultFilter.MOVIES)
+        val movieOnly = viewModel.uiState.value as SearchUiState.Results
+        assertEquals(listOf("mv-20"), movieOnly.items.map { it.id })
+        coVerify(exactly = 1) { catalog.search("庆余年") }
+
+        viewModel.clear()
+        advanceUntilIdle()
+        viewModel.selectHistoryQuery("庆余年")
+        advanceUntilIdle()
+        assertEquals("庆余年", viewModel.query.value)
+        coVerify(exactly = 2) { catalog.search("庆余年") }
+
+        viewModel.clearHistory()
+        advanceUntilIdle()
+        assertTrue(viewModel.searchHistory.value.isEmpty())
     }
 
     @Test
@@ -231,14 +228,13 @@ class SearchViewModelTest {
         val viewModel = SearchViewModel(
             catalogRepository = catalog,
             settings = mockk<SettingsRepository>(relaxed = true) {
-                every { searchQwerty } returns MutableStateFlow(false)
+                every { searchHistory } returns MutableStateFlow(emptyList())
             },
             texts = mockk<Texts>(relaxed = true) {
                 every { get(any(), *anyVararg()) } returns "ok"
             },
             requests = mockk<RequestRepository>(relaxed = true),
             myList = myListRepo,
-            appContext = mockk<Context>(relaxed = true) { every { assets } returns mockk(relaxed = true) },
         )
         advanceUntilIdle()
         val item = testItem("tv-9", MediaType.TV, "Test Show")

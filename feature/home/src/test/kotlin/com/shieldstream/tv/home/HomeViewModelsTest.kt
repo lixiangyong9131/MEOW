@@ -1,6 +1,7 @@
 package com.shieldstream.tv.home
 
 import com.shieldstream.tv.domain.CatalogRepository
+import com.shieldstream.tv.domain.DownloadsRepository
 import com.shieldstream.tv.domain.EpisodeReleaseRepository
 import com.shieldstream.tv.domain.EpisodeTrackingRepository
 import com.shieldstream.tv.domain.MyListEntry
@@ -12,6 +13,8 @@ import com.shieldstream.tv.domain.TraktRepository
 import com.shieldstream.tv.domain.WatchProgressRepository
 import com.shieldstream.tv.model.CatalogItem
 import com.shieldstream.tv.model.CatalogRow
+import com.shieldstream.tv.model.Download
+import com.shieldstream.tv.model.DownloadStatus
 import com.shieldstream.tv.model.Episode
 import com.shieldstream.tv.model.HomeFilter
 import com.shieldstream.tv.model.MediaType
@@ -80,6 +83,7 @@ class HomeViewModelsTest {
             myList = mockk { every { entries } returns MutableStateFlow(emptyList()) },
             profiles = mockk { every { active } returns MutableStateFlow(Profile("main", "Main", 0)) },
             trakt = mockk(),
+            downloads = mockk { every { downloads } returns MutableStateFlow(emptyList()) },
             texts = mockk(relaxed = true),
             preloader = mockk { every { refreshed } returns MutableStateFlow(0) },
         )
@@ -151,6 +155,7 @@ class HomeViewModelsTest {
                 every { active } returns MutableStateFlow(Profile("main", "Main", 0, traktUser = "viewer"))
             },
             trakt = trakt,
+            downloads = mockk { every { downloads } returns MutableStateFlow(emptyList()) },
             texts = mockk(relaxed = true),
             preloader = mockk { every { refreshed } returns MutableStateFlow(0) },
         )
@@ -757,6 +762,101 @@ class HomeViewModelsTest {
         assertEquals("continue_watching", content.sections.first().row.id)
     }
 
+    @Test
+    fun `cached row appears even offline when enabled and stays hidden on tv`() = runTest {
+        val downloadsFlow = MutableStateFlow(
+            listOf(
+                Download(
+                    id = "tv:show-1:1:1",
+                    itemId = "show-1",
+                    type = MediaType.TV,
+                    title = "Cached Show",
+                    episodeLabel = "S01E01 · Ep 1",
+                    season = 1,
+                    episode = 1,
+                    filePath = "/tmp/ep1.m3u8",
+                    sourceTitle = "CMS",
+                    totalBytes = 500_000_000L,
+                    downloadedBytes = 500_000_000L,
+                    status = DownloadStatus.DONE,
+                    createdAt = 200L,
+                ),
+                Download(
+                    id = "tv:show-1:1:2",
+                    itemId = "show-1",
+                    type = MediaType.TV,
+                    title = "Cached Show",
+                    episodeLabel = "S01E02 · Ep 2",
+                    season = 1,
+                    episode = 2,
+                    filePath = "/tmp/ep2.m3u8",
+                    sourceTitle = "CMS",
+                    totalBytes = 600_000_000L,
+                    downloadedBytes = 600_000_000L,
+                    status = DownloadStatus.DONE,
+                    createdAt = 300L,
+                ),
+                Download(
+                    id = "movie:mov-1",
+                    itemId = "mov-1",
+                    type = MediaType.MOVIE,
+                    title = "Cached Movie",
+                    filePath = "/tmp/mov.mp4",
+                    sourceTitle = "CMS",
+                    totalBytes = 1_000_000_000L,
+                    downloadedBytes = 1_000_000_000L,
+                    status = DownloadStatus.DONE,
+                    createdAt = 100L,
+                ),
+            ),
+        )
+        val downloadsRepo = mockk<DownloadsRepository>(relaxed = true) {
+            every { downloads } returns downloadsFlow
+            every { localFileFor(any()) } answers {
+                val id = firstArg<String>()
+                downloadsFlow.value.firstOrNull { it.id == id && it.isDone }?.filePath
+            }
+            every { delete(any()) } answers {
+                val id = firstArg<String>()
+                downloadsFlow.value = downloadsFlow.value.filterNot { it.id == id }
+            }
+        }
+        val offlineCatalog = mockk<CatalogRepository> {
+            coEvery { getHome(any(), any()) } throws IOException("offline")
+            coEvery { getFeatured(any()) } throws IOException("offline")
+            coEvery { getItem(any(), any()) } throws IOException("offline")
+            every { isAnime(any()) } returns false
+        }
+        val vm = homeViewModel(
+            catalog = offlineCatalog,
+            trakt = mockk(relaxed = true),
+            active = profileFlow(traktUser = null),
+            downloads = downloadsRepo,
+        )
+
+        vm.loadUnified()
+        advanceUntilIdle()
+        // When includeCached is false (TV), offline catalog yields Error with no cached row.
+        assertEquals(true, vm.unifiedState.value is UnifiedHomeUiState.Error)
+
+        // Enable cached row (phone / tablet): unifiedState immediately becomes Content with grouped cached row.
+        vm.setIncludeCached(true)
+        advanceUntilIdle()
+        val content = vm.unifiedState.value as UnifiedHomeUiState.Content
+        val cachedRow = content.sections.single { it.row.style == RowStyle.CACHED }.row
+        assertEquals(listOf("show-1", "mov-1"), cachedRow.items.map { it.id })
+        assertEquals(2, cachedRow.cached["TV_show-1"]?.episodeCount)
+        assertEquals(1_100_000_000L, cachedRow.cached["TV_show-1"]?.totalBytes)
+        assertEquals(0, cachedRow.cached["MOVIE_mov-1"]?.episodeCount)
+
+        // Clearing show removes both cached episodes and leaves only the movie.
+        vm.clearCachedItem(cachedRow.items.first())
+        advanceUntilIdle()
+        val updatedRow = (vm.unifiedState.value as UnifiedHomeUiState.Content).sections
+            .single { it.row.style == RowStyle.CACHED }.row
+        assertEquals(listOf("mov-1"), updatedRow.items.map { it.id })
+    }
+
     private fun MyListViewModel.content() = uiState.value as MyListUiState.Content
 
     private fun HomeViewModel.rowIds() = (uiState.value as HomeUiState.Content).rows.map { it.id }
@@ -787,6 +887,7 @@ class HomeViewModelsTest {
         episodeTracking: EpisodeTrackingRepository = tracking(),
         myList: MyListRepository? = null,
         rowItemLimit: MutableStateFlow<Int> = MutableStateFlow(SettingsRepository.DEFAULT_HOME_ROW_ITEM_LIMIT),
+        downloads: DownloadsRepository? = null,
     ) = HomeViewModel(
         catalogRepository = catalog,
         watchProgress = watchProgress ?: mockk { every { this@mockk.progress } returns MutableStateFlow(progress) },
@@ -796,6 +897,7 @@ class HomeViewModelsTest {
         myList = myList ?: mockk { every { entries } returns MutableStateFlow(emptyList()) },
         profiles = mockk { every { this@mockk.active } returns active },
         trakt = trakt,
+        downloads = downloads ?: mockk { every { this@mockk.downloads } returns MutableStateFlow(emptyList()) },
         texts = mockk(relaxed = true),
         preloader = mockk { every { refreshed } returns MutableStateFlow(0) },
     )

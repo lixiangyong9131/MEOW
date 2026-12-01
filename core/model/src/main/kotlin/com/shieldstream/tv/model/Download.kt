@@ -51,7 +51,7 @@ data class StorageOption(
 )
 
 object DownloadNames {
-    private val VIDEO_EXTENSIONS = setOf("mkv", "mp4", "avi", "m4v", "ts", "m2ts", "mov", "webm", "wmv", "mpg", "mpeg")
+    private val VIDEO_EXTENSIONS = setOf("mkv", "mp4", "avi", "m4v", "ts", "m2ts", "mov", "webm", "wmv", "mpg", "mpeg", "m3u8")
 
     /** "Título (2020).mkv" o "Serie - S01E02 - Título del episodio.mkv", sin caracteres que rompan el sistema de ficheros. */
     fun fileName(

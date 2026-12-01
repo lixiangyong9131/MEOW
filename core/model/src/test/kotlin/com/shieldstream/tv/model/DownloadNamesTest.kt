@@ -18,6 +18,7 @@ class DownloadNamesTest {
     fun `extension comes from the file name, then the url, else mkv`() {
         assertEquals("mp4", DownloadNames.extensionFor("Movie.2020.1080p.MP4", "https://x/y"))
         assertEquals("avi", DownloadNames.extensionFor(null, "https://host/d/abc/Movie.avi?token=1"))
+        assertEquals("m3u8", DownloadNames.extensionFor("庆余年", "https://cdn.example.com/hls/index.m3u8?auth=1"))
         assertEquals("mkv", DownloadNames.extensionFor(null, "https://host/d/abc"))
     }
 }

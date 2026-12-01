@@ -26,9 +26,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import com.shieldstream.tv.details.DetailsScreen
 import com.shieldstream.tv.details.PersonScreen
 import com.shieldstream.tv.domain.EpisodeTarget
@@ -142,21 +144,22 @@ fun AppNavHost(
             },
     ) {
     val lightweightUi = LocalLightweightUi.current
+    val disableTransitions = lightweightUi || com.shieldstream.tv.ui.theme.LocalAdaptiveLayout.current.isTv
     if (hostAllowed) {
     NavHost(
         navController = navController,
         startDestination = start,
         enterTransition = {
-            if (lightweightUi) EnterTransition.None else fadeIn(tween(150))
+            if (disableTransitions) EnterTransition.None else fadeIn(tween(150))
         },
         exitTransition = {
-            if (lightweightUi) ExitTransition.None else fadeOut(tween(110))
+            if (disableTransitions) ExitTransition.None else fadeOut(tween(110))
         },
         popEnterTransition = {
-            if (lightweightUi) EnterTransition.None else fadeIn(tween(140))
+            if (disableTransitions) EnterTransition.None else fadeIn(tween(140))
         },
         popExitTransition = {
-            if (lightweightUi) ExitTransition.None else fadeOut(tween(110))
+            if (disableTransitions) ExitTransition.None else fadeOut(tween(110))
         },
     ) {
         composable("setup") {
@@ -193,8 +196,6 @@ fun AppNavHost(
                 onEdit = { id -> if (entry.isVisible()) navController.navigate("profile_edit/$id") },
                 onAdd = { if (entry.isVisible()) navController.navigate("profile_edit/${ProfileEditViewModel.NEW}") },
             )
-            // El aviso de actualización es un diálogo (va por encima de todo): que espere a que acabe la intro.
-            if (!coldIntro && deferWarmup) UpdatePrompt()
         }
         composable("profile_edit/{id}") { entry ->
             ProfileEditScreen(
@@ -218,6 +219,14 @@ fun AppNavHost(
             MainScreen(
                 onExit = onExit,
                 onOpenDownloads = { if (entry.isVisible()) navController.navigate("downloads") },
+                onOpenCachedShow = { item ->
+                    if (entry.isVisible()) {
+                        navController.navigate(
+                            "downloads?itemId=${android.net.Uri.encode(item.id)}&title=${android.net.Uri.encode(item.title)}",
+                        )
+                    }
+                },
+                onPlayOffline = { if (entry.isVisible()) navController.navigate("player") },
                 profileInitial = active.initial,
                 profileAvatar = active.avatar,
                 profileImage = active.avatarImage,
@@ -260,7 +269,6 @@ fun AppNavHost(
                 },
                 onOpenSettings = { navController.navigate("settings") },
             )
-            if (deferWarmup) UpdatePrompt()
         }
         composable("details") { entry ->
             val context = LocalContext.current
@@ -269,6 +277,18 @@ fun AppNavHost(
                 onPlay = { if (entry.isVisible()) navController.navigate("player") },
                 onOpenPerson = { id -> if (entry.isVisible()) navController.navigate("person/$id") },
                 onOpenTrailer = { keys -> if (entry.isVisible()) com.shieldstream.tv.player.TrailerActivity.start(context, keys) },
+                onOpenDownloads = {
+                    if (entry.isVisible()) {
+                        val current = holder.details.value?.item
+                        if (current != null && current.type == com.shieldstream.tv.model.MediaType.TV) {
+                            navController.navigate(
+                                "downloads?itemId=${android.net.Uri.encode(current.id)}&title=${android.net.Uri.encode(current.title)}",
+                            )
+                        } else {
+                            navController.navigate("downloads")
+                        }
+                    }
+                },
                 onOpenItem = { item ->
                     if (entry.isVisible()) {
                         holder.selectItem(item)
@@ -279,10 +299,26 @@ fun AppNavHost(
                 },
             )
         }
-        composable("downloads") { entry ->
+        composable(
+            route = "downloads?itemId={itemId}&title={title}",
+            arguments = listOf(
+                navArgument("itemId") { type = NavType.StringType; nullable = true; defaultValue = null },
+                navArgument("title") { type = NavType.StringType; nullable = true; defaultValue = null },
+            ),
+        ) { entry ->
+            val itemId = entry.arguments?.getString("itemId")?.takeIf { it.isNotBlank() }
+            val title = entry.arguments?.getString("title")?.takeIf { it.isNotBlank() }
             com.shieldstream.tv.home.DownloadsRoute(
                 onPlay = { if (entry.isVisible()) navController.navigate("player") },
                 onBack = { if (entry.isVisible()) navController.popBackStack() },
+                filterItemId = itemId,
+                filterTitle = title,
+                onOpenDetails = { item ->
+                    if (entry.isVisible()) {
+                        holder.selectItem(item)
+                        navController.navigate("details")
+                    }
+                },
             )
         }
         composable("person/{id}") { entry ->
@@ -383,6 +419,9 @@ fun AppNavHost(
             val intro: IntroViewModel = hiltViewModel()
             ResumeIntroOverlay(resumeIntro, currentEntry?.destination?.route, intro, onResumeIntroDone) { reveal = it }
         }
+    }
+    if (!coldIntro && deferWarmup && currentEntry?.destination?.route != "player") {
+        UpdatePrompt()
     }
     }
 }

@@ -6,6 +6,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.shieldstream.tv.domain.CatalogRepository
+import com.shieldstream.tv.domain.DownloadsRepository
 import com.shieldstream.tv.domain.EpisodeReleaseRepository
 import com.shieldstream.tv.domain.EpisodeTrackingRepository
 import com.shieldstream.tv.domain.SettingsRepository
@@ -19,9 +20,11 @@ import com.shieldstream.tv.domain.ContinueEntry
 import com.shieldstream.tv.domain.ContinueWatching
 import com.shieldstream.tv.domain.WatchProgressRepository
 import com.shieldstream.tv.domain.mapConcurrent
+import com.shieldstream.tv.model.CachedMediaInfo
 import com.shieldstream.tv.model.CatalogItem
 import com.shieldstream.tv.model.CatalogRow
 import com.shieldstream.tv.model.ContinueInfo
+import com.shieldstream.tv.model.Download
 import com.shieldstream.tv.model.Episode
 import com.shieldstream.tv.model.FeaturedItem
 import com.shieldstream.tv.model.HomeFilter
@@ -112,6 +115,7 @@ class HomeViewModel @Inject constructor(
     private val myList: MyListRepository,
     profiles: ProfileRepository,
     private val trakt: TraktRepository,
+    private val downloads: DownloadsRepository,
     private val texts: Texts,
     private val preloader: HomePreloader,
 ) : ViewModel() {
@@ -220,12 +224,31 @@ class HomeViewModel @Inject constructor(
     private var unifiedJob: Job? = null
     private val _unifiedCatalog = MutableStateFlow<Map<HomeFilter, List<CatalogRow>>?>(null)
     private val _unifiedError = MutableStateFlow<String?>(null)
+    private val includeCachedFlow = MutableStateFlow(false)
+
+    private val cachedRows: StateFlow<List<CatalogRow>> = combine(
+        downloads.downloads,
+        includeCachedFlow,
+    ) { list, enabled ->
+        if (!enabled) emptyList() else listOfNotNull(buildCachedRow(list))
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    fun setIncludeCached(enabled: Boolean) {
+        includeCachedFlow.value = enabled
+    }
+
+    fun clearCachedItem(item: CatalogItem) {
+        downloads.downloads.value
+            .filter { it.itemId == item.id && it.type == item.type }
+            .forEach { downloads.delete(it.id) }
+    }
 
     val unifiedState: StateFlow<UnifiedHomeUiState> = combine(
         _unifiedCatalog,
         _unifiedError,
         continueRows,
         myListRows,
+        cachedRows,
         settings.homeRowItemLimit,
         extraRowItems,
     ) { values ->
@@ -236,11 +259,13 @@ class HomeViewModel @Inject constructor(
         val continueList = values[2] as List<CatalogRow>?
         @Suppress("UNCHECKED_CAST")
         val myListList = values[3] as List<CatalogRow>?
-        val maxItems = values[4] as Int
         @Suppress("UNCHECKED_CAST")
-        val extras = values[5] as Map<Pair<HomeFilter, String>, List<CatalogItem>>
+        val cachedList = values[4] as List<CatalogRow>
+        val maxItems = values[5] as Int
+        @Suppress("UNCHECKED_CAST")
+        val extras = values[6] as Map<Pair<HomeFilter, String>, List<CatalogItem>>
 
-        if (catalog == null || continueList == null || myListList == null) {
+        if ((catalog == null || continueList == null || myListList == null) && cachedList.isEmpty()) {
             if (errorMsg != null && continueList == null && myListList == null) {
                 return@combine UnifiedHomeUiState.Error(errorMsg)
             }
@@ -254,20 +279,25 @@ class HomeViewModel @Inject constructor(
             continueList.orEmpty().forEach { row ->
                 add(SectionedRow(RailDestination.HOME, null, uniqueRow(row)))
             }
+            cachedList.forEach { row ->
+                add(SectionedRow(RailDestination.HOME, null, uniqueRow(row)))
+            }
             myListList.orEmpty().forEach { row ->
                 add(SectionedRow(RailDestination.HOME, null, uniqueRow(row.withItemLimit(maxItems))))
             }
-            fun appendSection(section: RailDestination, filter: HomeFilter) {
-                catalog[filter].orEmpty().forEach { baseRow ->
-                    val more = extras[filter to baseRow.id]
-                    val limited = baseRow.withItemLimit(maxItems)
-                    val merged = if (more.isNullOrEmpty()) limited else limited.copy(items = (limited.items + more).distinctBy { it.key })
-                    add(SectionedRow(section, filter, uniqueRow(merged)))
+            if (catalog != null) {
+                fun appendSection(section: RailDestination, filter: HomeFilter) {
+                    catalog[filter].orEmpty().forEach { baseRow ->
+                        val more = extras[filter to baseRow.id]
+                        val limited = baseRow.withItemLimit(maxItems)
+                        val merged = if (more.isNullOrEmpty()) limited else limited.copy(items = (limited.items + more).distinctBy { it.key })
+                        add(SectionedRow(section, filter, uniqueRow(merged)))
+                    }
                 }
+                appendSection(RailDestination.TV, HomeFilter.TV)
+                appendSection(RailDestination.MOVIES, HomeFilter.MOVIES)
+                appendSection(RailDestination.ANIME, HomeFilter.ANIME)
             }
-            appendSection(RailDestination.TV, HomeFilter.TV)
-            appendSection(RailDestination.MOVIES, HomeFilter.MOVIES)
-            appendSection(RailDestination.ANIME, HomeFilter.ANIME)
         }
         when {
             sections.isNotEmpty() -> UnifiedHomeUiState.Content(sections = sections)
@@ -687,11 +717,57 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    private fun buildCachedRow(list: List<Download>): CatalogRow? {
+        val ready = list
+            .filter { it.isDone && downloads.localFileFor(it.id) != null }
+            .sortedByDescending { it.createdAt }
+        if (ready.isEmpty()) return null
+        val grouped = LinkedHashMap<Pair<String, MediaType>, MutableList<Download>>()
+        for (d in ready) {
+            grouped.getOrPut(d.itemId to d.type) { mutableListOf() }.add(d)
+        }
+        val items = ArrayList<CatalogItem>(grouped.size)
+        val cachedInfo = HashMap<String, CachedMediaInfo>(grouped.size)
+        for ((_, group) in grouped) {
+            val lead = group.first()
+            val item = CatalogItem(
+                id = lead.itemId,
+                imdbId = lead.imdbId,
+                type = lead.type,
+                title = lead.title,
+                overview = "",
+                posterUrl = lead.posterUrl,
+                backdropUrl = lead.backdropUrl,
+                year = lead.year,
+                rating = null,
+            )
+            val episodeCount = if (lead.type == MediaType.TV) {
+                group.mapNotNull { d -> d.episode?.let { ep -> (d.season ?: 1) to ep } }
+                    .distinct()
+                    .size
+                    .coerceAtLeast(group.size)
+            } else {
+                0
+            }
+            val bytes = group.sumOf { maxOf(it.totalBytes, it.downloadedBytes) }
+            items += item
+            cachedInfo[item.key] = CachedMediaInfo(episodeCount = episodeCount, totalBytes = bytes)
+        }
+        return CatalogRow(
+            id = CACHED_ROW_ID,
+            title = texts.get(StringsR.string.home_cached),
+            items = items,
+            style = RowStyle.CACHED,
+            cached = cachedInfo,
+        )
+    }
+
     private companion object {
         const val TAG = "HomeRows"
         const val MAX_EXTRA_PAGES = 5
         const val MAX_CONTINUE_ITEMS = 20
         const val CONTINUE_ROW_ID = "continue_watching"
+        const val CACHED_ROW_ID = "cached_offline"
         const val NEW_EPISODES_ROW_ID = "new_episodes"
         const val UP_NEXT_ROW_ID = "up_next"
         const val MY_LIST_ROW_ID = "my_list"

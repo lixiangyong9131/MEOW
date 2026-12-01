@@ -149,20 +149,20 @@ internal fun LightweightModeCard(viewModel: SettingsViewModel = hiltViewModel())
             Column(Modifier.weight(1f)) {
                 Text(
                     localizedStringResource(StringsR.string.settings_lightweight_ui),
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = Color.White,
                 )
                 Text(
                     localizedStringResource(StringsR.string.settings_smaller_backdrops_no_automatic_rotation_or_focus),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall,
                     color = SettingsMuted,
                 )
             }
-            Spacer(Modifier.width(24.dp))
+            Spacer(Modifier.width(16.dp))
             Row(
                 Modifier
                     .background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(50))
-                    .padding(4.dp),
+                    .padding(3.dp),
             ) {
                 SegmentOption(localizedStringResource(StringsR.string.settings_on), selected = enabled)
                 SegmentOption(localizedStringResource(StringsR.string.settings_off_9847b4), selected = !enabled)

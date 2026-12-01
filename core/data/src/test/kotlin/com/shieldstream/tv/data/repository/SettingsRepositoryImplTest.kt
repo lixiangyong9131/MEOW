@@ -133,6 +133,31 @@ class SettingsRepositoryImplTest {
         assertEquals(true, repository().highResBackdropsEnabled)
     }
 
+    @Test
+    fun `search history deduplicates, orders most recent first, caps at 10, and clears`() = runTest {
+        val settings = repository()
+        assertTrue(settings.searchHistory.first().isEmpty())
+
+        for (i in 1..12) {
+            settings.addSearchHistory("剧名$i")
+        }
+        val capped = settings.searchHistory.first()
+        assertEquals(10, capped.size)
+        assertEquals("剧名12", capped.first())
+        assertEquals("剧名3", capped.last())
+
+        settings.addSearchHistory("剧名5")
+        val movedToFront = settings.searchHistory.first()
+        assertEquals(10, movedToFront.size)
+        assertEquals("剧名5", movedToFront.first())
+
+        settings.removeSearchHistory("剧名5")
+        assertFalse("剧名5" in settings.searchHistory.first())
+
+        settings.clearSearchHistory()
+        assertTrue(repository().searchHistory.first().isEmpty())
+    }
+
     private fun repository(): SettingsRepositoryImpl {
         val tokenStore = mockk<TokenStore> { every { token } returns null }
         val profiles = mockk<ProfileRepository> {

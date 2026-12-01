@@ -499,12 +499,74 @@ class DetailsViewModelTest {
         coVerify(exactly = 2) { catalog.getEpisodes(item, 1) }
     }
 
+    @Test
+    fun `offline tv details synthesizes seasons and episodes from cached downloads`() = runTest {
+        val show = CatalogItem(
+            id = "show-offline",
+            imdbId = null,
+            type = MediaType.TV,
+            title = "Offline Show",
+            overview = "",
+            posterUrl = null,
+            backdropUrl = null,
+            year = 2025,
+            rating = null,
+        )
+        val cachedEp = com.shieldstream.tv.model.Download(
+            id = WatchProgress.episodeKey(show.id, 1, 2),
+            itemId = show.id,
+            type = MediaType.TV,
+            title = show.title,
+            episodeLabel = "S01E02 · Second Episode",
+            season = 1,
+            episode = 2,
+            filePath = "/tmp/offline_ep2.m3u8",
+            sourceTitle = "CMS",
+            totalBytes = 200_000_000L,
+            downloadedBytes = 200_000_000L,
+            status = com.shieldstream.tv.model.DownloadStatus.DONE,
+            createdAt = 100L,
+        )
+        val catalog = mockk<CatalogRepository>()
+        coEvery { catalog.getDetails(show) } throws RuntimeException("offline")
+        coEvery { catalog.getEpisodes(show, 1) } throws RuntimeException("offline")
+        every { catalog.getStreams(any(), any()) } returns flowOf()
+
+        val downloads = mockk<com.shieldstream.tv.domain.DownloadsRepository>(relaxed = true) {
+            every { this@mockk.downloads } returns MutableStateFlow(listOf(cachedEp))
+            every { find(cachedEp.id) } returns cachedEp
+            every { localFileFor(cachedEp.id) } returns cachedEp.filePath
+        }
+        val holder = SelectedContentHolder().apply { selectItem(show) }
+        io.mockk.mockkStatic(android.net.Uri::class)
+        every { android.net.Uri.fromFile(any()) } answers {
+            val file = firstArg<java.io.File>()
+            mockk { every { this@mockk.toString() } returns "file://${file.path}" }
+        }
+        try {
+            val viewModel = viewModel(catalog, holder, downloads = downloads)
+            testScheduler.advanceUntilIdle()
+
+            val state = viewModel.uiState.value as DetailsUiState.Content
+            assertEquals(listOf(1), state.details.seasons.map { it.number })
+            val eps = (state.episodes as EpisodesState.Ready).episodes
+            assertEquals(listOf(2), eps.map { it.number })
+            assertEquals("Second Episode", eps.single().title)
+
+            viewModel.playEpisode(eps.single())
+            assertEquals("file:///tmp/offline_ep2.m3u8", holder.playback.value?.sources?.singleOrNull()?.directUrl)
+        } finally {
+            io.mockk.unmockkStatic(android.net.Uri::class)
+        }
+    }
+
     private fun viewModel(
         catalog: CatalogRepository,
         holder: SelectedContentHolder,
         watchProgress: WatchProgressRepository? = null,
         exclusions: SourceExclusions = SourceExclusions(),
         trakt: TraktRepository = mockk(relaxed = true),
+        downloads: com.shieldstream.tv.domain.DownloadsRepository? = null,
     ): DetailsViewModel =
         DetailsViewModel(
             catalogRepository = catalog,
@@ -541,7 +603,8 @@ class DetailsViewModelTest {
             },
             texts = mockk<Texts>(relaxed = true),
             sourceProcessingDispatcher = SourceProcessingDispatcher(mainDispatcher.dispatcher),
-            downloads = mockk<com.shieldstream.tv.domain.DownloadsRepository>(relaxed = true) {
+            downloads = downloads ?: mockk<com.shieldstream.tv.domain.DownloadsRepository>(relaxed = true) {
+                every { this@mockk.downloads } returns MutableStateFlow(emptyList())
                 every { localFileFor(any()) } returns null
                 every { find(any()) } returns null
             },

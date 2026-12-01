@@ -341,7 +341,7 @@ internal fun DeviceOptimizationCard(
             Column(Modifier.weight(1f)) {
                 Text(
                     localizedStringResource(StringsR.string.settings_device_optimization),
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = Color.White,
                 )
                 Text(
@@ -350,7 +350,7 @@ internal fun DeviceOptimizationCard(
                     } else {
                         localizedStringResource(StringsR.string.settings_uses_your_manual_settings_and_shield_compatible)
                     },
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall,
                     color = SettingsMuted,
                 )
                 val codecs = capabilities.hardwareVideoCodecs
@@ -370,14 +370,14 @@ internal fun DeviceOptimizationCard(
                     "${capabilities.model} · ${capabilities.heapLimitBytes / (1024 * 1024)} MB$memory\n$codecs\n$hdr",
                     style = MaterialTheme.typography.bodySmall,
                     color = Color.White.copy(alpha = 0.45f),
-                    modifier = Modifier.padding(top = 8.dp),
+                    modifier = Modifier.padding(top = 6.dp),
                 )
             }
-            Spacer(Modifier.width(24.dp))
+            Spacer(Modifier.width(16.dp))
             Row(
                 Modifier
                     .background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(50))
-                    .padding(4.dp),
+                    .padding(3.dp),
             ) {
                 SegmentOption(localizedStringResource(StringsR.string.settings_automatic), selected = optimization == DeviceOptimization.AUTOMATIC)
                 SegmentOption(localizedStringResource(StringsR.string.settings_custom), selected = optimization == DeviceOptimization.CUSTOM)
@@ -403,7 +403,7 @@ internal fun SeekModeCard(thumbnails: Boolean, enabled: Boolean, onChange: (Bool
             Column(Modifier.weight(1f)) {
                 Text(
                     localizedStringResource(StringsR.string.settings_seeking_in_the_player),
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = Color.White,
                 )
                 Text(
@@ -414,15 +414,15 @@ internal fun SeekModeCard(thumbnails: Boolean, enabled: Boolean, onChange: (Bool
                     } else {
                         localizedStringResource(StringsR.string.settings_skip_forward_or_back_10_s_instantly)
                     },
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall,
                     color = SettingsMuted,
                 )
             }
-            Spacer(Modifier.width(24.dp))
+            Spacer(Modifier.width(16.dp))
             Row(
                 Modifier
                     .background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(50))
-                    .padding(4.dp),
+                    .padding(3.dp),
             ) {
                 SegmentOption(localizedStringResource(StringsR.string.settings_thumbnails), selected = thumbnails)
                 SegmentOption(localizedStringResource(StringsR.string.settings_10_s_skips), selected = !thumbnails)
@@ -460,7 +460,7 @@ internal fun BufferCard(seconds: Int, enabled: Boolean, onChange: (Int) -> Unit)
             Column(Modifier.weight(1f)) {
                 Text(
                     localizedStringResource(StringsR.string.settings_player_buffer),
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = Color.White,
                 )
                 Text(
@@ -469,20 +469,20 @@ internal fun BufferCard(seconds: Int, enabled: Boolean, onChange: (Int) -> Unit)
                         seconds <= 40 -> localizedStringResource(StringsR.string.settings_lightweight_5_s_back_buffer_up_to)
                         else -> localizedStringResource(StringsR.string.settings_seconds_of_video_buffered_ahead_use_to)
                     },
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall,
                     color = SettingsMuted,
                 )
             }
-            Spacer(Modifier.width(24.dp))
+            Spacer(Modifier.width(16.dp))
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Arrow("◀", enabled = enabled && focused && seconds > MIN_BUFFER)
                     Text(
                         "$seconds s",
                         fontFamily = DisplayFont,
-                        fontSize = 34.sp,
+                        fontSize = 22.sp,
                         color = Color.White,
-                        modifier = Modifier.padding(horizontal = 18.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp),
                     )
                     Arrow("▶", enabled = enabled && focused && seconds < MAX_BUFFER)
                 }
@@ -492,7 +492,7 @@ internal fun BufferCard(seconds: Int, enabled: Boolean, onChange: (Int) -> Unit)
                         (MIN_BUFFER..MAX_BUFFER step 10).forEach { step ->
                             Box(
                                 Modifier
-                                    .width(22.dp)
+                                    .width(16.dp)
                                     .height(4.dp)
                                     .background(
                                         if (step <= seconds) Color.White else Color.White.copy(alpha = 0.18f),

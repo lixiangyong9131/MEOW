@@ -34,7 +34,8 @@
     <string name="home_exit_title">¿Salir de Bambi?</string>
     <string name="home_exit_confirm">Salir</string>
     <string name="home_press_back_to_exit">Pulsa atrás de nuevo para salir de MEOW</string>
-    <string name="home_hold_ok_for_options">   Mantén OK para opciones</string>
+    <string name="home_hold_ok_for_options">Mantén OK para opciones</string>
+    <string name="home_hold_touch_for_options">Mantén pulsado para opciones</string>
     <string name="home_retry">Reintentar</string>
     <string name="home_continue_watching">Seguir viendo</string>
     <string name="home_new_episodes">Nuevos episodios</string>
@@ -144,4 +145,14 @@
     <string name="home_filter_era_80s">Años 80</string>
     <string name="home_search_touch_hint">Buscar películas, series o actores…</string>
     <string name="home_filters_button">Filtros</string>
+    <string name="home_recent_searches">Búsquedas recientes</string>
+    <string name="home_clear_history">Limpiar</string>
+    <string name="home_search_result_all">Todo</string>
+    <string name="home_search_results_filtered_empty">Sin resultados de «%1$s» en esta categoría</string>
+    <string name="home_skeleton_loading_catalog">MEOW está preparando el catálogo…</string>
+    <string name="home_cached">En caché</string>
+    <string name="home_cached_badge">Offline</string>
+    <string name="home_cached_episodes_badge">%1$d offline</string>
+    <string name="home_cached_clear">Borrar caché</string>
+    <string name="home_cached_cleared">Caché borrada</string>
 </resources>

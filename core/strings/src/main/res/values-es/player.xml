@@ -119,4 +119,6 @@
     <string name="player_brightness_value">Brillo %1$d%%</string>
     <string name="player_volume_value">Volumen %1$d%%</string>
     <string name="player_pip">PiP</string>
+    <string name="player_fullscreen">Pantalla completa</string>
+    <string name="player_exit_fullscreen">Salir de pantalla completa</string>
 </resources>

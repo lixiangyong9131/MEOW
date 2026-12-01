@@ -5,20 +5,27 @@ import com.shieldstream.tv.strings.R as StringsR
 import com.shieldstream.tv.strings.localizedStringResource
 import com.shieldstream.tv.domain.TraktRatingTarget
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.ui.input.pointer.pointerInput
 import com.shieldstream.tv.ui.theme.LocalAdaptiveLayout
 import androidx.compose.foundation.rememberScrollState
@@ -64,7 +71,10 @@ import com.shieldstream.tv.model.WatchProgress
 import com.shieldstream.tv.ui.component.ActionMenuDialog
 import com.shieldstream.tv.ui.component.ActionMenuItem
 import com.shieldstream.tv.ui.component.AppIcons
+import com.shieldstream.tv.ui.component.BottomActionDialog
 import com.shieldstream.tv.ui.component.LineIcons
+import com.shieldstream.tv.ui.component.TvButton
+import com.shieldstream.tv.ui.component.TvButtonEmphasis
 import com.shieldstream.tv.ui.component.onBackKey
 import com.shieldstream.tv.ui.component.tvClickable
 import java.util.Locale
@@ -84,15 +94,17 @@ internal fun DetailsActions(
     skipSummary: String? = null,
     onOpenSkipSettings: (() -> Unit)? = null,
     downloads: List<Download>,
+    allowDownloads: Boolean = true,
+    initialDownloadMenu: Boolean = false,
     onDownload: (List<Episode>, DownloadQuality) -> Unit,
     onDownloadAction: (Download) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var downloadMenu by remember { mutableStateOf(false) }
+    var downloadMenu by remember(initialDownloadMenu) { mutableStateOf(allowDownloads && initialDownloadMenu) }
     MoreSidePanel(
         title = state.details.item.title,
         subtitle = state.selectedEpisode?.takeIf { state.isSeries }?.let { "${it.localizedCode()} · ${it.title}" },
-        onBack = { if (downloadMenu) downloadMenu = false else onDismiss() },
+        onBack = { if (downloadMenu && !initialDownloadMenu) downloadMenu = false else onDismiss() },
     ) {
         if (downloadMenu) {
             DownloadOptions(state = state, downloads = downloads, onDownload = onDownload)
@@ -121,15 +133,17 @@ internal fun DetailsActions(
                 )
                 // La descarga de ESTE episodio siempre va aquí: descargarlo, o pausar/borrar si ya está. Varios episodios
                 // o la temporada van en la sección de la serie ("Descargar varios…").
-                if (download == null || download.status == DownloadStatus.FAILED) {
-                    MoreRow(
-                        text = localizedStringResource(StringsR.string.downloads_download_episode),
-                        icon = LineIcons.Download,
-                        detail = download?.error,
-                        onClick = { onDownload(listOf(episode), DownloadQuality.BEST) },
-                    )
-                } else {
-                    DownloadMoreRow(download, onOpenOptions = { downloadMenu = true }, onDownloadAction = onDownloadAction)
+                if (allowDownloads) {
+                    if (download == null || download.status == DownloadStatus.FAILED) {
+                        MoreRow(
+                            text = localizedStringResource(StringsR.string.downloads_download_episode),
+                            icon = LineIcons.Download,
+                            detail = download?.error,
+                            onClick = { onDownload(listOf(episode), DownloadQuality.BEST) },
+                        )
+                    } else {
+                        DownloadMoreRow(download, onOpenOptions = { downloadMenu = true }, onDownloadAction = onDownloadAction)
+                    }
                 }
                 val target = TraktRatingTarget.Episode(item.id, episode.season, episode.number)
                 MoreRow(
@@ -158,12 +172,14 @@ internal fun DetailsActions(
                     onClick = openSkip,
                 )
             }
-            MoreRow(
-                text = localizedStringResource(StringsR.string.downloads_download_several),
-                icon = LineIcons.Download,
-                detail = localizedStringResource(StringsR.string.downloads_options_hint),
-                onClick = { downloadMenu = true },
-            )
+            if (allowDownloads) {
+                MoreRow(
+                    text = localizedStringResource(StringsR.string.downloads_download_several),
+                    icon = LineIcons.Download,
+                    detail = localizedStringResource(StringsR.string.downloads_options_hint),
+                    onClick = { downloadMenu = true },
+                )
+            }
             val show = TraktRatingTarget.Show(item.id)
             MoreRow(ratingTargetLabel(state, show) + ratingSuffix(ratings?.overallRating), LineIcons.Star, { onRate(show) })
             if (state.details.seasons.isNotEmpty()) {
@@ -178,7 +194,9 @@ internal fun DetailsActions(
                 onClick = onToggleMovieWatched,
                 modifier = first(),
             )
-            DownloadMoreRow(download, onOpenOptions = { downloadMenu = true }, onDownloadAction = onDownloadAction)
+            if (allowDownloads) {
+                DownloadMoreRow(download, onOpenOptions = { downloadMenu = true }, onDownloadAction = onDownloadAction)
+            }
             val movie = TraktRatingTarget.Movie(item.id)
             MoreRow(ratingTargetLabel(state, movie) + ratingSuffix(ratings?.overallRating), LineIcons.Star, { onRate(movie) })
             onOpenSkipSettings?.let { openSkip ->
@@ -508,31 +526,40 @@ internal fun EpisodeActions(
     state: DetailsUiState.Content,
     episode: Episode,
     download: Download?,
+    allowDownloads: Boolean = true,
     onDownload: () -> Unit,
+    onCancelOrDeleteDownload: (() -> Unit)? = null,
     onPlay: () -> Unit,
     onToggleWatched: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val watched = state.progressOf(episode)?.isWatched == true
-    ActionMenuDialog(
-        title = listOf(episode.localizedCode(), episode.title).filter { it.isNotBlank() }.joinToString(" · "),
-        onDismiss = onDismiss,
-        scrimAlpha = 0.88f,
-        consumeOpeningKeyRelease = true,
-        actions = listOf(
-            ActionMenuItem(localizedStringResource(StringsR.string.details_cancel), LineIcons.Close, onDismiss),
-            ActionMenuItem(localizedStringResource(StringsR.string.details_episode_play), AppIcons.Play, onPlay),
-            ActionMenuItem(
-                localizedStringResource(
-                    when {
-                        download?.isDone == true -> StringsR.string.downloads_delete
-                        download?.isActive == true -> StringsR.string.downloads_already_running
-                        else -> StringsR.string.downloads_download_episode
-                    },
-                ),
-                if (download?.isDone == true) LineIcons.Delete else LineIcons.Download,
-                onDownload,
-            ),
+    val actions = buildList {
+        add(ActionMenuItem(localizedStringResource(StringsR.string.details_cancel), LineIcons.Close, onDismiss))
+        add(ActionMenuItem(localizedStringResource(StringsR.string.details_episode_play), AppIcons.Play, onPlay))
+        if (allowDownloads) {
+            when {
+                download?.isDone == true -> add(
+                    ActionMenuItem(localizedStringResource(StringsR.string.downloads_clear_cache), LineIcons.Delete, onDownload),
+                )
+                download?.isActive == true -> {
+                    add(ActionMenuItem(localizedStringResource(StringsR.string.downloads_pause), AppIcons.Pause, onDownload))
+                    onCancelOrDeleteDownload?.let { cancel ->
+                        add(ActionMenuItem(localizedStringResource(StringsR.string.downloads_cancel_task), LineIcons.Delete, cancel))
+                    }
+                }
+                download != null && download.status != DownloadStatus.FAILED -> {
+                    add(ActionMenuItem(localizedStringResource(StringsR.string.downloads_resume), LineIcons.Download, onDownload))
+                    onCancelOrDeleteDownload?.let { cancel ->
+                        add(ActionMenuItem(localizedStringResource(StringsR.string.downloads_cancel_task), LineIcons.Delete, cancel))
+                    }
+                }
+                else -> add(
+                    ActionMenuItem(localizedStringResource(StringsR.string.downloads_download_episode), LineIcons.Download, onDownload),
+                )
+            }
+        }
+        add(
             ActionMenuItem(
                 text = localizedStringResource(
                     if (episodeMenuTogglesToWatched(state, episode)) {
@@ -544,7 +571,355 @@ internal fun EpisodeActions(
                 icon = if (watched) AppIcons.Check else LineIcons.Eye,
                 onClick = onToggleWatched,
             ),
-        ),
+        )
+    }
+    ActionMenuDialog(
+        title = listOf(episode.localizedCode(), episode.title).filter { it.isNotBlank() }.joinToString(" · "),
+        onDismiss = onDismiss,
+        scrimAlpha = 0.88f,
+        consumeOpeningKeyRelease = true,
+        actions = actions,
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun EpisodeCachePickerDialog(
+    state: DetailsUiState.Content,
+    downloadsById: Map<String, Download>,
+    showDownloadCount: Int,
+    onSelectSeason: (Int) -> Unit,
+    onStartCache: (List<Episode>, DownloadQuality) -> Unit,
+    onOpenManager: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val item = state.details.item
+    val seasons = state.details.seasons
+    val loadedEpisodes = (state.episodes as? EpisodesState.Ready)?.episodes.orEmpty()
+    val today = remember { java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).format(java.util.Date()) }
+    val selectable = remember(loadedEpisodes, downloadsById, today) {
+        loadedEpisodes.filter { ep ->
+            val aired = ep.airDate.isNullOrBlank() || ep.airDate!! <= today
+            val d = downloadsById[WatchProgress.episodeKey(item.id, ep.season, ep.number)]
+            aired && (d == null || d.status == DownloadStatus.FAILED)
+        }
+    }
+    val selectableKeys = remember(selectable) {
+        selectable.map { WatchProgress.episodeKey(item.id, it.season, it.number) }.toSet()
+    }
+    var selectedKeys by remember(item.id) { mutableStateOf<Set<String>>(emptySet()) }
+    var quality by remember { mutableStateOf(DownloadQuality.BEST) }
+    val selectedEpisodes = remember(loadedEpisodes, selectedKeys, selectableKeys) {
+        loadedEpisodes.filter { ep ->
+            val key = WatchProgress.episodeKey(item.id, ep.season, ep.number)
+            key in selectedKeys && key in selectableKeys
+        }
+    }
+
+    val adaptive = LocalAdaptiveLayout.current
+    val tileW = if (adaptive.isPhone) 64.dp else 74.dp
+    val tileH = if (adaptive.isPhone) 52.dp else 56.dp
+
+    BottomActionDialog(
+        title = "${localizedStringResource(StringsR.string.downloads_picker_title)} · ${item.title}",
+        onDismiss = onDismiss,
+        scrimAlpha = 0.88f,
+        bottomPadding = if (adaptive.isPhone) 16.dp else 28.dp,
+    ) {
+        Text(
+            text = localizedStringResource(StringsR.string.downloads_picker_hint),
+            color = Color.White.copy(alpha = 0.65f),
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(bottom = 10.dp),
+        )
+        if (seasons.size > 1) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+            ) {
+                items(seasons, key = { it.number }) { s ->
+                    val active = s.number == state.selectedSeason
+                    Text(
+                        text = localizedStringResource(StringsR.string.details_season_number, s.number),
+                        color = if (active) Color.Black else Color.White,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (active) Color.White else Color.White.copy(alpha = 0.12f))
+                            .tvClickable { onSelectSeason(s.number) }
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                    )
+                }
+            }
+        }
+
+        val qualityLabel = localizedStringResource(
+            when (quality) {
+                DownloadQuality.BEST -> StringsR.string.downloads_quality_best
+                DownloadQuality.FHD -> StringsR.string.downloads_quality_1080
+                DownloadQuality.HD -> StringsR.string.downloads_quality_720
+            },
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+        ) {
+            PickerChip(
+                text = localizedStringResource(StringsR.string.downloads_picker_select_next5),
+                enabled = selectable.isNotEmpty(),
+                onClick = {
+                    val anchor = state.selectedEpisode
+                    val startPool = if (anchor != null) {
+                        val after = selectable.dropWhile { it.season == anchor.season && it.number < anchor.number }
+                        after.ifEmpty { selectable }
+                    } else {
+                        selectable
+                    }
+                    selectedKeys = startPool.take(5)
+                        .map { WatchProgress.episodeKey(item.id, it.season, it.number) }
+                        .toSet()
+                },
+            )
+            PickerChip(
+                text = localizedStringResource(StringsR.string.downloads_picker_select_season),
+                enabled = selectable.isNotEmpty(),
+                onClick = { selectedKeys = selectableKeys },
+            )
+            if (selectedEpisodes.isNotEmpty()) {
+                PickerChip(
+                    text = localizedStringResource(StringsR.string.downloads_picker_clear_selection),
+                    enabled = true,
+                    onClick = { selectedKeys = emptySet() },
+                )
+            }
+            PickerChip(
+                text = "‹ $qualityLabel ›",
+                enabled = true,
+                onClick = {
+                    quality = DownloadQuality.entries[(quality.ordinal + 1) % DownloadQuality.entries.size]
+                },
+            )
+        }
+
+        when (state.episodes) {
+            EpisodesState.Loading -> Box(
+                Modifier.fillMaxWidth().height(140.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
+            }
+            is EpisodesState.Error -> Text(
+                text = state.episodes.message,
+                color = Color(0xFFFF8A80),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(vertical = 18.dp),
+            )
+            is EpisodesState.Ready -> {
+                if (loadedEpisodes.isEmpty()) {
+                    Text(
+                        text = localizedStringResource(StringsR.string.details_no_episodes_fallback),
+                        color = Color.White.copy(alpha = 0.65f),
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(vertical = 18.dp),
+                    )
+                } else {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 260.dp)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        ) {
+                            loadedEpisodes.forEach { ep ->
+                                val key = WatchProgress.episodeKey(item.id, ep.season, ep.number)
+                                val d = downloadsById[key]
+                                val isDone = d?.isDone == true
+                                val isActive = d?.isActive == true
+                                val isPaused = d != null && !isDone && !isActive && d.status != DownloadStatus.FAILED
+                                val canPick = key in selectableKeys
+                                val checked = key in selectedKeys && canPick
+                                val shape = RoundedCornerShape(8.dp)
+                                val bg = when {
+                                    isDone -> Color(0xFF153D2C)
+                                    isActive || isPaused -> Color(0xFF3A191D)
+                                    checked -> Color.White
+                                    else -> Color.White.copy(alpha = 0.08f)
+                                }
+                                val borderColor = when {
+                                    isDone -> Color(0xFF34D399)
+                                    isActive -> AppColors.Accent
+                                    checked -> Color.White
+                                    else -> Color.White.copy(alpha = 0.16f)
+                                }
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center,
+                                    modifier = Modifier
+                                        .width(tileW)
+                                        .height(tileH)
+                                        .clip(shape)
+                                        .background(bg)
+                                        .border(1.dp, borderColor, shape)
+                                        .tvClickable(enabled = canPick) {
+                                            selectedKeys = if (checked) selectedKeys - key else selectedKeys + key
+                                        }
+                                        .padding(horizontal = 4.dp),
+                                ) {
+                                    Text(
+                                        text = "${ep.number}",
+                                        color = when {
+                                            checked -> Color.Black
+                                            isDone -> Color(0xFF86EFAC)
+                                            canPick -> Color.White
+                                            else -> Color.White.copy(alpha = 0.55f)
+                                        },
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    )
+                                    val subText = when {
+                                        isDone -> localizedStringResource(StringsR.string.downloads_episode_cached_short)
+                                        isActive -> "${(d!!.progress * 100).toInt()}%"
+                                        isPaused -> localizedStringResource(StringsR.string.downloads_episode_paused_short)
+                                        checked -> "✓"
+                                        else -> ""
+                                    }
+                                    if (subText.isNotEmpty()) {
+                                        Text(
+                                            text = subText,
+                                            color = when {
+                                                checked -> Color.Black
+                                                isDone -> Color(0xFF6EE7B7)
+                                                isActive -> Color(0xFFFF8A80)
+                                                else -> Color.White.copy(alpha = 0.7f)
+                                            },
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            if (showDownloadCount > 0) {
+                TvButton(
+                    text = localizedStringResource(StringsR.string.downloads_picker_manage, showDownloadCount),
+                    icon = AppIcons.List,
+                    onClick = onOpenManager,
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            TvButton(
+                text = if (selectedEpisodes.isNotEmpty()) {
+                    localizedStringResource(StringsR.string.downloads_picker_start, selectedEpisodes.size)
+                } else {
+                    localizedStringResource(StringsR.string.downloads_picker_start_empty)
+                },
+                icon = LineIcons.Download,
+                emphasis = TvButtonEmphasis.Primary,
+                enabled = selectedEpisodes.isNotEmpty(),
+                onClick = { onStartCache(selectedEpisodes, quality) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun PickerChip(text: String, enabled: Boolean, onClick: () -> Unit) {
+    Text(
+        text = text,
+        color = if (enabled) Color.White else Color.White.copy(alpha = 0.35f),
+        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color.White.copy(alpha = if (enabled) 0.14f else 0.05f))
+            .then(if (enabled) Modifier.tvClickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+    )
+}
+
+@Composable
+internal fun DetailsCacheMenuDialog(
+    state: DetailsUiState.Content,
+    currentDownload: Download?,
+    showCachedCount: Int,
+    onPlayLocal: () -> Unit,
+    onDownloadCurrent: () -> Unit,
+    onPauseCurrent: (String) -> Unit,
+    onResumeCurrent: (String) -> Unit,
+    onDeleteCurrent: (String) -> Unit,
+    onOpenBatchOptions: () -> Unit,
+    onClearShowAll: () -> Unit,
+    onOpenManager: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val item = state.details.item
+    val episode = state.selectedEpisode?.takeIf { state.isSeries }
+    val title = buildString {
+        append(item.title)
+        episode?.let { append(" · ").append(it.localizedCode()) }
+    }
+    val actions = buildList {
+        if (currentDownload?.isDone == true) {
+            add(ActionMenuItem(localizedStringResource(StringsR.string.downloads_play_offline), AppIcons.Play, onPlayLocal))
+            if (episode != null) {
+                add(
+                    ActionMenuItem(
+                        localizedStringResource(StringsR.string.downloads_clear_episode_cache, episode.localizedCode()),
+                        LineIcons.Delete,
+                    ) { onDeleteCurrent(currentDownload.id) },
+                )
+            } else {
+                add(
+                    ActionMenuItem(localizedStringResource(StringsR.string.downloads_clear_cache), LineIcons.Delete) {
+                        onDeleteCurrent(currentDownload.id)
+                    },
+                )
+            }
+        } else if (currentDownload?.isActive == true) {
+            add(ActionMenuItem(localizedStringResource(StringsR.string.downloads_pause), AppIcons.Pause) { onPauseCurrent(currentDownload.id) })
+            add(ActionMenuItem(localizedStringResource(StringsR.string.downloads_delete), LineIcons.Delete) { onDeleteCurrent(currentDownload.id) })
+        } else if (currentDownload != null) {
+            add(ActionMenuItem(localizedStringResource(StringsR.string.downloads_resume), LineIcons.Download) { onResumeCurrent(currentDownload.id) })
+            add(ActionMenuItem(localizedStringResource(StringsR.string.downloads_delete), LineIcons.Delete) { onDeleteCurrent(currentDownload.id) })
+        } else {
+            val labelRes = if (episode != null) StringsR.string.downloads_download_episode else StringsR.string.downloads_download_movie
+            add(ActionMenuItem(localizedStringResource(labelRes), LineIcons.Download, onDownloadCurrent))
+        }
+        if (state.isSeries) {
+            add(ActionMenuItem(localizedStringResource(StringsR.string.downloads_download_several), LineIcons.Download, onOpenBatchOptions))
+            if (showCachedCount > 0) {
+                add(
+                    ActionMenuItem(
+                        localizedStringResource(StringsR.string.downloads_clear_show_cache, showCachedCount),
+                        LineIcons.Delete,
+                        onClearShowAll,
+                    ),
+                )
+            }
+        }
+        add(ActionMenuItem(localizedStringResource(StringsR.string.downloads_open_manager), AppIcons.List, onOpenManager))
+        add(ActionMenuItem(localizedStringResource(StringsR.string.downloads_cancel), LineIcons.Close, onDismiss))
+    }
+    ActionMenuDialog(
+        title = title,
+        onDismiss = onDismiss,
+        scrimAlpha = 0.88f,
+        actions = actions,
     )
 }
 

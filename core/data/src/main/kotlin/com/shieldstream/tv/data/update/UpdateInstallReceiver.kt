@@ -20,7 +20,10 @@ class UpdateInstallReceiver : BroadcastReceiver() {
                 runCatching { context.startActivity(confirm) }
                     .onFailure { onFailure?.invoke(PackageInstaller.STATUS_FAILURE, texts.get(StringsR.string.data_couldn_t_open_the_installer)) }
             }
-            PackageInstaller.STATUS_SUCCESS -> Log.i("Update", "Actualización instalada")
+            PackageInstaller.STATUS_SUCCESS -> {
+                Log.i("Update", "Actualización instalada")
+                onSuccess?.invoke()
+            }
             else -> {
                 val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
                 Log.w("Update", "Instalación fallida ($status): $message")
@@ -37,6 +40,9 @@ class UpdateInstallReceiver : BroadcastReceiver() {
     }
 
     companion object {
+        @Volatile
+        var onSuccess: (() -> Unit)? = null
+
         @Volatile
         var onFailure: ((Int, String) -> Unit)? = null
     }

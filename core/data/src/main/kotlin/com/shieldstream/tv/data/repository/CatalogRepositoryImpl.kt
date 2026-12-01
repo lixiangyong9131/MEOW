@@ -353,13 +353,7 @@ class CatalogRepositoryImpl @Inject constructor(
         val results = tmdb.search(key, query).results
             .filter { !kids || it.genre_ids.any { g -> g in KIDS_GENRES } }
             .mapNotNull { it.toCatalogItemOrNull() } // descarta personas
-        // Modified build: CMS-only titles (Chinese search hits from 如意/速播) have no Douban
-        // poster. The old unconditional posterUrl filter silently dropped every one of them,
-        // so a Chinese query could look empty even though the CMS had playable sources.
-        // PosterCard falls back to the title text, so they are safe to keep.
-        val withPoster = results.filter { it.posterUrl != null }
-        val withoutPoster = results.filter { it.posterUrl == null }
-        return withPoster + withoutPoster
+        return results.postersFirst()
     }
 
     override suspend fun searchOutsideKids(query: String): List<CatalogItem> {
@@ -367,7 +361,13 @@ class CatalogRepositoryImpl @Inject constructor(
         return tmdb.search(key, query).results
             .filter { it.genre_ids.none { g -> g in KIDS_GENRES } }
             .mapNotNull { it.toCatalogItemOrNull() }
-            .filter { it.posterUrl != null }
+            .postersFirst()
+    }
+
+    private fun List<CatalogItem>.postersFirst(): List<CatalogItem> {
+        val withPoster = filter { it.posterUrl != null }
+        val withoutPoster = filter { it.posterUrl == null }
+        return withPoster + withoutPoster
     }
 
     private suspend fun kidsMovies(extra: Map<String, String>, genres: String = "16|10751"): List<CatalogItem> =
@@ -430,11 +430,31 @@ class CatalogRepositoryImpl @Inject constructor(
                 val resolvedPoster = d.poster_path?.let { poster(it) } ?: item.posterUrl
                 val resolvedBackdrop = d.backdrop_path?.let { backdrop(it) } ?: resolvedPoster ?: item.backdropUrl
                 val resolvedRating = item.rating?.takeIf { it > 0f } ?: d.vote_average.toFloat().takeIf { it > 0f }
+                val cmsFallback = id < 0 && d.name.isBlank() && cmsStreams != null && item.title.isNotBlank()
+                val cmsHint = cmsStreams?.matchHintFor(item)
+                val resolvedOverview = d.overview.ifBlank {
+                    if (cmsFallback && cmsHint != null) {
+                        runCatching { cmsStreams?.getDescription(item.title, cmsHint).orEmpty() }.getOrDefault("")
+                    } else {
+                        ""
+                    }
+                }.ifBlank { item.overview }
+                val resolvedSeasons = d.seasons
+                    .filter { it.season_number > 0 && it.episode_count > 0 }
+                    .map { Season(it.season_number, it.name.ifBlank { texts.get(StringsR.string.data_season_name, it.season_number) }, it.episode_count) }
+                    .ifEmpty {
+                        if (cmsFallback && cmsHint != null) {
+                            val epsCount = runCatching { cmsStreams?.getEpisodes(item.title, cmsHint)?.size ?: 0 }.getOrDefault(0)
+                            if (epsCount > 0) listOf(Season(1, texts.get(StringsR.string.data_season_name, 1), epsCount)) else emptyList()
+                        } else {
+                            emptyList()
+                        }
+                    }
                 CatalogDetails(
                     item = item.copy(
                         imdbId = d.external_ids?.imdb_id ?: item.imdbId,
                         title = item.title.ifBlank { d.name },
-                        overview = d.overview.ifBlank { item.overview },
+                        overview = resolvedOverview,
                         posterUrl = resolvedPoster,
                         backdropUrl = resolvedBackdrop,
                         year = resolvedYear,
@@ -446,9 +466,7 @@ class CatalogRepositoryImpl @Inject constructor(
                     runtimeMinutes = d.episode_run_time.firstOrNull(),
                     genres = resolvedGenres,
                     tagline = d.tagline?.takeIf { it.isNotBlank() },
-                    seasons = d.seasons
-                        .filter { it.season_number > 0 && it.episode_count > 0 }
-                        .map { Season(it.season_number, it.name.ifBlank { texts.get(StringsR.string.data_season_name, it.season_number) }, it.episode_count) },
+                    seasons = resolvedSeasons,
                     latestEpisode = d.last_episode_to_air?.toEpisode(),
                     nextEpisode = d.next_episode_to_air?.toEpisode(),
                     cast = (d.aggregate_credits ?: d.credits)?.cast.orEmpty().toPeople(),
@@ -464,11 +482,20 @@ class CatalogRepositoryImpl @Inject constructor(
                 val resolvedPoster = d.poster_path?.let { poster(it) } ?: item.posterUrl
                 val resolvedBackdrop = d.backdrop_path?.let { backdrop(it) } ?: resolvedPoster ?: item.backdropUrl
                 val resolvedRating = item.rating?.takeIf { it > 0f } ?: d.vote_average.toFloat().takeIf { it > 0f }
+                val cmsFallback = id < 0 && d.title.isBlank() && cmsStreams != null && item.title.isNotBlank()
+                val resolvedOverview = d.overview.ifBlank {
+                    if (cmsFallback) {
+                        val cmsHint = cmsStreams?.matchHintFor(item)
+                        if (cmsHint != null) runCatching { cmsStreams?.getDescription(item.title, cmsHint).orEmpty() }.getOrDefault("") else ""
+                    } else {
+                        ""
+                    }
+                }.ifBlank { item.overview }
                 CatalogDetails(
                     item = item.copy(
                         imdbId = d.imdb_id ?: item.imdbId,
                         title = item.title.ifBlank { d.title },
-                        overview = d.overview.ifBlank { item.overview },
+                        overview = resolvedOverview,
                         posterUrl = resolvedPoster,
                         backdropUrl = resolvedBackdrop,
                         year = resolvedYear,
@@ -653,7 +680,26 @@ class CatalogRepositoryImpl @Inject constructor(
         val cacheKey = "$id:$season"
         return episodeLocks.getOrPut(cacheKey) { Mutex() }.withLock {
             episodesCache[cacheKey]?.takeIf { System.currentTimeMillis() - it.at < AIRING_CACHE_MS }?.let { return@withLock it.value }
+            val cms = cmsStreams
             tmdb.tvSeason(id, season, key).episodes.mapNotNull { it.toEpisode(defaultSeason = season) }
+                .ifEmpty {
+                    if (id < 0 && cms != null && item.title.isNotBlank()) {
+                        runCatching {
+                            cms.getEpisodes(item.title, cms.matchHintFor(item)).map { ep ->
+                                Episode(
+                                    season = season,
+                                    number = ep.number,
+                                    title = ep.title.ifBlank { texts.get(StringsR.string.data_episode_name, ep.number) },
+                                    overview = "",
+                                    stillUrl = null,
+                                    runtimeMinutes = null,
+                                )
+                            }
+                        }.getOrDefault(emptyList())
+                    } else {
+                        emptyList()
+                    }
+                }
                 .also { episodes -> if (episodes.isNotEmpty()) episodesCache[cacheKey] = CachedEpisodes(System.currentTimeMillis(), episodes) }
         }
     }

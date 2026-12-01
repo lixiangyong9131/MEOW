@@ -109,7 +109,7 @@ data class Episode(
 
 enum class HomeFilter { ALL, MOVIES, TV, ANIME }
 
-enum class RowStyle { POSTER, TOP10, CONTINUE, NEW_EPISODES, UP_NEXT, MY_LIST }
+enum class RowStyle { POSTER, TOP10, CONTINUE, NEW_EPISODES, UP_NEXT, MY_LIST, CACHED }
 
 data class ShowAiring(
     val item: CatalogItem,

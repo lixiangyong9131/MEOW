@@ -24,6 +24,13 @@ data class CatalogRow(
     val newEpisodes: Map<String, Episode> = emptyMap(),
     val newEpisodeCounts: Map<String, Int> = emptyMap(),
     val upNext: Map<String, UpNextInfo> = emptyMap(),
+    val cached: Map<String, CachedMediaInfo> = emptyMap(),
+)
+
+data class CachedMediaInfo(
+    val episodeCount: Int = 0,
+    val totalBytes: Long = 0L,
+    val episode: Episode? = null,
 )
 
 data class UpNextInfo(

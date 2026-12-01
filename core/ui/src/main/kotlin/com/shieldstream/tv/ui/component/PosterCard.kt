@@ -19,9 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -34,11 +32,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -80,6 +76,7 @@ fun PosterCard(
     onLongClick: (() -> Unit)? = null,
     newEpisodeCount: Int = 0,
     showYearOnFocus: Boolean = false,
+    showTitleOnPoster: Boolean = !LocalAdaptiveLayout.current.isTv,
     @Suppress("UNUSED_PARAMETER") caption: (@Composable ColumnScope.() -> Unit)? = null,
     overlay: @Composable BoxScope.() -> Unit = {},
 ) {
@@ -132,6 +129,9 @@ fun PosterCard(
             )
         }
         overlay()
+        if (showTitleOnPoster && posterRequest != null) {
+            BottomLabel(label = item.title, fraction = null, gradientHeight = 64.dp)
+        }
         if (newEpisodeCount > 0) {
             StatusPill(
                 text = localizedPluralResource(R.plurals.poster_new_episodes, newEpisodeCount, newEpisodeCount),
@@ -162,7 +162,7 @@ fun PosterCard(
             }
         }
         val focusYear = remember(item.year) { item.year?.toString() }
-        if (showYearOnFocus && focused && focusYear != null) {
+        if (showYearOnFocus && !showTitleOnPoster && focused && focusYear != null) {
             Text(
                 text = focusYear,
                 color = Color.White,
@@ -204,12 +204,18 @@ fun CatalogPosterCard(
 
 /** Degradado inferior con una o dos líneas de texto (y barra de progreso opcional), como "Seguir viendo". */
 @Composable
-private fun BoxScope.BottomLabel(label: String, fraction: Float?, barHeight: Dp = 3.dp) {
+private fun BoxScope.BottomLabel(
+    label: String,
+    fraction: Float?,
+    title: String? = null,
+    gradientHeight: Dp = 84.dp,
+    barHeight: Dp = 3.dp,
+) {
     Box(
         Modifier
             .align(Alignment.BottomCenter)
             .fillMaxWidth()
-            .height(84.dp)
+            .height(gradientHeight)
             .background(
                 Brush.verticalGradient(
                     0f to Color.Transparent,
@@ -222,16 +228,33 @@ private fun BoxScope.BottomLabel(label: String, fraction: Float?, barHeight: Dp 
         Modifier
             .align(Alignment.BottomStart)
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 8.dp),
+            .padding(horizontal = 8.dp, vertical = 7.dp),
     ) {
-        Text(
-            text = label,
-            color = Color.White,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
+        if (!title.isNullOrBlank()) {
+            Text(
+                text = title,
+                color = Color.White,
+                fontSize = 11.sp,
+                lineHeight = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (label.isNotBlank()) {
+                Spacer(Modifier.height(1.dp))
+            }
+        }
+        if (label.isNotBlank()) {
+            Text(
+                text = label,
+                color = if (!title.isNullOrBlank()) Color.White.copy(alpha = 0.78f) else Color.White,
+                fontSize = if (!title.isNullOrBlank()) 10.sp else 11.sp,
+                lineHeight = 13.sp,
+                fontWeight = if (!title.isNullOrBlank()) FontWeight.Normal else FontWeight.SemiBold,
+                maxLines = if (!title.isNullOrBlank()) 1 else 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         if (fraction != null) {
             Spacer(Modifier.height(5.dp))
             Box(
@@ -267,6 +290,7 @@ fun ContinueCard(
     onFocused: () -> Unit = {},
     newEpisodeCount: Int = 0,
 ) {
+    val showTitle = !LocalAdaptiveLayout.current.isTv
     PosterCard(
         item = item,
         onClick = onClick,
@@ -274,8 +298,9 @@ fun ContinueCard(
         onFocused = onFocused,
         onLongClick = onLongClick,
         newEpisodeCount = newEpisodeCount,
+        showTitleOnPoster = false,
     ) {
-        BottomLabel(label, fraction)
+        BottomLabel(label, fraction, title = if (showTitle) item.title else null)
     }
 }
 
@@ -290,12 +315,14 @@ fun NewEpisodeCard(
     count: Int = 1,
     onLongClick: (() -> Unit)? = null,
 ) {
+    val showTitle = !LocalAdaptiveLayout.current.isTv
     PosterCard(
         item = item,
         onClick = onClick,
         modifier = modifier,
         onFocused = onFocused,
         onLongClick = onLongClick,
+        showTitleOnPoster = false,
     ) {
         StatusPill(
             text = if (count == 0) {
@@ -308,7 +335,9 @@ fun NewEpisodeCard(
                 .align(Alignment.TopStart)
                 .padding(6.dp),
         )
-        if (label.isNotEmpty()) BottomLabel(label, fraction = null)
+        if (label.isNotEmpty() || showTitle) {
+            BottomLabel(label, fraction = null, title = if (showTitle) item.title else null)
+        }
     }
 }
 
@@ -324,12 +353,14 @@ fun LabeledPosterCard(
     badgeDot: Boolean = false,
     onLongClick: (() -> Unit)? = null,
 ) {
+    val showTitle = !LocalAdaptiveLayout.current.isTv
     PosterCard(
         item = item,
         onClick = onClick,
         modifier = modifier,
         onFocused = onFocused,
         onLongClick = onLongClick,
+        showTitleOnPoster = false,
     ) {
         if (badge.isNotEmpty()) {
             StatusPill(
@@ -340,16 +371,18 @@ fun LabeledPosterCard(
                     .padding(6.dp),
             )
         }
-        if (label.isNotEmpty()) BottomLabel(label, fraction = null)
+        if (label.isNotEmpty() || showTitle) {
+            BottomLabel(label, fraction = null, title = if (showTitle) item.title else null)
+        }
     }
 }
 
 /**
- * Tarjeta "Top 10": número gigante con contorno vectorial + póster, como en Netflix.
+ * Tarjeta "Top 10": mismo estilo limpio que el resto de carátulas.
  */
 @Composable
 fun Top10Card(
-    rank: Int,
+    @Suppress("UNUSED_PARAMETER") rank: Int,
     item: CatalogItem,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -357,50 +390,13 @@ fun Top10Card(
     onLongClick: (() -> Unit)? = null,
     newEpisodeCount: Int = 0,
 ) {
-    val posterW = LocalAdaptiveLayout.current.posterWidth
-    val numberSlot = if (rank >= 10) 58.dp else 44.dp
-    Box(
-        modifier = modifier.width(posterW + numberSlot),
-        contentAlignment = Alignment.BottomEnd,
-    ) {
-        val rankText = rank.toString()
-        val fontSize = if (rank >= 10) 94.sp else 112.sp
-        // Pure vector fill + stroke glyph: zero bitmap allocation, crisp at every DPI.
-        Text(
-            text = rankText,
-            style = TextStyle(
-                color = Color(0xFF141418),
-                fontSize = fontSize,
-                fontWeight = FontWeight.Black,
-                letterSpacing = (-6).sp,
-            ),
-            maxLines = 1,
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .offset(x = if (rank >= 10) (-4).dp else 2.dp, y = 10.dp),
-        )
-        Text(
-            text = rankText,
-            style = TextStyle(
-                color = Color.White.copy(alpha = 0.42f),
-                fontSize = fontSize,
-                fontWeight = FontWeight.Black,
-                letterSpacing = (-6).sp,
-                drawStyle = Stroke(width = 3.5f),
-            ),
-            maxLines = 1,
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .offset(x = if (rank >= 10) (-4).dp else 2.dp, y = 10.dp),
-        )
-        PosterCard(
-            item = item,
-            onClick = onClick,
-            onFocused = onFocused,
-            onLongClick = onLongClick,
-            newEpisodeCount = newEpisodeCount,
-            showYearOnFocus = true,
-            width = posterW,
-        )
-    }
+    PosterCard(
+        item = item,
+        onClick = onClick,
+        onFocused = onFocused,
+        onLongClick = onLongClick,
+        newEpisodeCount = newEpisodeCount,
+        showYearOnFocus = true,
+        modifier = modifier,
+    )
 }

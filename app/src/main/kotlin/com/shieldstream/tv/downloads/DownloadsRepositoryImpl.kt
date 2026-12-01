@@ -125,6 +125,7 @@ class DownloadsRepositoryImpl @Inject constructor(
             error = null,
             createdAt = System.currentTimeMillis(),
         )
+        ActiveDownloadRegistry.clearCancelled(entry.id)
         synchronized(lock) { store(_downloads.value.filterNot { it.id == entry.id } + entry, force = true) }
         schedule(entry.id)
         return DownloadEnqueueResult.Started
@@ -159,20 +160,26 @@ class DownloadsRepositoryImpl @Inject constructor(
         val d = find(id) ?: return
         if (!d.isActive) return
         update(id) { it.copy(status = DownloadStatus.PAUSED) }
+        ActiveDownloadRegistry.cancelCallsOnly(id)
         WorkManager.getInstance(context).cancelUniqueWork(workName(id))
     }
 
     override fun resume(id: String) {
         val d = find(id) ?: return
         if (d.isDone || d.isActive) return
+        ActiveDownloadRegistry.clearCancelled(id)
         update(id) { it.copy(status = DownloadStatus.QUEUED, error = null) }
         schedule(id)
     }
 
     override fun delete(id: String) {
-        val d = find(id) ?: return
+        ActiveDownloadRegistry.markCancelled(id)
         WorkManager.getInstance(context).cancelUniqueWork(workName(id))
-        runCatching { File(d.filePath).delete() }
+        val d = find(id) ?: return
+        val target = File(d.filePath)
+        runCatching { target.delete() }
+        runCatching { File(target.parentFile, "${target.name}.tmp").delete() }
+        runCatching { HlsPlaylistParser.segmentDirFor(target).deleteRecursively() }
         synchronized(lock) { store(_downloads.value.filterNot { it.id == id }, force = true) }
     }
 

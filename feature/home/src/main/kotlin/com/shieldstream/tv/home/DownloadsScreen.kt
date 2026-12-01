@@ -21,10 +21,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,6 +48,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.shieldstream.tv.domain.DownloadsRepository
 import com.shieldstream.tv.domain.SelectedContentHolder
+import com.shieldstream.tv.model.CatalogItem
 import com.shieldstream.tv.model.Download
 import com.shieldstream.tv.model.DownloadStatus
 import com.shieldstream.tv.model.HdrType
@@ -118,15 +121,46 @@ class DownloadsViewModel @Inject constructor(
     fun pause(id: String) = repository.pause(id)
     fun resume(id: String) = repository.resume(id)
     fun delete(id: String) = repository.delete(id)
+    fun deleteAllForItem(itemId: String) {
+        repository.downloads.value
+            .filter { it.itemId == itemId }
+            .forEach { repository.delete(it.id) }
+    }
+
+    fun playItem(item: CatalogItem): Boolean {
+        val candidate = repository.downloads.value
+            .filter { it.itemId == item.id && it.type == item.type && it.isDone && repository.localFileFor(it.id) != null }
+            .sortedWith(compareBy<Download> { it.season ?: Int.MAX_VALUE }.thenBy { it.episode ?: Int.MAX_VALUE }.thenByDescending { it.createdAt })
+            .firstOrNull() ?: return false
+        return play(candidate)
+    }
 }
 
-/** Pantalla completa de Descargas (se abre desde el indicador de arriba a la derecha). */
+/** Pantalla completa de Descargas (o filtrada a una serie concreta desde "En caché"). */
 @Composable
 fun DownloadsRoute(
     onPlay: () -> Unit,
     onBack: (() -> Unit)? = null,
+    filterItemId: String? = null,
+    filterTitle: String? = null,
+    onOpenDetails: ((CatalogItem) -> Unit)? = null,
+    viewModel: DownloadsViewModel = hiltViewModel(),
 ) {
     val adaptive = LocalAdaptiveLayout.current
+    val downloads by viewModel.downloads.collectAsStateWithLifecycle()
+    val filteredSample = remember(downloads, filterItemId) {
+        filterItemId?.let { id -> downloads.firstOrNull { it.itemId == id } }
+    }
+    val hasFilteredItems = remember(downloads, filterItemId) {
+        filterItemId != null && downloads.any { it.itemId == filterItemId }
+    }
+    val headerTitle = when {
+        filterItemId != null -> listOfNotNull(
+            filterTitle?.takeIf { it.isNotBlank() } ?: filteredSample?.title,
+            localizedStringResource(StringsR.string.home_cached),
+        ).joinToString(" · ")
+        else -> localizedStringResource(StringsR.string.downloads_title)
+    }
     val statusTop = if (adaptive.isTv) 0.dp else WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     Column(
         Modifier
@@ -136,31 +170,99 @@ fun DownloadsRoute(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(start = adaptive.screenEdge, end = adaptive.screenEdge, bottom = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = adaptive.screenEdge, end = adaptive.screenEdge, bottom = 8.dp),
         ) {
             if (onBack != null && adaptive.showTouchControls) {
                 TouchBackButton(onClick = onBack)
                 Spacer(Modifier.width(12.dp))
             }
             Text(
-                localizedStringResource(StringsR.string.downloads_title),
+                headerTitle,
                 color = Color.White,
-                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (adaptive.showTouchControls && filterItemId != null && onOpenDetails != null && filteredSample != null) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    localizedStringResource(StringsR.string.home_view_details),
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.White.copy(alpha = 0.14f))
+                        .tvClickable {
+                            onOpenDetails(
+                                CatalogItem(
+                                    id = filteredSample.itemId,
+                                    imdbId = filteredSample.imdbId,
+                                    type = filteredSample.type,
+                                    title = filteredSample.title,
+                                    overview = "",
+                                    posterUrl = filteredSample.posterUrl,
+                                    backdropUrl = filteredSample.backdropUrl,
+                                    year = filteredSample.year,
+                                    rating = null,
+                                ),
+                            )
+                        }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                )
+            }
+            if (adaptive.showTouchControls && hasFilteredItems && filterItemId != null) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    localizedStringResource(StringsR.string.downloads_show_clear_all),
+                    color = Color(0xFFFF8A80),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0x33FF5252))
+                        .tvClickable { viewModel.deleteAllForItem(filterItemId) }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                )
+            }
+        }
+        Box(Modifier.weight(1f)) {
+            DownloadsScreen(
+                onPlay = onPlay,
+                filterItemId = filterItemId,
+                viewModel = viewModel,
             )
         }
-        Box(Modifier.weight(1f)) { DownloadsScreen(onPlay = onPlay) }
     }
 }
 
 @Composable
 fun DownloadsScreen(
     onPlay: () -> Unit,
+    filterItemId: String? = null,
     viewModel: DownloadsViewModel = hiltViewModel(),
 ) {
-    val downloads by viewModel.downloads.collectAsStateWithLifecycle()
+    val allDownloads by viewModel.downloads.collectAsStateWithLifecycle()
+    val downloads = remember(allDownloads, filterItemId) {
+        if (filterItemId == null) allDownloads else allDownloads.filter { it.itemId == filterItemId }
+    }
     var menu by remember { mutableStateOf<Download?>(null) }
+    var wasMenuOpen by remember { mutableStateOf(false) }
+    var lastDownloadId by remember { mutableStateOf<String?>(null) }
     val first = remember { FocusRequester() }
+    val rowRequester = remember { FocusRequester() }
     LaunchedEffect(downloads.isNotEmpty()) { if (downloads.isNotEmpty()) first.requestFocusWithRetry() }
+    LaunchedEffect(menu) {
+        if (menu != null) {
+            wasMenuOpen = true
+        } else if (wasMenuOpen) {
+            wasMenuOpen = false
+            androidx.compose.runtime.withFrameNanos { }
+            val restored = lastDownloadId != null && runCatching { rowRequester.requestFocus() }.getOrDefault(false)
+            if (!restored) runCatching { first.requestFocus() }
+        }
+    }
 
     if (downloads.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -172,25 +274,48 @@ fun DownloadsScreen(
             )
         }
     } else {
-        val edge = LocalAdaptiveLayout.current.screenEdge
-        val sorted = remember(downloads) { downloads.sortedWith(compareBy<Download> { !it.isActive }.thenByDescending { it.createdAt }) }
+        val adaptive = LocalAdaptiveLayout.current
+        val edge = adaptive.screenEdge
+        val sorted = remember(downloads, filterItemId) {
+            if (filterItemId != null) {
+                downloads.sortedWith(
+                    compareBy<Download> { it.season ?: Int.MAX_VALUE }
+                        .thenBy { it.episode ?: Int.MAX_VALUE }
+                        .thenByDescending { it.createdAt },
+                )
+            } else {
+                downloads.sortedWith(compareBy<Download> { !it.isActive }.thenByDescending { it.createdAt })
+            }
+        }
         LazyColumn(
             contentPadding = PaddingValues(horizontal = edge, vertical = 20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
             items(sorted, key = { it.id }) { d ->
+                var rowMod: Modifier = Modifier.onFocusChanged { if (it.isFocused) lastDownloadId = d.id }
+                if (d.id == sorted.first().id) rowMod = rowMod.focusRequester(first)
+                if (d.id == lastDownloadId) rowMod = rowMod.focusRequester(rowRequester)
                 DownloadRow(
                     download = d,
                     onClick = {
+                        lastDownloadId = d.id
                         if (d.isDone) {
                             if (viewModel.play(d)) onPlay()
                         } else {
                             menu = d
                         }
                     },
-                    onLongClick = { menu = d },
-                    modifier = if (d.id == sorted.first().id) Modifier.focusRequester(first) else Modifier,
+                    onLongClick = {
+                        lastDownloadId = d.id
+                        menu = d
+                    },
+                    onCancelOrDelete = if (adaptive.showTouchControls) {
+                        { viewModel.delete(d.id) }
+                    } else {
+                        null
+                    },
+                    modifier = rowMod,
                 )
             }
         }
@@ -198,29 +323,34 @@ fun DownloadsScreen(
 
     menu?.let { d ->
         val actions = buildList {
-            add(ActionMenuItem(localizedStringResource(StringsR.string.downloads_cancel), LineIcons.Close) { menu = null })
             if (d.isDone) {
                 add(ActionMenuItem(localizedStringResource(StringsR.string.downloads_play), AppIcons.Play) {
                     menu = null
                     if (viewModel.play(d)) onPlay()
                 })
-            }
-            if (d.isActive) {
-                add(ActionMenuItem(localizedStringResource(StringsR.string.downloads_pause), AppIcons.Pause) {
-                    viewModel.pause(d.id)
+                add(ActionMenuItem(localizedStringResource(StringsR.string.downloads_clear_cache), LineIcons.Delete) {
+                    viewModel.delete(d.id)
+                    menu = null
+                })
+            } else {
+                if (d.isActive) {
+                    add(ActionMenuItem(localizedStringResource(StringsR.string.downloads_pause), AppIcons.Pause) {
+                        viewModel.pause(d.id)
+                        menu = null
+                    })
+                }
+                if (d.status == DownloadStatus.PAUSED || d.status == DownloadStatus.FAILED) {
+                    add(ActionMenuItem(localizedStringResource(StringsR.string.downloads_resume), LineIcons.Download) {
+                        viewModel.resume(d.id)
+                        menu = null
+                    })
+                }
+                add(ActionMenuItem(localizedStringResource(StringsR.string.downloads_cancel_task), LineIcons.Delete) {
+                    viewModel.delete(d.id)
                     menu = null
                 })
             }
-            if (d.status == DownloadStatus.PAUSED || d.status == DownloadStatus.FAILED) {
-                add(ActionMenuItem(localizedStringResource(StringsR.string.downloads_resume), LineIcons.Download) {
-                    viewModel.resume(d.id)
-                    menu = null
-                })
-            }
-            add(ActionMenuItem(localizedStringResource(StringsR.string.downloads_delete), LineIcons.Delete) {
-                viewModel.delete(d.id)
-                menu = null
-            })
+            add(ActionMenuItem(localizedStringResource(StringsR.string.downloads_close_menu), LineIcons.Close) { menu = null })
         }
         ActionMenuDialog(
             title = listOfNotNull(d.title, d.episodeLabel).joinToString(" · "),
@@ -232,7 +362,13 @@ fun DownloadsScreen(
 }
 
 @Composable
-private fun DownloadRow(download: Download, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun DownloadRow(
+    download: Download,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onCancelOrDelete: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
     var focused by remember { mutableStateOf(false) }
     val fg = if (focused) Color.Black else Color.White
     val sub = if (focused) Color.Black.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.6f)
@@ -310,9 +446,36 @@ private fun DownloadRow(download: Download, onClick: () -> Unit, onLongClick: ()
         }
         if (download.isDone) {
             Spacer(Modifier.width(12.dp))
-            androidx.compose.material3.Icon(AppIcons.Play, contentDescription = null, tint = fg, modifier = Modifier.size(28.dp))
+            Icon(AppIcons.Play, contentDescription = null, tint = fg, modifier = Modifier.size(26.dp))
+        }
+        if (onCancelOrDelete != null) {
+            Spacer(Modifier.width(8.dp))
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (focused) Color.Black.copy(alpha = 0.1f) else Color.White.copy(alpha = 0.1f))
+                    .tvClickable(onClick = onCancelOrDelete),
+            ) {
+                Icon(
+                    imageVector = if (download.isDone) LineIcons.Delete else LineIcons.Close,
+                    contentDescription = localizedStringResource(
+                        if (download.isDone) StringsR.string.downloads_delete else StringsR.string.downloads_cancel_task,
+                    ),
+                    tint = if (focused) Color.Black else Color.White.copy(alpha = 0.85f),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
         }
     }
 }
 
-private fun gb(bytes: Long): String = String.format(Locale.getDefault(), "%.1f GB", bytes / 1_073_741_824.0)
+private fun gb(bytes: Long): String {
+    val mb = bytes / (1024.0 * 1024.0)
+    return if (mb >= 1024.0) {
+        String.format(Locale.getDefault(), "%.1f GB", mb / 1024.0)
+    } else {
+        String.format(Locale.getDefault(), "%.0f MB", mb.coerceAtLeast(1.0))
+    }
+}

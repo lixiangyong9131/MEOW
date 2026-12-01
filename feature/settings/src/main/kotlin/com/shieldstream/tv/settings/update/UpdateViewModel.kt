@@ -26,21 +26,58 @@ class UpdateViewModel @Inject constructor(
     private val updates: UpdateRepository,
 ) : ViewModel() {
 
+    val currentVersion: String = updates.currentVersion
+
     val state: StateFlow<UpdateState> = updates.state
 
-    val prompt: StateFlow<UpdatePromptUiState> = combine(updates.state, updates.promptDismissed) { s, dismissed ->
+    val prompt: StateFlow<UpdatePromptUiState> = combine(
+        updates.state,
+        updates.promptDismissed,
+        updates.showCheckResultPrompt,
+    ) { s, dismissed, showStatus ->
         val relevant = when (s) {
-            is UpdateState.Available, is UpdateState.Downloading,
-            is UpdateState.NeedsPermission, is UpdateState.Installing -> true
-            is UpdateState.Failed -> s.update != null
+            is UpdateState.Available,
+            is UpdateState.Downloading,
+            is UpdateState.ReadyToInstall,
+            is UpdateState.NeedsPermission,
+            is UpdateState.Installing -> true
+            is UpdateState.Failed -> s.update != null || showStatus
+            UpdateState.Checking,
+            is UpdateState.UpToDate -> showStatus
             else -> false
         }
         if (relevant && !dismissed) UpdatePromptUiState.Visible(s) else UpdatePromptUiState.Hidden
     }.stateIn(viewModelScope, SharingStarted.Eagerly, UpdatePromptUiState.Hidden)
 
+    fun onUpdatePageEntered() {
+        when (updates.state.value) {
+            is UpdateState.ReadyToInstall,
+            is UpdateState.NeedsPermission -> updates.openPrompt()
+            is UpdateState.Idle -> updates.checkIfIdle()
+            else -> Unit
+        }
+    }
+
+    fun onUpdateCardClicked() {
+        when (val s = updates.state.value) {
+            is UpdateState.Available,
+            is UpdateState.Downloading,
+            is UpdateState.ReadyToInstall,
+            is UpdateState.NeedsPermission,
+            is UpdateState.Installing -> updates.openPrompt()
+            is UpdateState.Failed -> if (s.update != null) updates.openPrompt() else updates.check(manual = true)
+            else -> updates.check(manual = true)
+        }
+    }
+
     fun checkNow() = updates.check(manual = true)
 
     fun update() = updates.downloadAndInstall()
+
+    fun retryFailed() {
+        val s = updates.state.value as? UpdateState.Failed
+        if (s?.update != null) updates.downloadAndInstall() else updates.check(manual = true)
+    }
 
     fun later() = updates.dismissPrompt()
 

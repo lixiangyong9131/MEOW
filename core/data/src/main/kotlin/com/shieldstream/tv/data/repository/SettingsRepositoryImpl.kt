@@ -208,12 +208,40 @@ class SettingsRepositoryImpl @Inject constructor(
         prefs.edit().putBoolean(KEY_TRACKS_PANEL_CARD, enabled).apply()
         tracksPanelCardFlow.value = enabled
     }
-    private val searchQwertyFlow = MutableStateFlow(prefs.getBoolean(KEY_SEARCH_QWERTY, false))
-    override val searchQwerty: Flow<Boolean> = searchQwertyFlow
+    private val historyJson = Json { ignoreUnknownKeys = true }
+    private val searchHistoryFlow = MutableStateFlow(loadSearchHistory())
+    override val searchHistory: Flow<List<String>> = searchHistoryFlow
 
-    override suspend fun setSearchQwerty(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_SEARCH_QWERTY, enabled).apply()
-        searchQwertyFlow.value = enabled
+    private fun loadSearchHistory(): List<String> {
+        val raw = prefs.getString(KEY_SEARCH_HISTORY, null)?.takeIf { it.isNotBlank() } ?: return emptyList()
+        return runCatching { historyJson.decodeFromString<List<String>>(raw) }
+            .getOrDefault(emptyList())
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .take(MAX_SEARCH_HISTORY)
+    }
+
+    private fun saveSearchHistory(entries: List<String>) {
+        val clean = entries.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(MAX_SEARCH_HISTORY)
+        prefs.edit().putString(KEY_SEARCH_HISTORY, historyJson.encodeToString(clean)).apply()
+        searchHistoryFlow.value = clean
+    }
+
+    override suspend fun addSearchHistory(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return
+        saveSearchHistory(listOf(trimmed) + searchHistoryFlow.value.filterNot { it.equals(trimmed, ignoreCase = true) })
+    }
+
+    override suspend fun removeSearchHistory(query: String) {
+        val trimmed = query.trim()
+        saveSearchHistory(searchHistoryFlow.value.filterNot { it.equals(trimmed, ignoreCase = true) })
+    }
+
+    override suspend fun clearSearchHistory() {
+        prefs.edit().remove(KEY_SEARCH_HISTORY).apply()
+        searchHistoryFlow.value = emptyList()
     }
     override val hiddenCategories: Flow<Set<String>> = profiles.active
         .map { it.hiddenCategories }.distinctUntilChanged()
@@ -385,7 +413,8 @@ class SettingsRepositoryImpl @Inject constructor(
         const val KEY_SOFT_BACKDROPS = "soft_backdrops"
         const val KEY_INTRO_ALWAYS = "intro_always"
         const val KEY_HIGH_RES_BACKDROPS = "high_res_backdrops"
-        const val KEY_SEARCH_QWERTY = "search_qwerty"
+        const val KEY_SEARCH_HISTORY = "search_history_json"
+        const val MAX_SEARCH_HISTORY = 10
         const val KEY_AUTO_NEXT = "auto_next_episode"
         const val KEY_SWITCH_PICKED_SOURCE = "switch_from_picked_source"
         const val KEY_SMART_AD_FILTER = "smart_ad_filter"

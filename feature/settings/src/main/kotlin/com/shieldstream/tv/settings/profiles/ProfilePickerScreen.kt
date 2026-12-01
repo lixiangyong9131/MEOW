@@ -11,13 +11,21 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -51,6 +59,7 @@ import com.shieldstream.tv.ui.component.ProfileAvatar
 import com.shieldstream.tv.ui.component.TvButton
 import com.shieldstream.tv.ui.component.onBackKey
 import com.shieldstream.tv.ui.component.tvClickable
+import com.shieldstream.tv.ui.theme.LocalAdaptiveLayout
 import kotlinx.coroutines.delay
 
 internal val ProfileBackground = Brush.verticalGradient(listOf(Color(0xFF14151F), Color.Black))
@@ -96,6 +105,8 @@ fun ProfilePickerScreen(
         }
     }
 
+    val adaptive = LocalAdaptiveLayout.current
+    val statusTop = if (adaptive.isTv) 0.dp else WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     Box(
         Modifier
             .fillMaxSize()
@@ -104,25 +115,35 @@ fun ProfilePickerScreen(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.align(Alignment.TopStart).padding(start = 48.dp, top = 32.dp),
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(start = adaptive.screenEdge, top = (if (adaptive.isPhone) 16.dp else 32.dp) + statusTop),
         ) {
             Image(painterResource(R.drawable.bambi_logo), contentDescription = "Bambi", modifier = Modifier.size(40.dp))
             Spacer(Modifier.width(12.dp))
             Image(painterResource(R.drawable.bambi_wordmark), contentDescription = null, modifier = Modifier.height(22.dp))
         }
 
+        @OptIn(ExperimentalLayoutApi::class)
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.align(Alignment.Center),
+            modifier = Modifier
+                .align(Alignment.Center)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = adaptive.screenEdge, vertical = 72.dp + statusTop),
         ) {
             Text(
                 if (manage) localizedStringResource(StringsR.string.settings_manage_profiles) else localizedStringResource(StringsR.string.settings_who_s_watching),
                 color = Color.White,
-                fontSize = 40.sp,
+                fontSize = if (adaptive.isPhone) 28.sp else 40.sp,
                 fontWeight = FontWeight.Bold,
             )
-            Spacer(Modifier.height(44.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(26.dp), verticalAlignment = Alignment.Top) {
+            Spacer(Modifier.height(if (adaptive.isPhone) 28.dp else 44.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(if (adaptive.isPhone) 18.dp else 26.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+            ) {
                 ready.profiles.forEach { profile ->
                     ProfileTile(
                         profile = profile,
@@ -145,7 +166,7 @@ fun ProfilePickerScreen(
                 }
                 if (ready.canAdd) AddTile(onClick = { requestManagement(ManagementAction.ADD) })
             }
-            Spacer(Modifier.height(56.dp))
+            Spacer(Modifier.height(if (adaptive.isPhone) 32.dp else 56.dp))
             TvButton(
                 text = if (manage) localizedStringResource(StringsR.string.settings_done) else localizedStringResource(StringsR.string.settings_manage_profiles),
                 icon = if (manage) AppIcons.Check else AppIcons.Edit,

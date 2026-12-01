@@ -129,7 +129,7 @@ internal fun detailsBackAction(actionsOpen: Boolean, panelOpen: Boolean): Detail
 
 internal fun detailsSourcesVisible(panelOpen: Boolean, actionsOpen: Boolean): Boolean = panelOpen && !actionsOpen
 
-internal fun detailsMoreVisible(pendingPlay: Boolean): Boolean = !pendingPlay
+internal fun detailsMoreVisible(@Suppress("UNUSED_PARAMETER") pendingPlay: Boolean): Boolean = false
 
 internal fun upcomingEpisodeDate(airDate: String?, today: String): String? =
     airDate?.takeIf { it.isNotBlank() && it > today }
@@ -138,9 +138,10 @@ internal fun upcomingEpisodeDate(airDate: String?, today: String): String? =
 fun DetailsScreen(
     onBack: () -> Unit,
     onPlay: () -> Unit,
-    onOpenPerson: (Int) -> Unit = {},
+    @Suppress("UNUSED_PARAMETER") onOpenPerson: (Int) -> Unit = {},
     onOpenItem: (com.shieldstream.tv.model.CatalogItem) -> Unit = {},
     onOpenTrailer: (List<String>) -> Unit = {},
+    onOpenDownloads: () -> Unit = {},
     viewModel: DetailsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -169,7 +170,7 @@ fun DetailsScreen(
                 color = Color.White,
                 modifier = Modifier.align(Alignment.Center),
             )
-            is DetailsUiState.Content -> DetailsContent(s, viewModel, onBack, onOpenPerson, onOpenItem, onOpenTrailer)
+            is DetailsUiState.Content -> DetailsContent(s, viewModel, onBack, onOpenItem, onOpenTrailer, onOpenDownloads)
         }
     }
 }
@@ -179,9 +180,9 @@ private fun DetailsContent(
     state: DetailsUiState.Content,
     viewModel: DetailsViewModel,
     onBack: () -> Unit,
-    onOpenPerson: (Int) -> Unit,
     onOpenItem: (com.shieldstream.tv.model.CatalogItem) -> Unit,
     onOpenTrailer: (List<String>) -> Unit,
+    onOpenDownloads: () -> Unit,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val downloadList by viewModel.downloadList.collectAsStateWithLifecycle()
@@ -203,19 +204,25 @@ private fun DetailsContent(
         }
     }
     var actionsOpen by remember { mutableStateOf(false) }
+    var openDownloadsDirectly by remember { mutableStateOf(false) }
+    var cacheMenuOpen by remember { mutableStateOf(false) }
     var seriesOpen by remember { mutableStateOf(false) }
     var restoreFocusToSeries by remember { mutableStateOf(false) }
     var skipDialogOpen by remember { mutableStateOf(false) }
     var ratingTarget by remember { mutableStateOf<TraktRatingTarget?>(null) }
     var episodeMenu by remember { mutableStateOf<Episode?>(null) }
-    BackHandler(enabled = skipDialogOpen || actionsOpen || seriesOpen || episodeMenu != null || !panelOpen) {
+    BackHandler(enabled = skipDialogOpen || actionsOpen || cacheMenuOpen || seriesOpen || episodeMenu != null || !panelOpen) {
         when {
             skipDialogOpen -> skipDialogOpen = false
+            cacheMenuOpen -> cacheMenuOpen = false
             ratingTarget != null -> ratingTarget = null
             episodeMenu != null -> episodeMenu = null
             seriesOpen -> seriesOpen = false
             else -> when (detailsBackAction(actionsOpen, panelOpen)) {
-                DetailsBackAction.DISMISS_ACTIONS -> actionsOpen = false
+                DetailsBackAction.DISMISS_ACTIONS -> {
+                    actionsOpen = false
+                    openDownloadsDirectly = false
+                }
                 DetailsBackAction.DISMISS_SOURCES -> panelOpen = false
                 DetailsBackAction.EXIT_DETAILS -> onBack()
             }
@@ -224,6 +231,8 @@ private fun DetailsContent(
 
     val playRequester = remember { FocusRequester() }
     val seriesRequester = remember { FocusRequester() }
+    val episodeRequester = remember { FocusRequester() }
+    var restoreEpisodeKey by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     val adaptive = LocalAdaptiveLayout.current
     val inset = if (adaptive.isTv) 56.dp else adaptive.screenEdge
     val statusTop = if (adaptive.isTv) 0.dp else WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -236,17 +245,71 @@ private fun DetailsContent(
     LaunchedEffect(panelOpen, actionsOpen, seriesOpen, episodeMenu, skipDialogOpen) {
         if (adaptive.isTv && !panelOpen && !actionsOpen && !seriesOpen && episodeMenu == null && !skipDialogOpen) {
             withFrameNanos { }
-            if (restoreFocusToSeries) {
-                restoreFocusToSeries = false
-                runCatching { seriesRequester.requestFocus() }
-                    .onFailure { runCatching { playRequester.requestFocus() } }
-            } else {
-                runCatching { playRequester.requestFocus() }
+            when {
+                restoreEpisodeKey != null -> {
+                    val restored = runCatching { episodeRequester.requestFocus() }.getOrDefault(false)
+                    restoreEpisodeKey = null
+                    if (!restored) runCatching { playRequester.requestFocus() }
+                }
+                restoreFocusToSeries -> {
+                    restoreFocusToSeries = false
+                    runCatching { seriesRequester.requestFocus() }
+                        .onFailure { runCatching { playRequester.requestFocus() } }
+                }
+                else -> runCatching { playRequester.requestFocus() }
             }
         }
     }
 
     val item = state.details.item
+    val itemDownloads = remember(downloadList, item.id, item.type) {
+        downloadList.filter { it.itemId == item.id && it.type == item.type }
+    }
+    val itemDownloadsById = remember(itemDownloads) { itemDownloads.associateBy { it.id } }
+    val currentDownloadKey = if (state.isSeries) {
+        state.selectedEpisode?.let { WatchProgress.episodeKey(item.id, it.season, it.number) }
+    } else {
+        WatchProgress.movieKey(item.id)
+    }
+    val currentDownload = currentDownloadKey?.let { itemDownloadsById[it] }
+    val showCachedCount = remember(itemDownloads) { itemDownloads.count { it.isDone } }
+    val isLocallyCached = currentDownload?.isDone == true
+    val cacheLabel = if (adaptive.isTv) {
+        null
+    } else {
+        when {
+            currentDownload?.isActive == true ->
+                localizedStringResource(StringsR.string.downloads_caching_percent, (currentDownload.progress * 100).toInt())
+            currentDownload?.isDone == true ->
+                if (state.isSeries && showCachedCount > 1) {
+                    localizedStringResource(StringsR.string.downloads_cached_count, showCachedCount)
+                } else {
+                    localizedStringResource(StringsR.string.downloads_cached)
+                }
+            currentDownload?.status == com.shieldstream.tv.model.DownloadStatus.PAUSED ->
+                localizedStringResource(StringsR.string.downloads_paused)
+            state.isSeries && showCachedCount > 0 ->
+                localizedStringResource(StringsR.string.downloads_cached_count, showCachedCount)
+            else -> localizedStringResource(StringsR.string.downloads_offline_cache)
+        }
+    }
+    val cacheIcon = when {
+        currentDownload?.isActive == true -> AppIcons.Pause
+        currentDownload?.isDone == true -> AppIcons.Check
+        else -> LineIcons.Download
+    }
+    val handleCacheClick: (() -> Unit)? = if (adaptive.isTv) {
+        null
+    } else {
+        {
+            if (!state.isSeries && (currentDownload == null || currentDownload.status == com.shieldstream.tv.model.DownloadStatus.FAILED)) {
+                viewModel.download()
+            } else {
+                cacheMenuOpen = true
+            }
+        }
+    }
+    val interactive = !panelOpen && !actionsOpen && !cacheMenuOpen && !seriesOpen && episodeMenu == null
 
     Box(Modifier.fillMaxSize().onBackKey(enabled = panelOpen && !actionsOpen && !seriesOpen) { panelOpen = false }) {
         val artworkUrl = item.posterUrl ?: item.backdropUrl
@@ -314,7 +377,11 @@ private fun DetailsContent(
                         details = state.details,
                         state = state,
                         skipConfig = skipConfig,
-                        interactive = !panelOpen && !actionsOpen && !seriesOpen && episodeMenu == null,
+                        interactive = interactive,
+                        isLocallyCached = isLocallyCached,
+                        cacheLabel = cacheLabel,
+                        cacheIcon = cacheIcon,
+                        onCacheClick = handleCacheClick,
                         playRequester = playRequester,
                         seriesRequester = seriesRequester,
                         onPlay = { viewModel.play() },
@@ -322,7 +389,6 @@ private fun DetailsContent(
                         onPlayFromStart = { viewModel.play(fromStart = true) },
                         onToggleMyList = { viewModel.toggleMyList() },
                         onOpenActions = { actionsOpen = true },
-                        onOpenPerson = onOpenPerson,
                         onOpenSeriesWorks = if (state.isSeries && state.hasMultiSeasonSeries) {
                             {
                                 restoreFocusToSeries = true
@@ -356,7 +422,11 @@ private fun DetailsContent(
                         details = state.details,
                         state = state,
                         skipConfig = skipConfig,
-                        interactive = !panelOpen && !actionsOpen && !seriesOpen && episodeMenu == null,
+                        interactive = interactive,
+                        isLocallyCached = isLocallyCached,
+                        cacheLabel = cacheLabel,
+                        cacheIcon = cacheIcon,
+                        onCacheClick = handleCacheClick,
                         playRequester = playRequester,
                         seriesRequester = seriesRequester,
                         onPlay = { viewModel.play() },
@@ -364,7 +434,6 @@ private fun DetailsContent(
                         onPlayFromStart = { viewModel.play(fromStart = true) },
                         onToggleMyList = { viewModel.toggleMyList() },
                         onOpenActions = { actionsOpen = true },
-                        onOpenPerson = onOpenPerson,
                         onOpenSeriesWorks = if (state.isSeries && state.hasMultiSeasonSeries) {
                             {
                                 restoreFocusToSeries = true
@@ -393,15 +462,20 @@ private fun DetailsContent(
                 Spacer(Modifier.height(28.dp))
                 SeasonsAndEpisodes(
                     state = state,
-                    interactive = !panelOpen && !actionsOpen && !seriesOpen && episodeMenu == null,
+                    interactive = interactive,
+                    restoreEpisodeKey = restoreEpisodeKey,
+                    episodeRequester = episodeRequester,
+                    downloads = itemDownloadsById,
                     onSeason = { viewModel.selectSeason(it) },
                     onEpisode = { viewModel.playEpisode(it) },
-                    onEpisodeLongPress = { episodeMenu = it },
+                    onEpisodeLongPress = { ep ->
+                        restoreEpisodeKey = ep.season to ep.number
+                        episodeMenu = ep
+                    },
                     onEpisodeFocused = { focusedEpisode = it },
                 )
             }
 
-            val interactive = !panelOpen && !actionsOpen && !seriesOpen && episodeMenu == null
             state.collection?.let { saga ->
                 Spacer(Modifier.height(28.dp))
                 SectionTitle(localizedStringResource(StringsR.string.details_collection, saga.name))
@@ -414,7 +488,7 @@ private fun DetailsContent(
         }
         }
 
-        if (adaptive.showTouchControls && !panelOpen && !actionsOpen && !seriesOpen && episodeMenu == null) {
+        if (adaptive.showTouchControls && !panelOpen && !actionsOpen && !cacheMenuOpen && !seriesOpen && episodeMenu == null) {
             TouchBackButton(
                 onClick = onBack,
                 modifier = Modifier
@@ -428,11 +502,14 @@ private fun DetailsContent(
             downloadList,
             preparing = plannerProgress?.let { "${it.done + 1}/${it.total}" },
         )
-        if (indicator != null && indicator.busy && !panelOpen && !actionsOpen) {
+        if (!adaptive.isTv && indicator != null && indicator.busy && !panelOpen && !actionsOpen && !cacheMenuOpen) {
             DownloadIndicator(
                 state = indicator,
-                onClick = null,
-                modifier = Modifier.align(Alignment.TopEnd).padding(top = 24.dp, end = 32.dp).zIndex(1f),
+                onClick = onOpenDownloads,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = (if (adaptive.isPhone) 12.dp else 20.dp) + statusTop, end = inset)
+                    .zIndex(5f),
             )
         }
 
@@ -524,19 +601,86 @@ private fun DetailsContent(
                             skipDialogOpen = true
                         },
                         downloads = downloadList,
+                        allowDownloads = !adaptive.isTv,
+                        initialDownloadMenu = openDownloadsDirectly,
                         onDownload = { episodes, quality ->
                             actionsOpen = false
+                            openDownloadsDirectly = false
                             viewModel.download(episodes, quality)
                         },
                         onDownloadAction = { d ->
                             actionsOpen = false
+                            openDownloadsDirectly = false
                             when {
                                 d.isDone -> viewModel.deleteDownload(d.id)
                                 d.isActive -> viewModel.pauseDownload(d.id)
                                 else -> viewModel.resumeDownload(d.id)
                             }
                         },
-                        onDismiss = { actionsOpen = false },
+                        onDismiss = {
+                            actionsOpen = false
+                            openDownloadsDirectly = false
+                        },
+                    )
+                }
+            }
+
+            if (cacheMenuOpen && !adaptive.isTv) {
+                if (state.isSeries) {
+                    EpisodeCachePickerDialog(
+                        state = state,
+                        downloadsById = itemDownloadsById,
+                        showDownloadCount = itemDownloads.size,
+                        onSelectSeason = { season -> viewModel.selectSeason(season) },
+                        onStartCache = { episodes, quality ->
+                            cacheMenuOpen = false
+                            viewModel.download(episodes, quality)
+                        },
+                        onOpenManager = {
+                            cacheMenuOpen = false
+                            onOpenDownloads()
+                        },
+                        onDismiss = { cacheMenuOpen = false },
+                    )
+                } else {
+                    DetailsCacheMenuDialog(
+                        state = state,
+                        currentDownload = currentDownload,
+                        showCachedCount = showCachedCount,
+                        onPlayLocal = {
+                            cacheMenuOpen = false
+                            viewModel.play()
+                        },
+                        onDownloadCurrent = {
+                            cacheMenuOpen = false
+                            viewModel.download()
+                        },
+                        onPauseCurrent = { id ->
+                            cacheMenuOpen = false
+                            viewModel.pauseDownload(id)
+                        },
+                        onResumeCurrent = { id ->
+                            cacheMenuOpen = false
+                            viewModel.resumeDownload(id)
+                        },
+                        onDeleteCurrent = { id ->
+                            cacheMenuOpen = false
+                            viewModel.deleteDownload(id)
+                        },
+                        onOpenBatchOptions = {
+                            cacheMenuOpen = false
+                            openDownloadsDirectly = true
+                            actionsOpen = true
+                        },
+                        onClearShowAll = {
+                            cacheMenuOpen = false
+                            viewModel.clearShowDownloads()
+                        },
+                        onOpenManager = {
+                            cacheMenuOpen = false
+                            onOpenDownloads()
+                        },
+                        onDismiss = { cacheMenuOpen = false },
                     )
                 }
             }
@@ -549,9 +693,22 @@ private fun DetailsContent(
                     state = state,
                     episode = episode,
                     download = episodeDownload,
+                    allowDownloads = !adaptive.isTv,
                     onDownload = {
                         episodeMenu = null
-                        if (episodeDownload?.isDone == true) viewModel.deleteDownload(episodeDownload.id) else viewModel.download(listOf(episode))
+                        when {
+                            episodeDownload?.isDone == true -> viewModel.deleteDownload(episodeDownload.id)
+                            episodeDownload?.isActive == true -> viewModel.pauseDownload(episodeDownload.id)
+                            episodeDownload != null && episodeDownload.status != com.shieldstream.tv.model.DownloadStatus.FAILED ->
+                                viewModel.resumeDownload(episodeDownload.id)
+                            else -> viewModel.download(listOf(episode))
+                        }
+                    },
+                    onCancelOrDeleteDownload = episodeDownload?.let { d ->
+                        {
+                            episodeMenu = null
+                            viewModel.deleteDownload(d.id)
+                        }
                     },
                     onPlay = {
                         episodeMenu = null
@@ -575,6 +732,23 @@ private fun DetailsContent(
                 onDismiss = { skipDialogOpen = false },
             )
         }
+        state.message?.let { msg ->
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 28.dp, start = 24.dp, end = 24.dp)
+                    .zIndex(20f)
+                    .background(Color(0xE6141416), RoundedCornerShape(50))
+                    .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(50))
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+            ) {
+                Text(
+                    text = msg,
+                    color = Color.White,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                )
+            }
+        }
     }
 
     state.message?.let { msg ->
@@ -592,13 +766,16 @@ private fun InfoBlock(
     state: DetailsUiState.Content,
     skipConfig: com.shieldstream.tv.domain.ManualSkipRepository.Config,
     interactive: Boolean,
+    isLocallyCached: Boolean = false,
+    cacheLabel: String? = null,
+    cacheIcon: androidx.compose.ui.graphics.vector.ImageVector = LineIcons.Download,
+    onCacheClick: (() -> Unit)? = null,
     playRequester: FocusRequester,
     seriesRequester: FocusRequester,
     onPlay: () -> Unit,
     @Suppress("UNUSED_PARAMETER") onPlayFromStart: () -> Unit,
     onToggleMyList: () -> Unit,
-    onOpenActions: () -> Unit,
-    onOpenPerson: (Int) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onOpenActions: () -> Unit,
     onOpenSeriesWorks: (() -> Unit)?,
     onTrailer: (() -> Unit)?,
     onPlaySource: (com.shieldstream.tv.model.StreamSource) -> Unit,
@@ -687,23 +864,29 @@ private fun InfoBlock(
                 )
             } else {
                 if (details.directors.isNotEmpty()) {
-                    Spacer(Modifier.height(6.dp))
-                    CreditsPeopleRow(
-                        label = localizedStringResource(
-                            if (item.type == com.shieldstream.tv.model.MediaType.TV) StringsR.string.details_crew_creator else StringsR.string.details_crew_director,
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = localizedStringResource(
+                            if (item.type == com.shieldstream.tv.model.MediaType.TV) StringsR.string.details_created_by else StringsR.string.details_directed_by,
+                            details.directors.take(2).joinToString(", ") { it.name },
                         ),
-                        people = details.directors.take(2),
-                        interactive = interactive,
-                        onOpenPerson = onOpenPerson,
+                        color = Grey,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = if (adaptive.useBottomNav) 2 else 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 if (details.cast.isNotEmpty()) {
-                    Spacer(Modifier.height(6.dp))
-                    CreditsPeopleRow(
-                        label = localizedStringResource(StringsR.string.person_dept_acting),
-                        people = details.cast.take(3),
-                        interactive = interactive,
-                        onOpenPerson = onOpenPerson,
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = localizedStringResource(
+                            StringsR.string.details_starring,
+                            details.cast.take(3).joinToString(", ") { it.name },
+                        ),
+                        color = Grey,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = if (adaptive.useBottomNav) 2 else 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -782,12 +965,16 @@ private fun InfoBlock(
         val episodeCode = state.selectedEpisode?.takeIf { state.isSeries }?.let { " ${it.localizedCode()}" }.orEmpty()
         val playLabel = when {
             state.pendingPlay -> localizedStringResource(StringsR.string.details_preparing)
+            isLocallyCached && resumable -> localizedStringResource(StringsR.string.details_resume_episode, episodeCode)
+            isLocallyCached -> localizedStringResource(StringsR.string.downloads_play_offline)
             sourcesLoading -> localizedStringResource(StringsR.string.details_finding_sources)
             noSourcesTerminal -> localizedStringResource(StringsR.string.details_no_sources)
             resumable -> localizedStringResource(StringsR.string.details_resume_episode, episodeCode)
             else -> localizedStringResource(StringsR.string.details_play_episode, episodeCode)
         }
-        val showMoreButton = detailsMoreVisible(state.pendingPlay)
+        val hasCacheButton = cacheLabel != null && onCacheClick != null
+        val hasSeriesWorks = onOpenSeriesWorks != null
+        val hasTrailer = onTrailer != null
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -796,7 +983,7 @@ private fun InfoBlock(
             TvButton(
                 text = playLabel,
                 icon = AppIcons.Play,
-                loading = state.pendingPlay || sourcesLoading,
+                loading = state.pendingPlay || (sourcesLoading && !isLocallyCached),
                 emphasis = TvButtonEmphasis.Primary,
                 onClick = onPlay,
                 enabled = interactive,
@@ -804,6 +991,14 @@ private fun InfoBlock(
                     .focusRequester(playRequester)
                     .then(if (adaptive.isTv) Modifier.horizontalRowBoundary(stopLeft = true, stopRight = false) else Modifier),
             )
+            if (hasCacheButton) {
+                TvButton(
+                    text = cacheLabel!!,
+                    icon = cacheIcon,
+                    onClick = onCacheClick!!,
+                    enabled = interactive,
+                )
+            }
             TvButton(
                 text = localizedStringResource(
                     if (state.inMyList) StringsR.string.details_in_my_list else StringsR.string.details_my_list,
@@ -811,6 +1006,7 @@ private fun InfoBlock(
                 icon = if (state.inMyList) AppIcons.Check else AppIcons.Add,
                 onClick = onToggleMyList,
                 enabled = interactive,
+                modifier = if (adaptive.isTv) Modifier.horizontalRowBoundary(stopLeft = false, stopRight = !hasSeriesWorks && !hasTrailer) else Modifier,
             )
             if (onOpenSeriesWorks != null) {
                 TvButton(
@@ -818,7 +1014,9 @@ private fun InfoBlock(
                     icon = AppIcons.List,
                     onClick = onOpenSeriesWorks,
                     enabled = interactive,
-                    modifier = Modifier.focusRequester(seriesRequester),
+                    modifier = Modifier
+                        .focusRequester(seriesRequester)
+                        .then(if (adaptive.isTv) Modifier.horizontalRowBoundary(stopLeft = false, stopRight = !hasTrailer) else Modifier),
                 )
             }
             if (onTrailer != null) {
@@ -826,14 +1024,6 @@ private fun InfoBlock(
                     text = localizedStringResource(StringsR.string.details_trailer),
                     icon = AppIcons.Movie,
                     onClick = onTrailer,
-                    enabled = interactive,
-                )
-            }
-            if (showMoreButton) {
-                TvButton(
-                    text = localizedStringResource(StringsR.string.details_more),
-                    icon = LineIcons.Settings,
-                    onClick = onOpenActions,
                     enabled = interactive,
                     modifier = if (adaptive.isTv) Modifier.horizontalRowBoundary(stopLeft = false, stopRight = true) else Modifier,
                 )
@@ -850,6 +1040,7 @@ private fun InfoBlock(
                     probedSources.isNotEmpty() ->
                         localizedStringResource(StringsR.string.details_probed_sources_ready) +
                             if (!state.probingDone) localizedStringResource(StringsR.string.details_probed_sources_checking_suffix) else ""
+                    isLocallyCached -> localizedStringResource(StringsR.string.downloads_local_ready)
                     probingInFlight -> localizedStringResource(StringsR.string.details_probing_sources)
                     else -> localizedStringResource(StringsR.string.details_no_sources)
                 },
@@ -896,7 +1087,7 @@ private fun InfoBlock(
                         }
                     }
                 }
-                else -> Text(
+                !isLocallyCached -> Text(
                     text = localizedStringResource(StringsR.string.details_no_probed_sources),
                     color = Color.White.copy(alpha = 0.45f),
                     style = MaterialTheme.typography.bodySmall,
@@ -923,56 +1114,6 @@ private fun InfoBlock(
         Spacer(Modifier.height(12.dp))
         Box(Modifier.heightIn(min = 22.dp), contentAlignment = Alignment.CenterStart) {
             SourcesStatus(state)
-        }
-    }
-}
-
-@Composable
-private fun CreditsPeopleRow(
-    label: String,
-    people: List<com.shieldstream.tv.model.Person>,
-    interactive: Boolean,
-    onOpenPerson: (Int) -> Unit,
-) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            text = "$label：",
-            color = Grey,
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            people.forEachIndexed { idx, person ->
-                if (person.id > 0) {
-                    var chipFocused by remember { mutableStateOf(false) }
-                    Text(
-                        text = person.name,
-                        color = if (chipFocused) Color.Black else Color.White.copy(alpha = 0.88f),
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontWeight = if (chipFocused) FontWeight.Bold else FontWeight.Medium,
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(if (chipFocused) Color.White else Color.White.copy(alpha = 0.10f))
-                            .onFocusChanged { chipFocused = it.isFocused }
-                            .horizontalRowBoundary(stopLeft = idx == 0, stopRight = idx == people.lastIndex)
-                            .tvClickable(enabled = interactive) { onOpenPerson(person.id) }
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
-                    )
-                } else {
-                    Text(
-                        text = person.name + if (idx < people.lastIndex) "、" else "",
-                        color = Grey,
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
         }
     }
 }
@@ -1269,6 +1410,7 @@ private fun ProbeCard(
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
+    val cardWidth = if (LocalAdaptiveLayout.current.isPhone) 156.dp else 190.dp
     val scale by animateFloatAsState(if (focused) 1.03f else 1f, tween(110), label = "probeScale")
     val shape = RoundedCornerShape(10.dp)
     val dotColor = when {
@@ -1279,7 +1421,7 @@ private fun ProbeCard(
     }
     Column(
         modifier = modifier
-            .width(190.dp)
+            .width(cardWidth)
             .zIndex(if (focused) 1f else 0f)
             .onFocusChanged { focused = it.isFocused }
             .tvClickable(onClick = onClick)

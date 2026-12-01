@@ -78,11 +78,14 @@ fun AddonsScreen(
     val testStatus by viewModel.testStatus.collectAsStateWithLifecycle()
     val metadata by viewModel.metadata.collectAsStateWithLifecycle()
     var actionsFor by remember { mutableStateOf<StremioAddon?>(null) }
+    var lastAddonId by remember { mutableStateOf<String?>(null) }
     val firstRequester = remember { FocusRequester() }
+    val itemRequester = remember { FocusRequester() }
     LaunchedEffect(actionsFor, editor) {
         if (actionsFor != null || editor != null) return@LaunchedEffect
         withFrameNanos { }
-        runCatching { firstRequester.requestFocus() }
+        val restored = lastAddonId != null && runCatching { itemRequester.requestFocus() }.getOrDefault(false)
+        if (!restored) runCatching { firstRequester.requestFocus() }
     }
     Box(
         Modifier
@@ -121,12 +124,17 @@ fun AddonsScreen(
                     }
                 }
                 itemsIndexed(addons, key = { _, addon -> addon.id }) { index, addon ->
+                    var mod: Modifier = if (index == 0) Modifier.focusRequester(firstRequester) else Modifier
+                    if (addon.id == lastAddonId) mod = mod.focusRequester(itemRequester)
                     AddonCard(
                         addon = addon,
                         testStatus = testStatus[addon.id],
                         metadata = metadata[addon.id],
-                        onClick = { actionsFor = addon },
-                        modifier = if (index == 0) Modifier.focusRequester(firstRequester) else Modifier,
+                        onClick = {
+                            lastAddonId = addon.id
+                            actionsFor = addon
+                        },
+                        modifier = mod,
                     )
                 }
                 item {

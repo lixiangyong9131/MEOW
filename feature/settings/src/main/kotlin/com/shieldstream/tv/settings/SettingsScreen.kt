@@ -194,7 +194,7 @@ private fun NetflixSettingsLayout(
     onOpenRequests: () -> Unit,
     showRequests: Boolean,
     pendingRequestCount: Int,
-    onLanguage: (AppLanguage) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onLanguage: (AppLanguage) -> Unit,
     providers: Set<SourceProvider>,
     onToggleProvider: (SourceProvider) -> Unit,
     sourceExclusions: SourceExclusions,
@@ -295,15 +295,9 @@ private fun NetflixSettingsLayout(
                 }
 
                 SettingsSectionTab.PLAYBACK -> {
-                    item(key = "match_frame_rate") {
-                        Box(Modifier.focusRequester(contentFirstRequester)) {
-                            MatchContentFrameRateCard(
-                                enabled = matchContentFrameRate,
-                                onChange = onMatchContentFrameRate,
-                            )
-                        }
+                    item(key = "lightweight_ui") {
+                        Box(Modifier.focusRequester(contentFirstRequester)) { LightweightModeCard() }
                     }
-                    item(key = "lightweight_ui") { LightweightModeCard() }
                     item(key = "device_opt") {
                         DeviceOptimizationCard(
                             optimization = state.optimization,
@@ -326,19 +320,17 @@ private fun NetflixSettingsLayout(
                             onChange = onSeekMode,
                         )
                     }
-                    item(key = "smart_ad_filter") { SmartAdFilterCard() }
-                    item(key = "auto_next") { AutoNextCard() }
-                    item(key = "auto_skip_intro") { AutoSkipIntroCard() }
-                    item(key = "language") {
-                        LanguageCard(current = state.language, onApply = onLanguage)
+                    if (!adaptive.isTv) {
+                        item(key = "download_storage") {
+                            DownloadStorageCard()
+                        }
                     }
                 }
 
                 SettingsSectionTab.SYSTEM -> {
-                    item(key = "about") {
-                        Box(Modifier.focusRequester(contentFirstRequester)) { AboutCard() }
+                    item(key = "update") {
+                        UpdateCard(modifier = Modifier.focusRequester(contentFirstRequester))
                     }
-                    item(key = "update") { UpdateCard() }
                 }
             }
         }

@@ -120,4 +120,6 @@
     <string name="player_brightness_value">亮度 %1$d%%</string>
     <string name="player_volume_value">音量 %1$d%%</string>
     <string name="player_pip">画中画</string>
+    <string name="player_fullscreen">全屏</string>
+    <string name="player_exit_fullscreen">退出全屏</string>
 </resources>

@@ -135,7 +135,7 @@ internal fun FocusCard(
             )
             .onFocusChanged { focused = it.isFocused }
             .tvClickable(onClick = onClick ?: {})
-            .padding(horizontal = 22.dp, vertical = 16.dp),
+            .padding(horizontal = 18.dp, vertical = 14.dp),
     ) {
         content(focused)
     }
@@ -190,11 +190,11 @@ internal fun OnOffCard(title: String, summary: String, enabled: Boolean, onChang
 internal fun SegmentOption(text: String, selected: Boolean) {
     Text(
         text,
-        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
         color = if (selected) Color.Black else Color.White.copy(alpha = 0.68f),
         modifier = Modifier
             .background(if (selected) Color.White else Color.Transparent, RoundedCornerShape(5.dp))
-            .padding(horizontal = 14.dp, vertical = 7.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
     )
 }
 

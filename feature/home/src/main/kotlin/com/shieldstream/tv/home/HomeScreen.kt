@@ -55,6 +55,8 @@ fun UnifiedHomeScreen(
     onNewEpisodeClick: (CatalogItem, Episode) -> Unit,
     onUpNextClick: (CatalogItem, Episode) -> Unit,
     onQuickPlay: ((CatalogItem) -> Unit)? = null,
+    onPlayCached: ((CatalogItem) -> Unit)? = null,
+    onOpenCachedShow: ((CatalogItem) -> Unit)? = null,
     onBackToTop: () -> Unit,
     railRequester: FocusRequester? = null,
     contentFocusRequester: FocusRequester,
@@ -66,6 +68,11 @@ fun UnifiedHomeScreen(
     onScrollToSectionConsumed: () -> Unit,
     viewModel: HomeViewModel = hiltViewModel(key = "home_unified"),
 ) {
+    val adaptive = LocalAdaptiveLayout.current
+    remember(adaptive.isTv) {
+        viewModel.setIncludeCached(!adaptive.isTv)
+        true
+    }
     LaunchedEffect(Unit) { viewModel.loadUnified() }
     val state by viewModel.unifiedState.collectAsStateWithLifecycle()
     val myListKeys by viewModel.myListKeys.collectAsStateWithLifecycle()
@@ -80,7 +87,6 @@ fun UnifiedHomeScreen(
             )
         }
         is UnifiedHomeUiState.Content -> {
-            val adaptive = LocalAdaptiveLayout.current
             Box(
                 Modifier
                     .fillMaxSize()
@@ -106,6 +112,19 @@ fun UnifiedHomeScreen(
                     },
                     onRemoveContinue = viewModel::removeFromContinue,
                     onRemoveMyList = viewModel::removeFromMyList,
+                    onRemoveCached = viewModel::clearCachedItem,
+                    onPlayCached = onPlayCached?.let { play ->
+                        { item ->
+                            viewModel.cancelBackgroundPrefetch()
+                            play(item)
+                        }
+                    },
+                    onOpenCachedShow = onOpenCachedShow?.let { open ->
+                        { item ->
+                            viewModel.cancelBackgroundPrefetch()
+                            open(item)
+                        }
+                    },
                     myListKeys = myListKeys,
                     onQuickPlay = onQuickPlay?.let { play ->
                         { item ->

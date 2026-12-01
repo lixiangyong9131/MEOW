@@ -58,6 +58,21 @@ fun MyListScreen(
     var lastCardKey by rememberSaveable { mutableStateOf<String?>(null) }
     var cardToRestore by remember { mutableStateOf<String?>(null) }
     var menuItem by remember { mutableStateOf<CatalogItem?>(null) }
+    var wasMenuOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(menuItem) {
+        if (menuItem != null) {
+            wasMenuOpen = true
+        } else if (wasMenuOpen) {
+            wasMenuOpen = false
+            if (cardToRestore == null && lastCardKey != null) {
+                withFrameNanos { }
+                repeat(4) {
+                    if (runCatching { cardRequester.requestFocus() }.isSuccess) return@LaunchedEffect
+                    delay(60)
+                }
+            }
+        }
+    }
     LaunchedEffect(state is MyListUiState.Content) {
         if (state !is MyListUiState.Content || lastCardKey == null) return@LaunchedEffect
         withFrameNanos { }
@@ -177,7 +192,10 @@ fun MyListScreen(
                         item = item,
                         onClick = { onItemClick(item) },
                         onFocused = { lastCardKey = item.key },
-                        onLongClick = { menuItem = item },
+                        onLongClick = {
+                            lastCardKey = item.key
+                            menuItem = item
+                        },
                         newEpisodeCount = s.newEpisodeCounts[item.key] ?: 0,
                         width = 140.dp,
                         modifier = if (item.key == lastCardKey) Modifier.focusRequester(cardRequester) else Modifier,

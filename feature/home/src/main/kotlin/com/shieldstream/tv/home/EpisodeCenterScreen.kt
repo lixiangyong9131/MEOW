@@ -24,7 +24,11 @@ import com.shieldstream.tv.ui.component.ActionMenuDialog
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -44,6 +48,18 @@ fun EpisodeCenterScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     // Mantener OK en una serie: descartar sus episodios nuevos o quitarla de Episodios.
     var menuFor by remember { mutableStateOf<ShowEpisodeStatus?>(null) }
+    var wasMenuOpen by remember { mutableStateOf(false) }
+    var lastCardKey by rememberSaveable { mutableStateOf<String?>(null) }
+    val cardRequester = remember { FocusRequester() }
+    LaunchedEffect(menuFor) {
+        if (menuFor != null) {
+            wasMenuOpen = true
+        } else if (wasMenuOpen) {
+            wasMenuOpen = false
+            withFrameNanos { }
+            runCatching { cardRequester.requestFocus() }
+        }
+    }
     LaunchedEffect(Unit) { viewModel.activate() }
     // Sin margen lateral en la columna: lo lleva cada texto y las filas como contentPadding, para que el
     // póster enfocado (crece al enfocarse) no quede cortado por el borde izquierdo de la fila.
@@ -80,12 +96,18 @@ fun EpisodeCenterScreen(
                                         val episode = status.availableEpisodes.first()
                                         val episodeCode = episode.localizedCode()
                                         val label = remember(episode, episodeCode) { episodeLabel(episode, episodeCode) }
+                                        val cardKey = "avail:${status.item.key}"
                                         NewEpisodeCard(
                                             item = status.item,
                                             label = label,
                                             count = status.availableEpisodes.size,
                                             onClick = { onOpenEpisode(status.item, episode) },
-                                            onLongClick = { menuFor = status },
+                                            onFocused = { lastCardKey = cardKey },
+                                            onLongClick = {
+                                                lastCardKey = cardKey
+                                                menuFor = status
+                                            },
+                                            modifier = if (cardKey == lastCardKey) Modifier.focusRequester(cardRequester) else Modifier,
                                         )
                                     }
                                 }
@@ -105,12 +127,18 @@ fun EpisodeCenterScreen(
                                         val episode = status.upcomingEpisode!!
                                         val episodeCode = episode.localizedCode()
                                         val label = remember(episode, episodeCode) { episodeLabel(episode, episodeCode) }
+                                        val cardKey = "up:${status.item.key}"
                                         NewEpisodeCard(
                                             item = status.item,
                                             label = label,
                                             count = 0,
                                             onClick = { onOpenEpisode(status.item, episode) },
-                                            onLongClick = { menuFor = status },
+                                            onFocused = { lastCardKey = cardKey },
+                                            onLongClick = {
+                                                lastCardKey = cardKey
+                                                menuFor = status
+                                            },
+                                            modifier = if (cardKey == lastCardKey) Modifier.focusRequester(cardRequester) else Modifier,
                                         )
                                     }
                                 }

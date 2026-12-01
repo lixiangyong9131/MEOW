@@ -229,7 +229,7 @@ private fun HeroInfoContent(item: CatalogItem, onClick: (() -> Unit)? = null) {
     LaunchedEffect(item.key) {
         if (firstRender) {
             firstRender = false
-        } else if (!lightweight) {
+        } else if (!adaptive.isTv && !lightweight) {
             textAlpha.snapTo(0.32f)
             textAlpha.animateTo(1f, tween(130))
         }

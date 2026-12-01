@@ -55,11 +55,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
@@ -164,6 +168,12 @@ fun PlayerScreen(
     }
     val adaptive = LocalAdaptiveLayout.current
     val showTouchControls = !isTv
+    val isPhone = remember(context, isTv) {
+        !isTv && context.resources.configuration.smallestScreenWidthDp in 1..599
+    }
+    val isPortraitPhone = isPhone && adaptive.isPortrait
+    val statusTop = if (isPortraitPhone) WindowInsets.statusBars.asPaddingValues().calculateTopPadding() else 0.dp
+    val navBottom = if (isPortraitPhone) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() else 0.dp
     var isInPipMode by remember {
         mutableStateOf(
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
@@ -175,7 +185,7 @@ fun PlayerScreen(
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             context.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
     }
-    DisposableEffect(context, isTv) {
+    DisposableEffect(context, isTv, isPhone) {
         val activity = context.findActivity()
         val compActivity = activity as? ComponentActivity
         val pipListener = Consumer<PictureInPictureModeChangedInfo> { info ->
@@ -183,12 +193,8 @@ fun PlayerScreen(
         }
         compActivity?.addOnPictureInPictureModeChangedListener(pipListener)
         val previousOrientation = activity?.requestedOrientation
-        if (!isTv && activity != null) {
+        if (!isTv && !isPhone && activity != null) {
             activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            WindowCompat.getInsetsController(activity.window, activity.window.decorView).apply {
-                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                hide(WindowInsetsCompat.Type.systemBars())
-            }
         }
         onDispose {
             compActivity?.removeOnPictureInPictureModeChangedListener(pipListener)
@@ -205,6 +211,17 @@ fun PlayerScreen(
                 WindowCompat.getInsetsController(activity.window, activity.window.decorView)
                     .show(WindowInsetsCompat.Type.systemBars())
             }
+        }
+    }
+    LaunchedEffect(context, isTv, isPhone, adaptive.isPortrait) {
+        if (isTv) return@LaunchedEffect
+        val activity = context.findActivity() ?: return@LaunchedEffect
+        val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+        if (!isPhone || !adaptive.isPortrait) {
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
         }
     }
     val sources by viewModel.sources.collectAsStateWithLifecycle()
@@ -780,6 +797,10 @@ fun PlayerScreen(
                     hasNextEpisode = hasNextEpisode,
                     showTouchControls = showTouchControls,
                     compactMode = adaptive.isPhone,
+                    portraitPhone = isPortraitPhone,
+                    statusTop = statusTop,
+                    navBottom = navBottom,
+                    isFullscreen = !adaptive.isPortrait,
                     canEnterPip = canEnterPip,
                     bottomBarRequester = bottomBarRequester,
                     onActionRowFocusChanged = { actionRowFocused = it },
@@ -788,6 +809,20 @@ fun PlayerScreen(
                         runCatching { focusRequester.requestFocus() }
                     },
                     onBack = onBack,
+                    onToggleFullscreen = if (isPhone) {
+                        {
+                            context.findActivity()?.let { act ->
+                                act.requestedOrientation = if (adaptive.isPortrait) {
+                                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                                } else {
+                                    ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
+                                }
+                            }
+                            showControls()
+                        }
+                    } else {
+                        null
+                    },
                     onLockScreen = {
                         screenLocked = true
                         controlsVisible = false
@@ -1113,8 +1148,11 @@ fun PlayerScreen(
             }
         }
 
-        val pillBottom by animateDpAsState(if (controlsVisible) 150.dp else 48.dp, label = "pillBottom")
-        val pillEnd = if (adaptive.isPhone) 24.dp else 48.dp
+        val pillBottom by animateDpAsState(
+            (if (controlsVisible) 150.dp else 48.dp) + navBottom,
+            label = "pillBottom",
+        )
+        val pillEnd = if (adaptive.isPhone) 20.dp else 48.dp
         val pillModifier = Modifier.align(Alignment.BottomEnd).padding(end = pillEnd, bottom = pillBottom)
         if (state == PlayerUiState.Playing && !isInPipMode && !screenLocked && !tracksOpen && !episodesOpen && !sourcesOpen && !skipOpen && !speedOpen) {
             (nextUp as? NextUpUiState.Showing)?.let { next ->
@@ -1290,11 +1328,16 @@ private fun ControlsOverlay(
     hasNextEpisode: Boolean = false,
     showTouchControls: Boolean = true,
     compactMode: Boolean = false,
+    portraitPhone: Boolean = false,
+    statusTop: androidx.compose.ui.unit.Dp = 0.dp,
+    navBottom: androidx.compose.ui.unit.Dp = 0.dp,
+    isFullscreen: Boolean = true,
     canEnterPip: Boolean = false,
     bottomBarRequester: FocusRequester = remember { FocusRequester() },
     onActionRowFocusChanged: (Boolean) -> Unit = {},
     onReturnFocusToPlayer: () -> Unit = {},
     onBack: () -> Unit = {},
+    onToggleFullscreen: (() -> Unit)? = null,
     onLockScreen: () -> Unit = {},
     onEnterPip: () -> Unit = {},
     onTogglePlayPause: () -> Unit = {},
@@ -1309,6 +1352,7 @@ private fun ControlsOverlay(
 ) {
     var dragMs by remember { mutableStateOf<Long?>(null) }
     val horizontalInset = when {
+        portraitPhone -> 16.dp
         compactMode -> 24.dp
         showTouchControls -> 36.dp
         else -> 48.dp
@@ -1317,7 +1361,7 @@ private fun ControlsOverlay(
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(if (compactMode) 110.dp else 150.dp)
+                .height((if (compactMode) 110.dp else 150.dp) + statusTop)
                 .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.85f), Color.Transparent))),
         )
         Row(
@@ -1327,7 +1371,7 @@ private fun ControlsOverlay(
                 .fillMaxWidth()
                 .padding(
                     start = horizontalInset,
-                    top = if (compactMode) 16.dp else if (showTouchControls) 24.dp else 28.dp,
+                    top = (if (compactMode) 16.dp else if (showTouchControls) 24.dp else 28.dp) + statusTop,
                     end = horizontalInset,
                 ),
         ) {
@@ -1473,7 +1517,7 @@ private fun ControlsOverlay(
                     start = horizontalInset,
                     end = horizontalInset,
                     top = if (compactMode) 36.dp else 60.dp,
-                    bottom = if (compactMode) 16.dp else 28.dp,
+                    bottom = (if (compactMode) 16.dp else 28.dp) + navBottom,
                 ),
         ) {
             if (!showTouchControls && !playback.isPlaying && scrubMs == null && dragMs == null) {
@@ -1512,6 +1556,8 @@ private fun ControlsOverlay(
                 scrubMs = scrubMs,
                 dragMs = dragMs,
                 thumbs = thumbs,
+                isFullscreen = isFullscreen,
+                onToggleFullscreen = onToggleFullscreen,
                 onDragPosition = { dragMs = it },
                 onSeekTo = onSeekTo,
                 onInteraction = onInteraction,
@@ -1810,6 +1856,8 @@ private fun PlayerTimelineSection(
     scrubMs: Long?,
     dragMs: Long?,
     thumbs: SeekThumbnails?,
+    isFullscreen: Boolean = true,
+    onToggleFullscreen: (() -> Unit)? = null,
     onDragPosition: (Long?) -> Unit,
     onSeekTo: (Long) -> Unit,
     onInteraction: () -> Unit,
@@ -1842,12 +1890,33 @@ private fun PlayerTimelineSection(
             )
         }
         if (playback.durationMs > 0) {
-            Spacer(Modifier.width(16.dp))
+            Spacer(Modifier.width(12.dp))
             Text(
                 text = "-" + formatTime((playback.durationMs - shownMs).coerceAtLeast(0L)),
                 color = Color.White.copy(alpha = 0.90f),
                 style = MaterialTheme.typography.titleMedium,
             )
+        }
+        if (onToggleFullscreen != null) {
+            Spacer(Modifier.width(10.dp))
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.12f))
+                    .focusProperties { canFocus = false }
+                    .clickable(interactionSource = null, indication = null, onClick = onToggleFullscreen),
+            ) {
+                Icon(
+                    imageVector = if (isFullscreen) AppIcons.FullscreenExit else AppIcons.Fullscreen,
+                    contentDescription = localizedStringResource(
+                        if (isFullscreen) StringsR.string.player_exit_fullscreen else StringsR.string.player_fullscreen,
+                    ),
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
         }
     }
 }

@@ -18,7 +18,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.InputMode
@@ -112,59 +111,53 @@ fun Modifier.onBackKey(enabled: Boolean, onBack: () -> Unit): Modifier = onKeyEv
     true
 }
 
-fun Modifier.tvClickable(enabled: Boolean = true, onClick: () -> Unit): Modifier = composed {
+@Composable
+fun Modifier.tvClickable(enabled: Boolean = true, onClick: () -> Unit): Modifier {
     if (com.shieldstream.tv.ui.theme.LocalAdaptiveLayout.current.isTv) {
-        clickable(interactionSource = null, indication = null, enabled = enabled, onClick = onClick)
-    } else {
-        val interactionSource = remember { MutableInteractionSource() }
-        val pressed by interactionSource.collectIsPressedAsState()
-        val isTouch = LocalInputModeManager.current.inputMode == InputMode.Touch
-        val pressScale by animateFloatAsState(
-            targetValue = if (pressed && isTouch && enabled) 0.96f else 1f,
-            animationSpec = spring(stiffness = Spring.StiffnessHigh),
-            label = "touchPressScale",
-        )
-        clickable(
-            interactionSource = interactionSource,
-            indication = null,
-            enabled = enabled,
-            onClick = onClick,
-        ).graphicsLayer {
-            scaleX = pressScale
-            scaleY = pressScale
-        }
+        return clickable(interactionSource = null, indication = null, enabled = enabled, onClick = onClick)
     }
+    val interactionSource = remember { MutableInteractionSource() }
+    return clickable(
+        interactionSource = interactionSource,
+        indication = null,
+        enabled = enabled,
+        onClick = onClick,
+    ).touchPressScale(interactionSource, enabled)
 }
 
 @OptIn(ExperimentalFoundationApi::class)
-fun Modifier.tvClickable(onLongClick: (() -> Unit)?, onClick: () -> Unit): Modifier =
-    if (onLongClick == null) {
-        tvClickable(onClick = onClick)
-    } else {
-        composed {
-            if (com.shieldstream.tv.ui.theme.LocalAdaptiveLayout.current.isTv) {
-                combinedClickable(interactionSource = null, indication = null, onLongClick = onLongClick, onClick = onClick)
-            } else {
-                val interactionSource = remember { MutableInteractionSource() }
-                val pressed by interactionSource.collectIsPressedAsState()
-                val isTouch = LocalInputModeManager.current.inputMode == InputMode.Touch
-                val pressScale by animateFloatAsState(
-                    targetValue = if (pressed && isTouch) 0.96f else 1f,
-                    animationSpec = spring(stiffness = Spring.StiffnessHigh),
-                    label = "touchCombinedPressScale",
-                )
-                combinedClickable(
-                    interactionSource = interactionSource,
-                    indication = null,
-                    onLongClick = onLongClick,
-                    onClick = onClick,
-                ).graphicsLayer {
-                    scaleX = pressScale
-                    scaleY = pressScale
-                }
-            }
-        }
+@Composable
+fun Modifier.tvClickable(onLongClick: (() -> Unit)?, onClick: () -> Unit): Modifier {
+    if (onLongClick == null) return tvClickable(onClick = onClick)
+    if (com.shieldstream.tv.ui.theme.LocalAdaptiveLayout.current.isTv) {
+        return combinedClickable(interactionSource = null, indication = null, onLongClick = onLongClick, onClick = onClick)
     }
+    val interactionSource = remember { MutableInteractionSource() }
+    return combinedClickable(
+        interactionSource = interactionSource,
+        indication = null,
+        onLongClick = onLongClick,
+        onClick = onClick,
+    ).touchPressScale(interactionSource, enabled = true)
+}
+
+@Composable
+private fun Modifier.touchPressScale(
+    interactionSource: MutableInteractionSource,
+    enabled: Boolean,
+): Modifier {
+    val pressed by interactionSource.collectIsPressedAsState()
+    val isTouch = LocalInputModeManager.current.inputMode == InputMode.Touch
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed && isTouch && enabled) 0.96f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessHigh),
+        label = "touchPressScale",
+    )
+    return graphicsLayer {
+        scaleX = pressScale
+        scaleY = pressScale
+    }
+}
 
 /**
  * Con arriba/abajo mantenido, deja pasar como mucho una repetición cada [intervalMs] (la primera pulsación nunca se

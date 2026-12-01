@@ -404,6 +404,84 @@ class DoubanCatalogApiTest {
         assertEquals("https://img3.doubanio.com/bb1.jpg", detail.poster_path)
     }
 
+    @Test
+    fun `search deduplicates calls, propagates kids genre_ids, and isolates CMS-only IDs`() = runTest {
+        val api = mockk<DoubanApi>()
+        coEvery { api.suggest("熊出没") } returns listOf(
+            com.shieldstream.tv.network.dto.DoubanSuggestDto(
+                id = "26357307",
+                title = "熊出没",
+                img = "https://img3.doubanio.com/boonie.jpg",
+                episode = "104",
+                year = "2012",
+            ),
+        )
+        coEvery { api.rexxarSearch(any()) } returns com.shieldstream.tv.network.dto.DoubanRexxarSearchResponseDto()
+        val cms = mockk<CmsStreams> {
+            every { rememberCredits(any(), any(), any()) } returns Unit
+            coEvery { searchTitles("熊出没") } returns listOf(
+                CmsStreams.Hit(title = "熊出没", id = "10", type = "国产动漫", remarks = "全集"),
+                CmsStreams.Hit(title = "熊出没奇幻短剧", id = "11", type = "短剧", remarks = "更新至10集", posterUrl = "https://cms.test/short.jpg"),
+            )
+            coEvery { getDescription("熊出没奇幻短剧", any()) } returns "CMS短剧简介"
+            coEvery { getEpisodes("熊出没奇幻短剧", any()) } returns listOf(
+                CmsStreams.EpisodeInfo(1, "第1集", "https://cms.test/1.m3u8"),
+            )
+        }
+        val prefsEditor = mockk<SharedPreferences.Editor>(relaxed = true) {
+            every { putString(any(), any()) } returns this
+        }
+        val prefs = mockk<SharedPreferences>(relaxed = true) {
+            every { getString(any(), any()) } returns null
+            every { edit() } returns prefsEditor
+        }
+        val context = mockk<Context> {
+            every { getSharedPreferences(any(), any()) } returns prefs
+        }
+        val catalogApi = DoubanCatalogApi(api, cms, context)
+
+        val first = catalogApi.search("douban", "熊出没")
+        val second = catalogApi.search("douban", "熊出没")
+        assertEquals(first, second)
+        coVerify(exactly = 1) { api.suggest("熊出没") }
+        coVerify(exactly = 1) { cms.searchTitles("熊出没") }
+
+        val animeHit = first.results.first { (it.name ?: it.title) == "熊出没" }
+        assertTrue(16 in animeHit.genre_ids)
+
+        val cmsOnlyHit = first.results.first { (it.name ?: it.title) == "熊出没奇幻短剧" }
+        assertTrue("Expected negative virtual ID for CMS-only hit", cmsOnlyHit.id < 0)
+        assertEquals("https://cms.test/short.jpg", cmsOnlyHit.poster_path)
+
+        val cmsDetails = catalogApi.tvDetails(cmsOnlyHit.id, "douban", append = "images,aggregate_credits")
+        assertEquals("熊出没奇幻短剧", cmsDetails.name)
+        assertEquals("CMS短剧简介", cmsDetails.overview)
+        assertEquals(1, cmsDetails.seasons.single().episode_count)
+        assertEquals(1, catalogApi.tvSeason(cmsOnlyHit.id, 1, "douban").episodes.size)
+        coVerify(exactly = 0) { api.abstract(any()) }
+        coVerify(exactly = 0) { api.rexxarSubject(any()) }
+    }
+
+    @Test
+    fun `untagged top rated and latest sorts fall back to matching Douban charts`() = runTest {
+        val api = mockk<DoubanApi>()
+        coEvery { api.rexxarRecommend(any()) } returns DoubanRexxarRecommendResponseDto()
+        coEvery { api.rexxarCollection(any()) } returns DoubanRexxarCollectionResponseDto()
+        coEvery { api.subjects(type = "movie", tag = "豆瓣高分", pageStart = 0) } returns DoubanSubjectsDto(
+            subjects = listOf(DoubanSubjectDto(id = "901", title = "Top Rated Fallback", cover = "https://img3.doubanio.com/top.jpg")),
+        )
+        coEvery { api.subjects(type = "movie", tag = "最新", pageStart = 0) } returns DoubanSubjectsDto(
+            subjects = listOf(DoubanSubjectDto(id = "902", title = "Latest Fallback", cover = "https://img3.doubanio.com/new.jpg")),
+        )
+        val catalogApi = newCatalogApi(api)
+
+        val topRated = catalogApi.discoverMovieQuery("douban", mapOf("douban_tags" to "", "sort_by" to "vote_average.desc", "page" to "1")).results
+        val latest = catalogApi.discoverMovieQuery("douban", mapOf("douban_tags" to "", "sort_by" to "primary_release_date.desc", "page" to "1")).results
+
+        assertEquals(listOf("Top Rated Fallback"), topRated.map { it.title })
+        assertEquals(listOf("Latest Fallback"), latest.map { it.title })
+    }
+
     private fun newCatalogApi(api: DoubanApi): DoubanCatalogApi {
         val cms = mockk<CmsStreams>()
         every { cms.rememberCredits(any(), any(), any()) } returns Unit

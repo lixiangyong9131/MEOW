@@ -25,6 +25,7 @@ import com.shieldstream.tv.model.CatalogDetails
 import com.shieldstream.tv.model.Episode
 import com.shieldstream.tv.model.MediaType
 import com.shieldstream.tv.model.PlaybackMedia
+import com.shieldstream.tv.model.Season
 import com.shieldstream.tv.model.StreamSource
 import com.shieldstream.tv.model.WatchProgress
 import com.shieldstream.tv.strings.Texts
@@ -380,7 +381,19 @@ class DetailsViewModel @Inject constructor(
             hasMultiSeasonSeries = item.type == MediaType.TV && looksLikeMultiSeasonTitle(item.title),
         )
         viewModelScope.launch {
-            if (prefetchAutoplay) {
+            val localAutoplayStarted = if (prefetchAutoplay) {
+                val targetEp = if (item.type == MediaType.TV && request.target != null) {
+                    Episode(request.target!!.season, request.target!!.number, "", "", null, null)
+                } else {
+                    null
+                }
+                content()?.let { current ->
+                    playDownloaded(current, targetEp, fromStart = false)
+                } ?: false
+            } else {
+                false
+            }
+            if (prefetchAutoplay && !localAutoplayStarted) {
                 val target = request.target
                 if (item.type == MediaType.TV && target != null) {
                     selectSeason(
@@ -392,16 +405,16 @@ class DetailsViewModel @Inject constructor(
                 } else {
                     loadSources(episode = null)
                 }
-            } else if (item.type == MediaType.MOVIE) {
+            } else if (item.type == MediaType.MOVIE && !localAutoplayStarted) {
                 // Preload movie sources in parallel with details so clicking Play is instant.
                 loadSources(episode = null)
             }
-            val earlySeason = if (item.type == MediaType.TV && !prefetchAutoplay) {
-                earlyUnfinishedSeason(item) ?: 1
+            val earlySeason = if (item.type == MediaType.TV && (!prefetchAutoplay || localAutoplayStarted)) {
+                earlyUnfinishedSeason(item) ?: offlineSeasonsFor(item).firstOrNull()?.number ?: 1
             } else {
                 null
             }
-            val (details, prefs, earlyEpisodes) = coroutineScope {
+            val (rawDetails, prefs, earlyEpisodes) = coroutineScope {
                 val detailsJob = async { runCatching { catalogRepository.getDetails(item) }.getOrElse { CatalogDetails(item) } }
                 val episodesPrefetchJob = earlySeason?.let { season ->
                     async { runCatching { catalogRepository.getEpisodes(item, season) }.getOrNull() }
@@ -417,6 +430,7 @@ class DetailsViewModel @Inject constructor(
                     episodesPrefetchJob?.await(),
                 )
             }
+            val details = withOfflineFallbackSeasons(rawDetails)
             trace("details_ready")
             val spanishFirst = prefs[0] as Boolean
             val spanishOnly = prefs[1] as Boolean
@@ -445,7 +459,7 @@ class DetailsViewModel @Inject constructor(
             if (details.item.type == MediaType.TV) {
                 loadSeriesWorks(force = false)
             }
-            if (prefetchAutoplay) {
+            if (prefetchAutoplay && !localAutoplayStarted) {
                 if (item.type == MediaType.MOVIE) {
                     when (content()?.sources) {
                         is SourcesState.Error -> updateContent { it.copy(pendingPlay = false) }
@@ -460,14 +474,16 @@ class DetailsViewModel @Inject constructor(
                 }
                 return@launch
             }
-            val playImmediately = request.playImmediately
+            val playImmediately = if (localAutoplayStarted) false else request.playImmediately
             if (details.item.type == MediaType.TV) {
                 val requested = request.target?.let { it.season to it.number }
                 val (season, episode) = requested
                     ?: continueTarget(details)
                     ?: (details.seasons.firstOrNull()?.number to null)
                 if (season != null) {
+                    val offlineEps = offlineEpisodesFor(item, season)
                     val prefetched = earlyEpisodes?.takeIf { season == earlySeason && !playImmediately && it.isNotEmpty() }
+                        ?: offlineEps.takeIf { season == earlySeason && !playImmediately && it.isNotEmpty() }
                     if (prefetched != null) {
                         val selected = episode?.let { n -> prefetched.firstOrNull { it.number == n } }
                             ?: prefetched.firstOrNull()
@@ -555,7 +571,19 @@ class DetailsViewModel @Inject constructor(
             loadSources(Episode(season, preferredEpisode, "", "", null, null))
         }
         episodesJob = viewModelScope.launch {
-            runCatching { catalogRepository.getEpisodes(content.details.item, season) }
+            val loaded = runCatching { catalogRepository.getEpisodes(content.details.item, season) }
+            val offlineFallback = offlineEpisodesFor(content.details.item, season)
+            val resolvedResult = loaded.fold(
+                onSuccess = { eps ->
+                    if (eps.isNotEmpty()) Result.success(eps)
+                    else if (offlineFallback.isNotEmpty()) Result.success(offlineFallback)
+                    else Result.success(emptyList())
+                },
+                onFailure = { e ->
+                    if (offlineFallback.isNotEmpty()) Result.success(offlineFallback) else Result.failure(e)
+                },
+            )
+            resolvedResult
                 .onSuccess { eps ->
                     trace("episodes_ready")
                     var episodeToPlay: Episode? = null
@@ -635,13 +663,13 @@ class DetailsViewModel @Inject constructor(
         stopProbingForPlayback()
         val c = content() ?: return
         pendingFromStart = fromStart
-        if (tryPlayCached(c, fromStart)) return
         if (c.isSeries) {
             val ep = c.selectedEpisode ?: return
             playEpisode(ep, fromStart)
             return
         }
         if (playDownloaded(c, episode = null, fromStart = fromStart)) return
+        if (tryPlayCached(c, fromStart)) return
         when (val s = c.sources) {
             is SourcesState.Ready -> if (c.eligibleSources(s.sources).isEmpty() && s.pending.isNotEmpty()) {
                 pendingFromStart = fromStart
@@ -661,11 +689,11 @@ class DetailsViewModel @Inject constructor(
         stopProbingForPlayback()
         val c = content() ?: return
         pendingFromStart = fromStart
-        if (tryPlayCached(c.copy(selectedEpisode = episode), fromStart)) return
         if (playDownloaded(c.copy(selectedEpisode = episode), episode, fromStart)) {
             updateContent { it.copy(selectedEpisode = episode) }
             return
         }
+        if (tryPlayCached(c.copy(selectedEpisode = episode), fromStart)) return
         val sameEpisode = c.selectedEpisode == episode
         val ready = c.sources as? SourcesState.Ready
         if (sameEpisode && ready != null) {
@@ -1007,15 +1035,72 @@ class DetailsViewModel @Inject constructor(
         val c = content() ?: return
         if (c.isSeries && episodes.isEmpty()) return
         message(StringsR.string.downloads_preparing)
-        planner.plan(c.details.item, c.details.originalTitle, episodes, quality)
+        val usePreloaded = episodes.size <= 1 && (!c.isSeries || episodes.singleOrNull() == c.selectedEpisode)
+        val preloaded = if (usePreloaded) (c.sources as? SourcesState.Ready)?.sources.orEmpty() else emptyList()
+        val probedOk = if (usePreloaded) c.sourceProbes.filterValues { it.ok }.keys else emptySet()
+        planner.plan(c.details.item, c.details.originalTitle, episodes, quality, preloaded, probedOk)
     }
 
     fun pauseDownload(id: String) = downloads.pause(id)
     fun resumeDownload(id: String) = downloads.resume(id)
     fun deleteDownload(id: String) {
+        planner.cancel(id)
         downloads.delete(id)
         message(StringsR.string.downloads_deleted)
     }
+
+    fun clearShowDownloads() {
+        val item = content()?.details?.item ?: return
+        planner.cancelItem(item.id)
+        val targets = downloads.downloads.value.filter { it.itemId == item.id && it.type == item.type }
+        if (targets.isEmpty()) return
+        targets.forEach { downloads.delete(it.id) }
+        message(StringsR.string.downloads_deleted)
+    }
+
+    private fun withOfflineFallbackSeasons(details: CatalogDetails): CatalogDetails {
+        if (details.item.type != MediaType.TV || details.seasons.isNotEmpty()) return details
+        val fallback = offlineSeasonsFor(details.item)
+        return if (fallback.isEmpty()) details else details.copy(seasons = fallback)
+    }
+
+    private fun offlineSeasonsFor(item: com.shieldstream.tv.model.CatalogItem): List<Season> =
+        downloads.downloads.value
+            .filter { it.itemId == item.id && it.type == MediaType.TV && downloads.localFileFor(it.id) != null }
+            .groupBy { it.season ?: 1 }
+            .toSortedMap()
+            .map { (seasonNum, list) ->
+                Season(
+                    number = seasonNum,
+                    name = texts.get(StringsR.string.details_season_number, seasonNum),
+                    episodeCount = list.size,
+                )
+            }
+
+    private fun offlineEpisodesFor(item: com.shieldstream.tv.model.CatalogItem, season: Int): List<Episode> =
+        downloads.downloads.value
+            .filter {
+                it.itemId == item.id &&
+                    it.type == MediaType.TV &&
+                    (it.season ?: 1) == season &&
+                    it.episode != null &&
+                    downloads.localFileFor(it.id) != null
+            }
+            .sortedBy { it.episode }
+            .map { d ->
+                val epNum = d.episode!!
+                val cleanTitle = d.episodeLabel?.substringAfter(" · ", "")?.takeIf { it.isNotBlank() }
+                    ?: texts.get(StringsR.string.details_more_episode, epNum.toString())
+                Episode(
+                    season = season,
+                    number = epNum,
+                    title = cleanTitle,
+                    overview = "",
+                    stillUrl = d.backdropUrl ?: d.posterUrl,
+                    runtimeMinutes = null,
+                    airDate = null,
+                )
+            }
 
     private fun message(id: Int) = updateContent { it.copy(message = texts.get(id)) }
 

@@ -120,8 +120,21 @@ internal fun SourcesPanel(
     autoPick: StreamSource? = null,
 ) {
     val firstRequester = remember { FocusRequester() }
+    val sourceRequester = remember { FocusRequester() }
     val allSources = (state.sources as? SourcesState.Ready)?.sources.orEmpty().filter { !it.isMarkedBroken(state.brokenSources) }
     var brokenCandidate by remember { mutableStateOf<StreamSource?>(null) }
+    var lastSourceId by remember { mutableStateOf<String?>(null) }
+    var wasBrokenMenuOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(brokenCandidate) {
+        if (brokenCandidate != null) {
+            wasBrokenMenuOpen = true
+        } else if (wasBrokenMenuOpen) {
+            wasBrokenMenuOpen = false
+            withFrameNanos { }
+            val restored = lastSourceId != null && runCatching { sourceRequester.requestFocus() }.getOrDefault(false)
+            if (!restored) runCatching { firstRequester.requestFocus() }
+        }
+    }
     var showAll by remember { mutableStateOf(false) }
     val sources = if (showAll) allSources else state.sourceExclusions.filter(allSources)
     val order = SourceProvider.entries.map { localizedStringResource(it.sectionResource) }.distinct()
@@ -241,8 +254,13 @@ internal fun SourcesPanel(
                                         source = pick,
                                         blocked = isBlocked(pick),
                                         onClick = { onPick(pick) },
-                                        onLongClick = { brokenCandidate = pick },
-                                        modifier = Modifier.focusRequester(firstRequester),
+                                        onLongClick = {
+                                            lastSourceId = pick.id
+                                            brokenCandidate = pick
+                                        },
+                                        modifier = Modifier
+                                            .focusRequester(firstRequester)
+                                            .then(if (pick.id == lastSourceId) Modifier.focusRequester(sourceRequester) else Modifier),
                                     )
                                     Spacer(Modifier.height(10.dp))
                                 }
@@ -252,12 +270,17 @@ internal fun SourcesPanel(
                             if (name.isEmpty()) {
                                 // CMS: flat rows, no header / no expand-collapse.
                                 items(list, key = { it.id }) { source ->
+                                    var rowMod: Modifier = if (index == 0 && pick == null) Modifier.focusRequester(firstRequester) else Modifier
+                                    if (source.id == lastSourceId) rowMod = rowMod.focusRequester(sourceRequester)
                                     SourceRow(
                                         source = source,
                                         blocked = isBlocked(source),
                                         onClick = { onPick(source) },
-                                        onLongClick = { brokenCandidate = source },
-                                        modifier = if (index == 0 && pick == null) Modifier.focusRequester(firstRequester) else Modifier,
+                                        onLongClick = {
+                                            lastSourceId = source.id
+                                            brokenCandidate = source
+                                        },
+                                        modifier = rowMod,
                                     )
                                 }
                             } else {
@@ -279,7 +302,11 @@ internal fun SourcesPanel(
                                             source = source,
                                             blocked = isBlocked(source),
                                             onClick = { onPick(source) },
-                                            onLongClick = { brokenCandidate = source },
+                                            onLongClick = {
+                                                lastSourceId = source.id
+                                                brokenCandidate = source
+                                            },
+                                            modifier = if (source.id == lastSourceId) Modifier.focusRequester(sourceRequester) else Modifier,
                                         )
                                     }
                                 }

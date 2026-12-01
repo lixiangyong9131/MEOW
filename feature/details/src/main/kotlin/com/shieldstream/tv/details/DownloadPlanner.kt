@@ -22,6 +22,10 @@ import com.shieldstream.tv.strings.episodeCode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -29,12 +33,17 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -62,63 +71,117 @@ class DownloadPlanner @Inject constructor(
     val progress: StateFlow<PlannerProgress?> = _progress.asStateFlow()
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
+    private val cancelledKeys = ConcurrentHashMap.newKeySet<String>()
+
+    fun cancel(id: String) {
+        cancelledKeys.add(id)
+    }
+
+    fun cancelItem(itemId: String) {
+        val prefix = "${itemId}:"
+        cancelledKeys.add(WatchProgress.movieKey(itemId))
+        downloads.downloads.value.filter { it.itemId == itemId }.forEach { cancelledKeys.add(it.id) }
+        // Guard against movie/series keys queued during active planning.
+        cancelledKeys.add(prefix)
+    }
+
+    private fun isKeyCancelled(itemId: String, key: String): Boolean =
+        key in cancelledKeys || "${itemId}:" in cancelledKeys
 
     /** [episodes] vacío = película. */
-    fun plan(item: CatalogItem, originalTitle: String?, episodes: List<Episode>, quality: DownloadQuality) {
+    fun plan(
+        item: CatalogItem,
+        originalTitle: String?,
+        episodes: List<Episode>,
+        quality: DownloadQuality,
+        preloadedSources: List<StreamSource> = emptyList(),
+        probedOkIds: Set<String> = emptySet(),
+    ) {
+        val targets: List<Episode?> = episodes.ifEmpty { listOf(null) }
+        cancelledKeys.remove("${item.id}:")
+        targets.forEach { ep ->
+            val key = ep?.let { WatchProgress.episodeKey(item.id, it.season, it.number) } ?: WatchProgress.movieKey(item.id)
+            cancelledKeys.remove(key)
+        }
         scope.launch {
             oneBatchAtATime.withLock {
-                val targets: List<Episode?> = episodes.ifEmpty { listOf(null) }
-                var started = 0
-                var skipped = 0
+                val started = AtomicInteger(0)
+                val skipped = AtomicInteger(0)
+                val doneCount = AtomicInteger(0)
+                val noSpaceHit = AtomicBoolean(false)
                 var lastProblem: String? = null
-                targets.forEachIndexed { index, episode ->
-                    _progress.value = PlannerProgress(item.title, index, targets.size)
-                    val key = episode?.let { WatchProgress.episodeKey(item.id, it.season, it.number) } ?: WatchProgress.movieKey(item.id)
-                    val existing = downloads.find(key)
-                    if (existing != null && (existing.isDone || existing.isActive)) {
-                        skipped++
-                        return@forEachIndexed
-                    }
-                    val source = runCatching { pickSource(item, episode, quality) }
-                        .onFailure { Log.w(TAG, "Fuentes para descargar: ${it.message}") }
-                        .getOrNull()
-                    if (source == null) {
-                        lastProblem = texts.get(StringsR.string.downloads_no_source)
-                        return@forEachIndexed
-                    }
-                    val extension = DownloadNames.extensionFor(source.fileName ?: source.title, source.directUrl ?: "")
-                    val request = Download(
-                        id = key,
-                        itemId = item.id,
-                        type = item.type,
-                        title = item.title,
-                        episodeLabel = episode?.let { "${texts.episodeCode(it)} · ${it.title}" },
-                        season = episode?.season,
-                        episode = episode?.number,
-                        imdbId = item.imdbId,
-                        year = item.year,
-                        originalTitle = originalTitle,
-                        posterUrl = item.posterUrl,
-                        backdropUrl = episode?.stillUrl ?: item.backdropUrl,
-                        source = source,
-                        filePath = DownloadNames.fileName(item.title, item.year, episode?.season, episode?.number, episode?.title, extension),
-                        sourceTitle = source.title,
-                    )
-                    when (val result = downloads.enqueue(request, source.sizeBytes)) {
-                        DownloadEnqueueResult.Started -> started++
-                        DownloadEnqueueResult.AlreadyDownloaded, DownloadEnqueueResult.AlreadyRunning -> skipped++
-                        DownloadEnqueueResult.NoStorage -> lastProblem = texts.get(StringsR.string.downloads_no_storage)
-                        is DownloadEnqueueResult.NoSpace -> {
-                            lastProblem = texts.get(StringsR.string.downloads_no_space, gb(result.neededBytes), gb(result.freeBytes))
-                            // Sin sitio no tiene sentido seguir con el resto de la temporada.
-                            _progress.value = null
-                            _messages.tryEmit(summary(started, skipped, lastProblem))
-                            return@withLock
+                val concurrency = Semaphore(PLAN_CONCURRENCY)
+                _progress.value = PlannerProgress(item.title, 0, targets.size)
+
+                coroutineScope {
+                    targets.map { episode ->
+                        async {
+                            concurrency.withPermit {
+                                val key = episode?.let { WatchProgress.episodeKey(item.id, it.season, it.number) }
+                                    ?: WatchProgress.movieKey(item.id)
+                                if (noSpaceHit.get() || isKeyCancelled(item.id, key)) {
+                                    doneCount.incrementAndGet()
+                                    return@withPermit
+                                }
+                                val existing = downloads.find(key)
+                                if (existing != null && (existing.isDone || existing.isActive)) {
+                                    skipped.incrementAndGet()
+                                    _progress.value = PlannerProgress(item.title, doneCount.incrementAndGet(), targets.size)
+                                    return@withPermit
+                                }
+                                val source = runCatching {
+                                    if (targets.size == 1 && preloadedSources.isNotEmpty()) {
+                                        pickFromPreloaded(preloadedSources, probedOkIds, quality)
+                                            ?: pickSource(item, episode, quality)
+                                    } else {
+                                        pickSource(item, episode, quality)
+                                    }
+                                }
+                                    .onFailure { Log.w(TAG, "Fuentes para descargar: ${it.message}") }
+                                    .getOrNull()
+                                if (isKeyCancelled(item.id, key) || noSpaceHit.get()) {
+                                    doneCount.incrementAndGet()
+                                    return@withPermit
+                                }
+                                if (source == null) {
+                                    lastProblem = texts.get(StringsR.string.downloads_no_source)
+                                    _progress.value = PlannerProgress(item.title, doneCount.incrementAndGet(), targets.size)
+                                    return@withPermit
+                                }
+                                val extension = DownloadNames.extensionFor(source.fileName ?: source.title, source.directUrl ?: "")
+                                val request = Download(
+                                    id = key,
+                                    itemId = item.id,
+                                    type = item.type,
+                                    title = item.title,
+                                    episodeLabel = episode?.let { "${texts.episodeCode(it)} · ${it.title}" },
+                                    season = episode?.season,
+                                    episode = episode?.number,
+                                    imdbId = item.imdbId,
+                                    year = item.year,
+                                    originalTitle = originalTitle,
+                                    posterUrl = item.posterUrl,
+                                    backdropUrl = episode?.stillUrl ?: item.backdropUrl,
+                                    source = source,
+                                    filePath = DownloadNames.fileName(item.title, item.year, episode?.season, episode?.number, episode?.title, extension),
+                                    sourceTitle = source.title,
+                                )
+                                when (val result = downloads.enqueue(request, source.sizeBytes)) {
+                                    DownloadEnqueueResult.Started -> started.incrementAndGet()
+                                    DownloadEnqueueResult.AlreadyDownloaded, DownloadEnqueueResult.AlreadyRunning -> skipped.incrementAndGet()
+                                    DownloadEnqueueResult.NoStorage -> lastProblem = texts.get(StringsR.string.downloads_no_storage)
+                                    is DownloadEnqueueResult.NoSpace -> {
+                                        lastProblem = texts.get(StringsR.string.downloads_no_space, gb(result.neededBytes), gb(result.freeBytes))
+                                        noSpaceHit.set(true)
+                                    }
+                                }
+                                _progress.value = PlannerProgress(item.title, doneCount.incrementAndGet(), targets.size)
+                            }
                         }
-                    }
+                    }.awaitAll()
                 }
                 _progress.value = null
-                _messages.tryEmit(summary(started, skipped, lastProblem))
+                _messages.tryEmit(summary(started.get(), skipped.get(), lastProblem))
             }
         }
     }
@@ -141,34 +204,88 @@ class DownloadPlanner @Inject constructor(
             DeviceOptimization.AUTOMATIC -> capabilities.hardwareVideoCodecs
             DeviceOptimization.CUSTOM -> emptySet()
         }
-        val results = withTimeoutOrNull(STREAMS_TIMEOUT_MS) { catalog.getStreams(item, episode).toList() }
-            ?.lastOrNull() ?: return null
-        val rdCached = if (results.sources.any { it.resolveUrl == null }) {
-            runCatching { debridCache.cachedAmong(results.sources.filter { it.resolveUrl == null }.map { it.infoHash }) }
-                .getOrDefault(emptySet())
-        } else {
-            emptySet()
-        }
-        val known = rdCached + results.sources.filter { it.isCached }.map { it.infoHash.lowercase() }
-        val enriched = results.sources.map { if (it.resolveUrl == null) it.copy(isCached = it.infoHash.lowercase() in known) else it }
         val preferred = settings.preferredQuality.first()
-        return prioritize(
-            enriched,
-            capabilities.supportedHdr,
-            hardwareVideoCodecs = hardwareCodecs,
-            preferSpanish = spanishFirst || spanishOnly,
-            preferred = preferred,
-        )
+        val bestCandidate = AtomicReference<StreamSource?>(null)
+        try {
+            coroutineScope {
+                val collector = launch {
+                    var firstMatchAt = 0L
+                    catalog.getStreams(item, episode).collect { result ->
+                        if (result.sources.isEmpty()) return@collect
+                        val rdCached = if (result.sources.any { it.resolveUrl == null }) {
+                            runCatching { debridCache.cachedAmong(result.sources.filter { it.resolveUrl == null }.map { it.infoHash }) }
+                                .getOrDefault(emptySet())
+                        } else {
+                            emptySet()
+                        }
+                        val known = rdCached + result.sources.filter { it.isCached }.map { it.infoHash.lowercase() }
+                        val enriched = result.sources.map { if (it.resolveUrl == null) it.copy(isCached = it.infoHash.lowercase() in known) else it }
+                        val picked = prioritize(
+                            enriched,
+                            capabilities.supportedHdr,
+                            hardwareVideoCodecs = hardwareCodecs,
+                            preferSpanish = spanishFirst || spanishOnly,
+                            preferred = preferred,
+                        )
+                            .filter { !it.isMarkedBroken(broken) && !exclusions.excludes(it) && (!spanishOnly || it.advertisesSpanishAudio) }
+                            .filter { it.isCached || it.directUrl != null }
+                            .filter { it.quality.rank <= quality.maxRank }
+                            .firstOrNull()
+                        if (picked != null) {
+                            bestCandidate.set(picked)
+                            if (firstMatchAt == 0L) firstMatchAt = System.currentTimeMillis()
+                            val elapsedSinceMatch = System.currentTimeMillis() - firstMatchAt
+                            if (result.pending.isEmpty() || elapsedSinceMatch >= GRACE_AFTER_FIRST_MATCH_MS) {
+                                throw EarlyPickFound()
+                            }
+                        }
+                    }
+                }
+                val deadline = launch {
+                    delay(STREAMS_TIMEOUT_MS)
+                    throw EarlyPickFound()
+                }
+                val graceWatcher = launch {
+                    while (bestCandidate.get() == null) {
+                        delay(200L)
+                    }
+                    delay(GRACE_AFTER_FIRST_MATCH_MS)
+                    throw EarlyPickFound()
+                }
+                collector.join()
+                deadline.cancel()
+                graceWatcher.cancel()
+            }
+        } catch (_: EarlyPickFound) {
+            // Fast usable source selected or cutoff reached; remaining providers are cancelled.
+        }
+        return bestCandidate.get()
+    }
+
+    private class EarlyPickFound : RuntimeException()
+
+    private suspend fun pickFromPreloaded(
+        sources: List<StreamSource>,
+        probedOkIds: Set<String>,
+        quality: DownloadQuality,
+    ): StreamSource? {
+        val exclusions = settings.sourceExclusions.first()
+        val broken = settings.brokenSourceIds.first()
+        val spanishOnly = settings.spanishOnlySources.first()
+        val candidates = sources
             .filter { !it.isMarkedBroken(broken) && !exclusions.excludes(it) && (!spanishOnly || it.advertisesSpanishAudio) }
             .filter { it.isCached || it.directUrl != null }
             .filter { it.quality.rank <= quality.maxRank }
-            .firstOrNull()
+        if (candidates.isEmpty()) return null
+        return candidates.firstOrNull { it.id in probedOkIds } ?: candidates.first()
     }
 
     private fun gb(bytes: Long) = String.format(Locale.getDefault(), "%.1f GB", bytes / 1_073_741_824.0)
 
     private companion object {
         const val TAG = "DownloadPlanner"
-        const val STREAMS_TIMEOUT_MS = 60_000L
+        const val PLAN_CONCURRENCY = 5
+        const val STREAMS_TIMEOUT_MS = 20_000L
+        const val GRACE_AFTER_FIRST_MATCH_MS = 1_500L
     }
 }

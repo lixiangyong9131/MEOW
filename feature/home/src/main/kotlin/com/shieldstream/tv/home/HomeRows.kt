@@ -41,6 +41,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -101,6 +102,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
@@ -160,6 +163,7 @@ internal fun RowsBrowser(
     onItemClick: (CatalogItem) -> Unit,
     onRemoveContinue: (CatalogItem) -> Unit,
     onRemoveMyList: (CatalogItem) -> Unit,
+    onRemoveCached: (CatalogItem) -> Unit = {},
     onExitTop: (() -> Unit)?,
     onNewEpisodeClick: ((CatalogItem, Episode) -> Unit)? = null,
     onContinueClick: ((CatalogItem, ContinueInfo) -> Unit)? = null,
@@ -184,6 +188,8 @@ internal fun RowsBrowser(
     onScrollToSectionConsumed: () -> Unit = {},
     myListKeys: Set<String> = emptySet(),
     onQuickPlay: ((CatalogItem) -> Unit)? = null,
+    onPlayCached: ((CatalogItem) -> Unit)? = null,
+    onOpenCachedShow: ((CatalogItem) -> Unit)? = null,
     onToggleMyList: ((CatalogItem) -> Boolean)? = null,
 ) {
     val rows = remember(sectionedRows) { sectionedRows.map { it.row } }
@@ -213,8 +219,10 @@ internal fun RowsBrowser(
     var pendingFocus by remember { mutableStateOf<PendingFocus?>(null) }
     var continueMenu by remember { mutableStateOf<ItemMenu?>(null) }
     var myListMenu by remember { mutableStateOf<ItemMenu?>(null) }
+    var cachedMenu by remember { mutableStateOf<ItemMenu?>(null) }
     var upNextMenu by remember { mutableStateOf<UpNextMenu?>(null) }
     var quickMenuItem by remember { mutableStateOf<CatalogItem?>(null) }
+    var wasMenuOpen by remember { mutableStateOf(false) }
     var quickNoticeRes by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(quickNoticeRes) {
         if (quickNoticeRes != null) {
@@ -223,6 +231,7 @@ internal fun RowsBrowser(
         }
     }
     val listState = rememberLazyListState()
+    val adaptiveLayout = LocalAdaptiveLayout.current
     val inputModeManager = LocalInputModeManager.current
     val focusManager = LocalFocusManager.current
     LaunchedEffect(listState) {
@@ -246,6 +255,42 @@ internal fun RowsBrowser(
             },
         )
     }
+    val currentSectionedRows by rememberUpdatedState(sectionedRows)
+    val currentScrollRequest by rememberUpdatedState(scrollToSectionRequest)
+    LaunchedEffect(listState, adaptiveLayout.useBottomNav) {
+        snapshotFlow {
+            if (currentScrollRequest != null) return@snapshotFlow null
+            val rowsSnapshot = currentSectionedRows
+            if (rowsSnapshot.isEmpty()) return@snapshotFlow null
+            val layoutInfo = listState.layoutInfo
+            val visible = layoutInfo.visibleItemsInfo
+            if (visible.isEmpty()) return@snapshotFlow null
+            val atBottom = visible.lastOrNull()?.let { last ->
+                last.index == rowsSnapshot.lastIndex && (last.offset + last.size) <= layoutInfo.viewportEndOffset + 8
+            } == true
+            if (atBottom) {
+                return@snapshotFlow rowsSnapshot.getOrNull(visible.last().index)?.section
+            }
+            val switchLine = (layoutInfo.viewportEndOffset * 0.42f).toInt().coerceAtLeast(120)
+            val crossedSection = visible.lastOrNull { info ->
+                val entry = rowsSnapshot.getOrNull(info.index) ?: return@lastOrNull false
+                val isSectionStart = entry.section != RailDestination.HOME &&
+                    (info.index == 0 || rowsSnapshot[info.index - 1].section != entry.section)
+                isSectionStart && info.offset <= switchLine
+            }
+            val targetIdx = crossedSection?.index
+                ?: (visible.firstOrNull { (it.offset + it.size) > 72 } ?: visible.first()).index
+            rowsSnapshot.getOrNull(targetIdx)?.section
+        }
+            .filterNotNull()
+            .distinctUntilChanged()
+            .collect { section ->
+                if (adaptiveLayout.useBottomNav || inputModeManager.inputMode == InputMode.Touch) {
+                    focusedSection = section
+                    onActiveSectionChange(section)
+                }
+            }
+    }
 
     val heroState = remember {
         MutableStateFlow(Snapshot.withoutReadObservation { findByKey(rows, restoreKey) ?: rows.first().items.first() })
@@ -264,6 +309,7 @@ internal fun RowsBrowser(
         val current = validKey(savedFocus.value)
         if (restoreKey != current) restoreKey = current
     }
+    val menuOpen = continueMenu != null || myListMenu != null || cachedMenu != null || upNextMenu != null || quickMenuItem != null
     fun defaultSlotFor(row: CatalogRow, loops: Boolean): Int =
         if (loops) firstVirtualIndex(row.items.size) else 0
 
@@ -435,7 +481,11 @@ internal fun RowsBrowser(
         targetEntry.row.items.firstOrNull()?.let { heroState.value = it }
         focusedSection = targetEntry.section
         onActiveSectionChange(targetEntry.section)
-        scrollAndFocusRow(targetIndex, slotOverride = topSlot, useRestoreRequester = true)
+        if (adaptiveLayout.useBottomNav || inputModeManager.inputMode == InputMode.Touch) {
+            listState.scrollToItem(targetIndex)
+        } else {
+            scrollAndFocusRow(targetIndex, slotOverride = topSlot, useRestoreRequester = true)
+        }
         onScrollToSectionConsumed()
     }
     LaunchedEffect(rows) {
@@ -448,11 +498,26 @@ internal fun RowsBrowser(
         scrollAndFocusRow(targetRowIndex, slotOverride = targetSlot, useRestoreRequester = true)
         pendingFocus = null
     }
+    LaunchedEffect(menuOpen) {
+        if (menuOpen) {
+            wasMenuOpen = true
+        } else if (wasMenuOpen) {
+            wasMenuOpen = false
+            if (pendingFocus == null) {
+                withFrameNanos { }
+                val restored = runCatching { restoreRequester.requestFocus() }.getOrDefault(false)
+                if (!restored && verticalState.currentRowIndex in sectionedRows.indices) {
+                    scrollAndFocusRow(verticalState.currentRowIndex, useRestoreRequester = true)
+                }
+            }
+        }
+    }
 
     Box(
         Modifier
             .fillMaxSize()
             .background(RowBackground)
+            .focusProperties { canFocus = !menuOpen }
             .onPreviewKeyEvent { e ->
                 val vertical = e.key == Key.DirectionDown || e.key == Key.DirectionUp
                 if (e.type != KeyEventType.KeyDown || !vertical || e.nativeKeyEvent.repeatCount == 0) return@onPreviewKeyEvent false
@@ -663,10 +728,40 @@ internal fun RowsBrowser(
                                 onNewEpisodeClick = syncAndNewEp,
                                 onContinueClick = syncAndContinue,
                                 onUpNextClick = syncAndUpNext,
-                                onContinueMenu = { virtual, item -> continueMenu = ItemMenu(row, virtual, item) },
-                                onMyListMenu = { virtual, item -> myListMenu = ItemMenu(row, virtual, item) },
-                                onUpNextMenu = { virtual, item, episode -> upNextMenu = UpNextMenu(row, virtual, item, episode) },
-                                onQuickMenu = { item -> quickMenuItem = item },
+                                onCachedClick = { clicked ->
+                                    syncRestoreKey()
+                                    if (clicked.type == com.shieldstream.tv.model.MediaType.TV && onOpenCachedShow != null) {
+                                        onOpenCachedShow(clicked)
+                                    } else if (onPlayCached != null) {
+                                        onPlayCached(clicked)
+                                    } else {
+                                        onItemClick(clicked)
+                                    }
+                                },
+                                onContinueMenu = { virtual, item ->
+                                    recordCardPosition(virtual)
+                                    syncRestoreKey()
+                                    continueMenu = ItemMenu(row, virtual, item)
+                                },
+                                onMyListMenu = { virtual, item ->
+                                    recordCardPosition(virtual)
+                                    syncRestoreKey()
+                                    myListMenu = ItemMenu(row, virtual, item)
+                                },
+                                onCachedMenu = { virtual, item ->
+                                    recordCardPosition(virtual)
+                                    syncRestoreKey()
+                                    cachedMenu = ItemMenu(row, virtual, item)
+                                },
+                                onUpNextMenu = { virtual, item, episode ->
+                                    recordCardPosition(virtual)
+                                    syncRestoreKey()
+                                    upNextMenu = UpNextMenu(row, virtual, item, episode)
+                                },
+                                onQuickMenu = { item ->
+                                    syncRestoreKey()
+                                    quickMenuItem = item
+                                },
                             )
                         }
                     }
@@ -744,6 +839,40 @@ internal fun RowsBrowser(
         ActionMenuDialog(
             title = menu.item.title,
             onDismiss = { myListMenu = null },
+            consumeOpeningKeyRelease = true,
+            actions = actions,
+        )
+    }
+
+    cachedMenu?.let { menu ->
+        val actions = buildList {
+            if (onPlayCached != null) {
+                add(
+                    ActionMenuItem(localizedStringResource(StringsR.string.home_play_now), AppIcons.Play) {
+                        cachedMenu = null
+                        onPlayCached(menu.item)
+                    },
+                )
+            }
+            add(
+                ActionMenuItem(localizedStringResource(StringsR.string.home_view_details), AppIcons.List) {
+                    cachedMenu = null
+                    onItemClick(menu.item)
+                },
+            )
+            add(
+                ActionMenuItem(localizedStringResource(StringsR.string.home_cached_clear), LineIcons.Delete) {
+                    cachedMenu = null
+                    pendingFocus = PendingFocus(menu.row.id, itemKey = null, fallbackKey = neighbourKey(rows, menu.row, menu.virtual, loopsFor(menu.row)))
+                    onRemoveCached(menu.item)
+                    quickNoticeRes = StringsR.string.home_cached_cleared
+                },
+            )
+            add(ActionMenuItem(localizedStringResource(StringsR.string.home_cancel), LineIcons.Close) { cachedMenu = null })
+        }
+        ActionMenuDialog(
+            title = menu.item.title,
+            onDismiss = { cachedMenu = null },
             consumeOpeningKeyRelease = true,
             actions = actions,
         )
@@ -911,8 +1040,10 @@ private fun CatalogRowView(
     onNewEpisodeClick: ((CatalogItem, Episode) -> Unit)?,
     onContinueClick: ((CatalogItem, ContinueInfo) -> Unit)?,
     onUpNextClick: ((CatalogItem, Episode) -> Unit)?,
+    onCachedClick: ((CatalogItem) -> Unit)? = null,
     onContinueMenu: (Int, CatalogItem) -> Unit,
     onMyListMenu: (Int, CatalogItem) -> Unit,
+    onCachedMenu: (Int, CatalogItem) -> Unit = { _, _ -> },
     onUpNextMenu: (Int, CatalogItem, Episode) -> Unit,
     onQuickMenu: (CatalogItem) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -951,19 +1082,26 @@ private fun CatalogRowView(
             }
         }
         Row(
-            verticalAlignment = Alignment.Bottom,
             modifier = Modifier.padding(start = startPadding, top = 4.dp),
         ) {
             Text(
                 text = row.title,
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = Color.White,
+                modifier = Modifier.alignByBaseline(),
             )
-            if (row.style == RowStyle.CONTINUE || row.style == RowStyle.UP_NEXT || row.style == RowStyle.MY_LIST) {
+            if (row.style == RowStyle.CONTINUE || row.style == RowStyle.UP_NEXT || row.style == RowStyle.MY_LIST || row.style == RowStyle.CACHED) {
+                Spacer(Modifier.width(10.dp))
+                val hintRes = if (LocalAdaptiveLayout.current.isTv) {
+                    StringsR.string.home_hold_ok_for_options
+                } else {
+                    StringsR.string.home_hold_touch_for_options
+                }
                 Text(
-                    text = "   " + localizedStringResource(StringsR.string.home_hold_ok_for_options),
+                    text = localizedStringResource(hintRes),
                     style = MaterialTheme.typography.bodySmall,
                     color = Color.White.copy(alpha = 0.45f),
+                    modifier = Modifier.alignByBaseline(),
                 )
             }
         }
@@ -1205,6 +1343,7 @@ private fun CatalogRowView(
                                     when (row.style) {
                                         RowStyle.CONTINUE -> onContinueMenu(currentSlot, focusedItem)
                                         RowStyle.MY_LIST -> onMyListMenu(currentSlot, focusedItem)
+                                        RowStyle.CACHED -> onCachedMenu(currentSlot, focusedItem)
                                         RowStyle.UP_NEXT -> {
                                             val ep = row.upNext[focusedItem.key]?.episode
                                             if (ep != null) onUpNextMenu(currentSlot, focusedItem, ep) else onQuickMenu(focusedItem)
@@ -1286,10 +1425,32 @@ private fun CatalogRowView(
                                         fn(clicked, ep)
                                     }
                                 },
-                                onContinueMenu = { onContinueMenu(virtual, item) },
-                                onMyListMenu = { onMyListMenu(virtual, item) },
-                                onUpNextMenu = { episode -> onUpNextMenu(virtual, item, episode) },
-                                onQuickMenu = { onQuickMenu(item) },
+                                onCachedClick = onCachedClick?.let { fn ->
+                                    { clicked ->
+                                        onCardInteracted(virtual)
+                                        fn(clicked)
+                                    }
+                                },
+                                onContinueMenu = {
+                                    onCardInteracted(virtual)
+                                    onContinueMenu(virtual, item)
+                                },
+                                onMyListMenu = {
+                                    onCardInteracted(virtual)
+                                    onMyListMenu(virtual, item)
+                                },
+                                onCachedMenu = {
+                                    onCardInteracted(virtual)
+                                    onCachedMenu(virtual, item)
+                                },
+                                onUpNextMenu = { episode ->
+                                    onCardInteracted(virtual)
+                                    onUpNextMenu(virtual, item, episode)
+                                },
+                                onQuickMenu = {
+                                    onCardInteracted(virtual)
+                                    onQuickMenu(item)
+                                },
                             )
                         }
                     } else {
@@ -1363,10 +1524,32 @@ private fun CatalogRowView(
                                         fn(clicked, ep)
                                     }
                                 },
-                                onContinueMenu = { onContinueMenu(index, item) },
-                                onMyListMenu = { onMyListMenu(index, item) },
-                                onUpNextMenu = { episode -> onUpNextMenu(index, item, episode) },
-                                onQuickMenu = { onQuickMenu(item) },
+                                onCachedClick = onCachedClick?.let { fn ->
+                                    { clicked ->
+                                        onCardInteracted(index)
+                                        fn(clicked)
+                                    }
+                                },
+                                onContinueMenu = {
+                                    onCardInteracted(index)
+                                    onContinueMenu(index, item)
+                                },
+                                onMyListMenu = {
+                                    onCardInteracted(index)
+                                    onMyListMenu(index, item)
+                                },
+                                onCachedMenu = {
+                                    onCardInteracted(index)
+                                    onCachedMenu(index, item)
+                                },
+                                onUpNextMenu = { episode ->
+                                    onCardInteracted(index)
+                                    onUpNextMenu(index, item, episode)
+                                },
+                                onQuickMenu = {
+                                    onCardInteracted(index)
+                                    onQuickMenu(item)
+                                },
                             )
                         }
                     }
@@ -1389,8 +1572,10 @@ private fun RowItemCard(
     onNewEpisodeClick: ((CatalogItem, Episode) -> Unit)?,
     onContinueClick: ((CatalogItem, ContinueInfo) -> Unit)?,
     onUpNextClick: ((CatalogItem, Episode) -> Unit)?,
+    onCachedClick: ((CatalogItem) -> Unit)? = null,
     onContinueMenu: () -> Unit,
     onMyListMenu: () -> Unit,
+    onCachedMenu: () -> Unit = {},
     onUpNextMenu: (Episode) -> Unit,
     onQuickMenu: () -> Unit = {},
 ) {
@@ -1411,6 +1596,25 @@ private fun RowItemCard(
             newEpisodeCount = row.newEpisodeCounts[item.key] ?: 0,
             modifier = modifier,
         )
+        RowStyle.CACHED -> {
+            val cachedInfo = row.cached[item.key]
+            val badgeText = when {
+                cachedInfo != null && cachedInfo.episodeCount > 0 ->
+                    localizedStringResource(StringsR.string.home_cached_episodes_badge, cachedInfo.episodeCount)
+                else -> localizedStringResource(StringsR.string.home_cached_badge)
+            }
+            val sizeText = cachedInfo?.totalBytes?.takeIf { it > 0L }?.let(::formatCacheSize).orEmpty()
+            LabeledPosterCard(
+                item = item,
+                badge = badgeText,
+                badgeDot = false,
+                label = sizeText,
+                onClick = { onCachedClick?.invoke(item) ?: onItemClick(item) },
+                onLongClick = onCachedMenu,
+                onFocused = onFocused,
+                modifier = modifier,
+            )
+        }
         RowStyle.CONTINUE -> {
             val info = row.progress[item.key]
             ContinueCard(
@@ -1497,6 +1701,15 @@ private fun RowItemCard(
             newEpisodeCount = row.newEpisodeCounts[item.key] ?: 0,
             modifier = modifier,
         )
+    }
+}
+
+private fun formatCacheSize(bytes: Long): String {
+    val mb = bytes / (1024.0 * 1024.0)
+    return if (mb >= 1024.0) {
+        String.format(java.util.Locale.getDefault(), "%.1f GB", mb / 1024.0)
+    } else {
+        String.format(java.util.Locale.getDefault(), "%.0f MB", mb.coerceAtLeast(1.0))
     }
 }
 

@@ -54,6 +54,18 @@ class DoubanCatalogApi @Inject constructor(
     private val feedCache = ConcurrentHashMap<String, CachedFeed>()
     private val feedCooldownUntil = ConcurrentHashMap<String, Long>()
     private val feedLocks = ConcurrentHashMap<String, Mutex>()
+    private data class CachedSearch(val at: Long, val value: TmdbSearchResponse)
+    private val searchCache = ConcurrentHashMap<String, CachedSearch>()
+    private val searchLocks = ConcurrentHashMap<String, Mutex>()
+    private data class CmsOnlyMeta(
+        val title: String,
+        val typeName: String,
+        val overview: String,
+        val posterUrl: String?,
+        val isTv: Boolean,
+        val genres: List<String>,
+    )
+    private val cmsOnlyMeta = ConcurrentHashMap<Int, CmsOnlyMeta>()
 
     override suspend fun trendingAll(key: String, page: Int): TmdbPaginated<TmdbSearchResultDto> = withContext(Dispatchers.IO) {
         val weekly = async { safeCollection("movie_weekly_best", page) }
@@ -88,23 +100,32 @@ class DoubanCatalogApi @Inject constructor(
         val sort = doubanSortFor(params["sort_by"])
         val explicitCollection = params["douban_collection"]
         val explicitTags = params["douban_tags"]
+        val resolvedTags = when {
+            !explicitTags.isNullOrBlank() -> explicitTags
+            explicitCollection.isNullOrBlank() -> recommendTagsForQuery(
+                genres = params["with_genres"].orEmpty(),
+                country = params["with_origin_country"].orEmpty(),
+                language = params["with_original_language"].orEmpty(),
+                isTv = false,
+            )
+            else -> ""
+        }
         val rexxar = when {
             !explicitCollection.isNullOrBlank() -> safeCollection(explicitCollection, page)
-            !explicitTags.isNullOrBlank() -> safeRecommend("movie", explicitTags, sort, page)
-            else -> {
-                val tags = recommendTagsForQuery(
-                    genres = params["with_genres"].orEmpty(),
-                    country = params["with_origin_country"].orEmpty(),
-                    language = params["with_original_language"].orEmpty(),
-                    isTv = false,
-                )
-                safeRecommend("movie", tags, sort, page)
-            }
+            resolvedTags.isNotBlank() -> safeRecommend("movie", resolvedTags, sort, page)
+            sort == "S" -> safeRecommend("movie", "", sort, page).ifEmpty { safeCollection("movie_top250", page) }
+            sort == "R" -> safeRecommend("movie", "", sort, page).ifEmpty { safeCollection("movie_showing", page) }
+            else -> safeRecommend("movie", "", sort, page)
         }
         if (rexxar.isNotEmpty()) {
             TmdbPaginated(page = page, results = rexxar.map { it.toMovieDto() })
         } else {
-            val fallbackTag = explicitTags?.takeIf { it.isNotBlank() } ?: genreToTag(params["with_genres"].orEmpty())
+            val fallbackTag = explicitTags?.takeIf { it.isNotBlank() } ?: when {
+                params["with_genres"].orEmpty().isNotBlank() -> genreToTag(params["with_genres"].orEmpty())
+                sort == "S" -> "豆瓣高分"
+                sort == "R" -> "最新"
+                else -> "热门"
+            }
             moviesByTag(fallbackTag, page)
         }
     }
@@ -115,6 +136,7 @@ class DoubanCatalogApi @Inject constructor(
         val country = params["with_origin_country"].orEmpty()
         val language = params["with_original_language"].orEmpty()
         val sortBy = params["sort_by"].orEmpty()
+        val sort = doubanSortFor(sortBy)
         val explicitCollection = params["douban_collection"]
         val explicitTags = params["douban_tags"]
         val collectionId = explicitCollection ?: if (genres.isBlank() && sortBy.isBlank() && explicitTags.isNullOrBlank()) {
@@ -128,10 +150,10 @@ class DoubanCatalogApi @Inject constructor(
         } else null
         val rexxar = when {
             collectionId != null -> safeCollection(collectionId, page)
-            !explicitTags.isNullOrBlank() -> safeRecommend("tv", explicitTags, doubanSortFor(sortBy), page)
+            !explicitTags.isNullOrBlank() -> safeRecommend("tv", explicitTags, sort, page)
             else -> {
                 val tags = recommendTagsForQuery(genres, country, language, isTv = true)
-                safeRecommend("tv", tags, doubanSortFor(sortBy), page)
+                safeRecommend("tv", tags, sort, page)
             }
         }
         if (rexxar.isNotEmpty()) {
@@ -142,7 +164,7 @@ class DoubanCatalogApi @Inject constructor(
                 "US" -> "美剧"
                 "KR" -> "韩剧"
                 "JP" -> "日剧"
-                else -> genreToTvTag(genres)
+                else -> if (genres.isNotBlank()) genreToTvTag(genres) else if (sort == "S") "豆瓣高分" else "热门"
             }
             tvByTag(fallbackTag, page)
         }
@@ -371,9 +393,24 @@ class DoubanCatalogApi @Inject constructor(
     }
 
     private suspend fun searchDouban(query: String): TmdbSearchResponse {
-        if (query.isBlank()) return TmdbSearchResponse()
-        // Modified build: query Douban suggest (or Rexxar search fallback when movie.douban.com 403s)
-        // and direct CMS search in parallel.
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) return TmdbSearchResponse()
+        val cacheKey = trimmed.lowercase()
+        val now = System.currentTimeMillis()
+        searchCache[cacheKey]?.takeIf { now - it.at < SEARCH_CACHE_MS }?.let { return it.value }
+        return searchLocks.getOrPut(cacheKey) { Mutex() }.withLock {
+            val lockedNow = System.currentTimeMillis()
+            searchCache[cacheKey]?.takeIf { lockedNow - it.at < SEARCH_CACHE_MS }?.let { return@withLock it.value }
+            executeSearchDouban(trimmed).also { resp ->
+                if (resp.results.isNotEmpty()) {
+                    searchCache[cacheKey] = CachedSearch(System.currentTimeMillis(), resp)
+                }
+            }
+        }
+    }
+
+    private suspend fun executeSearchDouban(query: String): TmdbSearchResponse {
+        // Query Douban suggest (with Rexxar fallback) and direct CMS search in parallel.
         val (rawSuggestions, initialHits) = coroutineScope {
             val sugJob = async {
                 if (System.currentTimeMillis() < abstractCooldownUntil) {
@@ -389,7 +426,7 @@ class DoubanCatalogApi @Inject constructor(
         val hasExactSuggest = cleanQuery.isNotBlank() && rawSuggestions.any {
             cleanTitle(it.title).replace(" ", "").equals(cleanQuery, ignoreCase = true)
         }
-        val rexxarSuggestions = if (rawSuggestions.isEmpty() || !hasExactSuggest) {
+        val rexxarSuggestions = if (rawSuggestions.size < 3 || !hasExactSuggest) {
             runCatching {
                 val enc = java.net.URLEncoder.encode(query, "UTF-8")
                 api.rexxarSearch("$REXXAR_BASE/search?q=$enc&start=0&count=15")
@@ -406,23 +443,49 @@ class DoubanCatalogApi @Inject constructor(
                             id = t.id,
                             episode = if (entry.targetType == "tv") "1" else "",
                             year = t.year,
+                            genres = t.subtitleGenres(),
+                            rating = t.rating?.value ?: 0.0,
                         )
                     }
             }.getOrDefault(emptyList())
         } else {
             emptyList()
         }
-        val suggestions = (rawSuggestions + rexxarSuggestions).distinctBy {
-            it.id.ifBlank { it.url.extractDoubanId() }.ifBlank { "${it.title}|${it.year}" }
-        }
+        val suggestions = LinkedHashMap<String, DoubanSuggestDto>().apply {
+            for (s in rawSuggestions + rexxarSuggestions) {
+                val key = s.id.ifBlank { s.url.extractDoubanId() }.ifBlank { "${s.title}|${s.year}" }
+                val existing = get(key)
+                if (existing == null) {
+                    put(key, s)
+                } else if (
+                    (existing.genres.isEmpty() && s.genres.isNotEmpty()) ||
+                    (existing.img.isBlank() && s.img.isNotBlank()) ||
+                    (existing.rating <= 0.0 && s.rating > 0.0)
+                ) {
+                    put(
+                        key,
+                        existing.copy(
+                            img = existing.img.ifBlank { s.img },
+                            genres = existing.genres.ifEmpty { s.genres },
+                            rating = if (existing.rating > 0.0) existing.rating else s.rating,
+                        ),
+                    )
+                }
+            }
+        }.values.toList()
+
         val rawHits = initialHits.toMutableList()
-        if (query.matches(Regex("(?i)^[a-z\\s]+$"))) {
+        val asciiLetterCount = query.count { it in 'a'..'z' || it in 'A'..'Z' }
+        val isAsciiAlphaNum = !query.any { it.code > 0x2E80 } && asciiLetterCount >= 2 &&
+            query.all { it in 'a'..'z' || it in 'A'..'Z' || it.isDigit() || it.isWhitespace() }
+        if (isAsciiAlphaNum) {
             val cnTitles = LinkedHashSet<String>()
             suggestions.take(4).forEach { if (it.title.isNotBlank()) cnTitles += it.title }
-            // Modified build: local pinyin-initials match (e.g. xxrj -> 小巷人家) as a fallback
-            // when Douban suggest is rate-limited or has no entry for the abbreviation.
             if (rawHits.isEmpty()) {
-                cnTitles += runCatching { cms.searchByInitials(query) }.getOrDefault(emptyList())
+                val lettersOnly = query.filter { it in 'a'..'z' || it in 'A'..'Z' }
+                if (lettersOnly.length >= 2) {
+                    cnTitles += runCatching { cms.searchByInitials(lettersOnly) }.getOrDefault(emptyList())
+                }
             }
             if (cnTitles.isNotEmpty()) {
                 coroutineScope {
@@ -432,64 +495,100 @@ class DoubanCatalogApi @Inject constructor(
                 }
             }
         }
-        val hits = rawHits.distinctBy { it.title }
-        android.util.Log.i("DoubanHome", "CMS search '$query' -> ${hits.size} hits (suggest ${suggestions.size})")
+        val hits = rawHits.distinctBy { "${it.title}|${it.type}" }
+        info("CMS search '$query' -> ${hits.size} hits (suggest ${suggestions.size})")
 
-        fun matches(cmsTitle: String, doubanTitle: String): Boolean {
-            val a = cleanTitle(cmsTitle).replace(" ", "")
-            val b = cleanTitle(doubanTitle).replace(" ", "")
-            if (a.isBlank() || b.isBlank()) return false
-            if (a.equals(b, ignoreCase = true)) return true
-            // Modified build: short CJK titles (e.g. 谷雨) must still match exactly - the old
-            // length<3 guard dropped every 2-character Chinese title from suggestions.
-            if (a.length < 2 || b.length < 2) return false
-            val n = minOf(6, minOf(a.length, b.length))
-            return a.take(n).equals(b.take(n), ignoreCase = true) || a.contains(b) || b.contains(a)
+        fun normalizeForCompare(raw: String): String {
+            var v = cleanTitle(raw)
+                .replace(Regex("(?:国语|粤语|双语|HD|TC|4K|蓝光|未删减|修复版|高清)$", RegexOption.IGNORE_CASE), "")
+                .replace("第一季", "1").replace("第1季", "1")
+                .replace("第二季", "2").replace("第2季", "2")
+                .replace("第三季", "3").replace("第3季", "3")
+                .replace("第四季", "4").replace("第4季", "4")
+                .replace("第五季", "5").replace("第5季", "5")
+                .replace(Regex("[\\s:：·・\\-_]+"), "")
+            if (v.any { it.code > 0x2E80 }) {
+                v = v.replace(Regex("[A-Za-z][A-Za-z0-9'’.,!?-]*$"), "")
+            }
+            return v.trim()
         }
 
-        fun DoubanSuggestDto.toSearchResultDto(): TmdbSearchResultDto? {
+        fun matches(cmsTitle: String, doubanTitle: String): Boolean {
+            val a = normalizeForCompare(cmsTitle)
+            val b = normalizeForCompare(doubanTitle)
+            if (a.isBlank() || b.isBlank()) return false
+            if (a.equals(b, ignoreCase = true)) return true
+            if (a.length < 2 || b.length < 2) return false
+            return minOf(a.length, b.length) >= 4 &&
+                kotlin.math.abs(a.length - b.length) <= 2 &&
+                (a.startsWith(b, ignoreCase = true) || b.startsWith(a, ignoreCase = true))
+        }
+
+        fun DoubanSuggestDto.toSearchResultDto(matchedHit: com.shieldstream.tv.data.repository.streams.CmsStreams.Hit? = null): TmdbSearchResultDto? {
             val sugTitle = title
             val did = id.ifBlank { url.extractDoubanId() }
             if (did.isBlank()) return null
-            val isTv = episode.isNotBlank()
+            val isTv = episode.isNotBlank() ||
+                matchedHit?.type?.let { it.contains("剧") || it.contains("动漫") || it.contains("动画") } == true
             val sugYear = year.ifBlank { null }
+            val mergedGenres = buildList {
+                addAll(genres)
+                matchedHit?.type?.takeIf { it.isNotBlank() && it !in genres }?.let { add(it) }
+            }
+            val coverUrl = img.ifBlank { matchedHit?.posterUrl.orEmpty() }.ifBlank { null }
             return TmdbSearchResultDto(
                 id = did.toIntOrNull() ?: did.hashCode(),
                 media_type = if (isTv) "tv" else "movie",
                 title = if (!isTv) sugTitle else null,
                 name = if (isTv) sugTitle else null,
-                overview = "",
-                poster_path = img,
+                overview = matchedHit?.remarks.orEmpty(),
+                poster_path = coverUrl,
                 release_date = if (!isTv) sugYear else null,
                 first_air_date = if (isTv) sugYear else null,
-                vote_average = 0.0,
+                vote_average = rating,
+                genre_ids = kidsGenreIdsFor(mergedGenres, matchedHit?.type.orEmpty(), sugTitle),
+                genres = mergedGenres,
             )
         }
 
         val results = mutableListOf<TmdbSearchResultDto>()
+        val matchedSuggestions = ArrayList<Pair<DoubanSuggestDto, com.shieldstream.tv.data.repository.streams.CmsStreams.Hit>>()
+        val unmatchedSuggestions = ArrayList<DoubanSuggestDto>()
+        for (sug in suggestions) {
+            val hit = hits.firstOrNull { matches(it.title, sug.title) }
+            if (hit != null) matchedSuggestions += sug to hit else unmatchedSuggestions += sug
+        }
         // 1. Prefer Douban suggestions that also matched CMS hits (verified playable + poster).
-        val matchedSuggestions = suggestions.filter { sug -> hits.any { matches(it.title, sug.title) } }
-        val unmatchedSuggestions = suggestions.filterNot { sug -> hits.any { matches(it.title, sug.title) } }
-        matchedSuggestions.mapNotNullTo(results) { it.toSearchResultDto() }
-        // 2. Keep remaining Douban suggestions (e.g. older classics past CMS page 1); Details/Player
-        //    will resolve their CMS stream across pages 1..3 using title + year.
+        matchedSuggestions.mapNotNullTo(results) { (sug, hit) -> sug.toSearchResultDto(hit) }
+        // 2. Keep remaining Douban suggestions; Details/Player resolve their CMS stream later.
         unmatchedSuggestions.mapNotNullTo(results) { it.toSearchResultDto() }
-        // 3. CMS titles with no Douban suggestion: still show them (playable, no poster).
+        // 3. CMS-only hits: isolate under negative virtual IDs so vod_id never collides with Douban IDs.
         for (hit in hits) {
             if (suggestions.any { matches(hit.title, it.title) }) continue
-            val isTv = hit.type.contains("剧") || hit.type.contains("动漫") || hit.type.contains("动画")
+            val isTv = hit.type.contains("剧") || hit.type.contains("动漫") || hit.type.contains("动画") || hit.type.contains("综艺")
+            val virtualId = cmsVirtualId(hit.title, hit.type)
+            val hitGenres = listOf(hit.type).filter { it.isNotBlank() }
+            cmsOnlyMeta[virtualId] = CmsOnlyMeta(
+                title = hit.title,
+                typeName = hit.type,
+                overview = hit.remarks,
+                posterUrl = hit.posterUrl,
+                isTv = isTv,
+                genres = hitGenres,
+            )
             results += TmdbSearchResultDto(
-                id = hit.id.toIntOrNull() ?: hit.title.hashCode(),
+                id = virtualId,
                 media_type = if (isTv) "tv" else "movie",
                 title = if (!isTv) hit.title else null,
                 name = if (isTv) hit.title else null,
                 overview = hit.remarks,
-                poster_path = null,
+                poster_path = hit.posterUrl,
                 vote_average = 0.0,
-                genres = listOf(hit.type).filter { it.isNotBlank() },
+                genre_ids = kidsGenreIdsFor(hitGenres, hit.type, hit.title),
+                genres = hitGenres,
             )
         }
-        android.util.Log.i("DoubanHome", "search results -> ${results.size}")
+        info("search results -> ${results.size}")
         return TmdbSearchResponse(
             results = results.distinctBy {
                 "${it.media_type}:${it.id}|${it.title ?: it.name}|${it.release_date ?: it.first_air_date ?: ""}"
@@ -497,7 +596,55 @@ class DoubanCatalogApi @Inject constructor(
         )
     }
 
+    private fun cmsVirtualId(title: String, type: String): Int {
+        val raw = "${title.trim()}|${type.trim()}".hashCode()
+        val positive = (raw and 0x7FFF_FFFF).coerceAtLeast(1)
+        return -positive
+    }
+
+    private fun kidsGenreIdsFor(
+        genres: Collection<String>,
+        typeName: String = "",
+        title: String = "",
+    ): List<Int> {
+        val tokens = buildList {
+            addAll(genres)
+            if (typeName.isNotBlank()) add(typeName)
+        }
+        val ids = LinkedHashSet<Int>()
+        for (t in tokens) {
+            if (t.contains("动画") || t.contains("动漫") || t.equals("Animation", ignoreCase = true)) ids += 16
+            if (t.contains("少儿") || t.contains("儿童") || t.contains("幼儿") || t.equals("Kids", ignoreCase = true)) ids += 10762
+            if (t.contains("家庭") || t.contains("亲子") || t.equals("Family", ignoreCase = true)) ids += 10751
+        }
+        if (ids.isEmpty() && (title.contains("儿童版") || title.contains("宝宝") || title.contains("少儿"))) {
+            ids += 10762
+        }
+        return ids.toList()
+    }
+
     private suspend fun movieDetail(id: Int, full: Boolean): TmdbMovieDetailDto {
+        if (id < 0) {
+            val meta = cmsOnlyMeta[id] ?: return TmdbMovieDetailDto(id = id)
+            val clean = cleanTitle(meta.title)
+            val hint = com.shieldstream.tv.data.repository.streams.CmsStreams.MatchHint(
+                isTv = false,
+                isAnime = meta.genres.any { it.contains("动画") || it.contains("动漫") },
+            )
+            val desc = if (full) {
+                runCatching { cms.getDescription(clean, hint) }.getOrDefault("").ifBlank { meta.overview }
+            } else {
+                meta.overview
+            }
+            return TmdbMovieDetailDto(
+                id = id,
+                title = clean,
+                overview = desc,
+                poster_path = meta.posterUrl,
+                backdrop_path = meta.posterUrl,
+                genres = meta.genres.map { TmdbGenreDto(name = it) },
+            )
+        }
         val (abstractDto, initialRexxar) = coroutineScope {
             val absJob = async { safeAbstract(id.toString()) }
             val rexJob = async {
@@ -557,6 +704,40 @@ class DoubanCatalogApi @Inject constructor(
     }
 
     private suspend fun tvDetail(id: Int, full: Boolean): TmdbTvDetailDto {
+        if (id < 0) {
+            val meta = cmsOnlyMeta[id] ?: return TmdbTvDetailDto(id = id)
+            val clean = cleanTitle(meta.title)
+            val hint = com.shieldstream.tv.data.repository.streams.CmsStreams.MatchHint(
+                isTv = true,
+                isAnime = meta.genres.any { it.contains("动画") || it.contains("动漫") },
+            )
+            titleOf[id] = clean
+            hintOf[id] = hint
+            val (epsCount, synopsis) = coroutineScope {
+                val epsJob = async { if (full) runCatching { cms.getEpisodes(clean, hint).size }.getOrDefault(0) else 0 }
+                val descJob = async {
+                    if (full) runCatching { cms.getDescription(clean, hint) }.getOrDefault("").ifBlank { meta.overview } else meta.overview
+                }
+                epsJob.await() to descJob.await()
+            }
+            val seasons = if (epsCount > 0) listOf(
+                com.shieldstream.tv.network.dto.TmdbSeasonSummaryDto(
+                    season_number = 1,
+                    name = "第1季",
+                    episode_count = epsCount,
+                ),
+            ) else emptyList()
+            return TmdbTvDetailDto(
+                id = id,
+                name = clean,
+                overview = synopsis,
+                poster_path = meta.posterUrl,
+                backdrop_path = meta.posterUrl,
+                genres = meta.genres.map { TmdbGenreDto(name = it) },
+                seasons = seasons,
+                number_of_seasons = if (epsCount > 0) 1 else 0,
+            )
+        }
         val (abstractDto, initialRexxar) = coroutineScope {
             val absJob = async { safeAbstract(id.toString()) }
             val rexJob = async {
@@ -827,6 +1008,7 @@ class DoubanCatalogApi @Inject constructor(
     suspend fun getSeriesWorks(item: com.shieldstream.tv.model.CatalogItem): List<com.shieldstream.tv.model.CatalogItem> =
         withContext(Dispatchers.IO) {
             if (item.type != com.shieldstream.tv.model.MediaType.TV) return@withContext emptyList()
+            if ((item.id.toIntOrNull() ?: 0) < 0) return@withContext emptyList()
             val queries = seriesQueryCandidates(item.title)
             val base = queries.lastOrNull().orEmpty()
             if (base.length < 2) return@withContext emptyList()
@@ -1097,6 +1279,7 @@ class DoubanCatalogApi @Inject constructor(
         const val ABSTRACT_CACHE_MS = 6 * 60 * 60 * 1000L
         const val ABSTRACT_COOLDOWN_MS = 5 * 60 * 1000L
         const val SERIES_CACHE_MS = 30 * 60 * 1000L
+        const val SEARCH_CACHE_MS = 30 * 1000L
         const val RATE_LIMIT_COOLDOWN_MS = 60_000L
         const val REXXAR_BASE = "https://m.douban.com/rexxar/api/v2"
         const val PAGE_SIZE = 20

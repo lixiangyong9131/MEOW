@@ -14,6 +14,7 @@ import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import com.shieldstream.tv.R
 import com.shieldstream.tv.domain.DownloadsRepository
+import com.shieldstream.tv.media.DohDns
 import com.shieldstream.tv.model.Download
 import com.shieldstream.tv.model.DownloadStatus
 import com.shieldstream.tv.strings.R as StringsR
@@ -24,19 +25,22 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Descarga un fichero al disco, retomando donde se quedó (cabecera Range) si se corta o se pausa.
- * De una en una: las demás esperan en cola.
+ * Permite hasta 5 descargas simultáneas.
  */
 @HiltWorker
 class DownloadWorker @AssistedInject constructor(
@@ -48,16 +52,17 @@ class DownloadWorker @AssistedInject constructor(
     private val texts: Texts,
 ) : CoroutineWorker(context, params) {
 
-    private val client = baseClient.newBuilder()
-        .readTimeout(60, TimeUnit.SECONDS)
-        .callTimeout(0, TimeUnit.SECONDS)
-        .build()
+    private val client: OkHttpClient = sharedDownloadClient(baseClient)
+
+    private fun isAborted(id: String): Boolean =
+        isStopped || ActiveDownloadRegistry.isCancelled(id) || downloads.find(id) == null
 
     override suspend fun doWork(): Result {
         val id = inputData.getString(KEY_ID) ?: return Result.failure()
-        return ONE_AT_A_TIME.withLock {
-            val d = downloads.find(id) ?: return@withLock Result.success()
-            if (d.status == DownloadStatus.PAUSED || d.isDone) return@withLock Result.success()
+        if (isAborted(id)) return Result.success()
+        return DOWNLOAD_SLOTS.withPermit {
+            val d = downloads.find(id) ?: return@withPermit Result.success()
+            if (isAborted(id) || d.status == DownloadStatus.PAUSED || d.isDone) return@withPermit Result.success()
             runCatching { setForeground(foregroundInfo(d, 0)) }
             downloads.update(id) { it.copy(status = DownloadStatus.RUNNING, error = null) }
             try {
@@ -66,16 +71,19 @@ class DownloadWorker @AssistedInject constructor(
                 try {
                     withContext(Dispatchers.IO) { transfer(current) }
                 } catch (e: LinkExpired) {
+                    if (isAborted(id)) return@withPermit Result.success()
                     if (current.source == null) throw e
                     current = withFreshLink(current)
                     withContext(Dispatchers.IO) { transfer(current) }
                 }
                 Result.success()
             } catch (e: LinkExpired) {
+                if (isAborted(id)) return@withPermit Result.success()
                 downloads.update(id) { it.copy(status = DownloadStatus.FAILED, error = texts.get(StringsR.string.downloads_link_expired)) }
                 Result.failure()
             } catch (e: IOException) {
-                if (isStopped) return@withLock Result.success()
+                if (isAborted(id)) return@withPermit Result.success()
+                if (downloads.find(id)?.status == DownloadStatus.PAUSED) return@withPermit Result.success()
                 Log.w(TAG, "Descarga interrumpida (${e.message}); se reintenta")
                 if (runAttemptCount >= MAX_ATTEMPTS) {
                     downloads.update(id) { it.copy(status = DownloadStatus.FAILED, error = e.message) }
@@ -84,8 +92,19 @@ class DownloadWorker @AssistedInject constructor(
                     downloads.update(id) { it.copy(status = DownloadStatus.QUEUED) }
                     Result.retry()
                 }
+            } finally {
+                if (ActiveDownloadRegistry.isCancelled(id) || downloads.find(id) == null) {
+                    cleanupFiles(d.filePath)
+                }
             }
         }
+    }
+
+    private fun cleanupFiles(filePath: String) {
+        val target = File(filePath)
+        runCatching { target.delete() }
+        runCatching { File(target.parentFile, "${target.name}.tmp").delete() }
+        runCatching { HlsPlaylistParser.segmentDirFor(target).deleteRecursively() }
     }
 
     private suspend fun withFreshLink(d: Download): Download {
@@ -99,17 +118,37 @@ class DownloadWorker @AssistedInject constructor(
     }
 
     private suspend fun transfer(d: Download) {
+        if (HlsPlaylistParser.looksLikeHlsUrl(d.url)) {
+            transferHls(d)
+            return
+        }
         val file = File(d.filePath)
         file.parentFile?.mkdirs()
         var have = if (file.exists()) file.length() else 0L
-        val request = Request.Builder().url(d.url).apply { if (have > 0) header("Range", "bytes=$have-") }.build()
-        client.newCall(request).execute().use { response ->
+        val request = Request.Builder()
+            .url(d.url)
+            .header("User-Agent", USER_AGENT)
+            .apply { if (have > 0) header("Range", "bytes=$have-") }
+            .build()
+        ActiveDownloadRegistry.executeCall(d.id, client.newCall(request)) { it.execute() }.use { response ->
             if (response.code == 416 && d.totalBytes > 0 && have >= d.totalBytes) {
                 finish(d.id, have)
                 return
             }
             if (response.code in setOf(401, 403, 404, 410)) throw LinkExpired()
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+            if (HlsPlaylistParser.isHlsContentType(response.header("Content-Type"))) {
+                val hlsPath = ensureHlsExtension(file).path
+                val updated = if (hlsPath != d.filePath) {
+                    downloads.update(d.id) { it.copy(filePath = hlsPath) }
+                    d.copy(filePath = hlsPath)
+                } else {
+                    d
+                }
+                response.close()
+                transferHls(updated)
+                return
+            }
             val body = response.body ?: throw IOException("Sin contenido")
             if (have > 0 && response.code != 206) {
                 // El servidor no permite retomar: se empieza de cero.
@@ -126,7 +165,7 @@ class DownloadWorker @AssistedInject constructor(
                 var lastUi = 0L
                 var lastNotice = 0L
                 while (true) {
-                    if (isStopped || !currentCoroutineContext().isActive) return
+                    if (isAborted(d.id) || !currentCoroutineContext().isActive) return
                     val read = input.read(buffer)
                     if (read < 0) break
                     out.write(buffer, 0, read)
@@ -144,9 +183,53 @@ class DownloadWorker @AssistedInject constructor(
                 }
             }
             if (total > 0 && have < total) throw IOException("Incompleto: $have de $total")
-            finish(d.id, have)
+            if (!isAborted(d.id)) finish(d.id, have)
         }
     }
+
+    private suspend fun transferHls(d: Download) {
+        val hlsFile = ensureHlsExtension(File(d.filePath))
+        if (hlsFile.path != d.filePath) {
+            downloads.update(d.id) { it.copy(filePath = hlsFile.path) }
+        }
+        val lastUi = AtomicLong(0L)
+        val lastNotice = AtomicLong(0L)
+        val downloader = HlsDownloader(
+            downloadId = d.id,
+            client = client,
+            userAgent = USER_AGENT,
+            isStopped = { isAborted(d.id) },
+            onProgress = { downloaded, total ->
+                val now = System.currentTimeMillis()
+                val prevUi = lastUi.get()
+                if (now - prevUi > UI_INTERVAL_MS && lastUi.compareAndSet(prevUi, now)) {
+                    downloads.update(d.id) { it.copy(downloadedBytes = downloaded, totalBytes = total) }
+                }
+                val prevNotice = lastNotice.get()
+                if (now - prevNotice > NOTIFICATION_INTERVAL_MS && total > 0 && lastNotice.compareAndSet(prevNotice, now)) {
+                    val pct = ((downloaded * 100) / total).toInt().coerceIn(0, 99)
+                    runCatching { setForeground(foregroundInfo(d, pct)) }
+                }
+            },
+        )
+        try {
+            val totalBytes = downloader.download(d.url, hlsFile)
+            if (!isAborted(d.id)) {
+                finish(d.id, totalBytes)
+            }
+        } catch (_: HlsDownloader.CancelledException) {
+            return
+        } catch (_: HlsDownloader.HlsAuthOrExpiredException) {
+            throw LinkExpired()
+        }
+    }
+
+    private fun ensureHlsExtension(file: File): File =
+        if (file.extension.equals("m3u8", ignoreCase = true)) {
+            file
+        } else {
+            File(file.parentFile, "${file.nameWithoutExtension}.m3u8")
+        }
 
     @android.annotation.SuppressLint("MissingPermission") // runCatching cubre el permiso de notificaciones denegado.
     private fun finish(id: String, bytes: Long) {
@@ -195,10 +278,34 @@ class DownloadWorker @AssistedInject constructor(
         private const val TAG = "Downloads"
         private const val CHANNEL_ID = "downloads"
         private const val NOTIFICATION_ID = 7301
-        private const val BUFFER = 256 * 1024
-        private const val UI_INTERVAL_MS = 1_000L
-        private const val NOTIFICATION_INTERVAL_MS = 5_000L
+        private const val BUFFER = 512 * 1024
+        private const val UI_INTERVAL_MS = 800L
+        private const val NOTIFICATION_INTERVAL_MS = 3_000L
         private const val MAX_ATTEMPTS = 6
-        private val ONE_AT_A_TIME = Mutex()
+        private const val MAX_CONCURRENT_DOWNLOADS = 5
+        private const val USER_AGENT = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+        private val DOWNLOAD_SLOTS = Semaphore(MAX_CONCURRENT_DOWNLOADS)
+
+        @Volatile
+        private var cachedClient: OkHttpClient? = null
+
+        private fun sharedDownloadClient(base: OkHttpClient): OkHttpClient =
+            cachedClient ?: synchronized(this) {
+                cachedClient ?: base.newBuilder()
+                    .dns(DohDns)
+                    .dispatcher(
+                        Dispatcher().apply {
+                            maxRequests = 64
+                            maxRequestsPerHost = 16
+                        },
+                    )
+                    .connectionPool(ConnectionPool(16, 2, TimeUnit.MINUTES))
+                    .connectTimeout(12, TimeUnit.SECONDS)
+                    .readTimeout(30, TimeUnit.SECONDS)
+                    .callTimeout(0, TimeUnit.SECONDS)
+                    .followRedirects(true)
+                    .build()
+                    .also { cachedClient = it }
+            }
     }
 }

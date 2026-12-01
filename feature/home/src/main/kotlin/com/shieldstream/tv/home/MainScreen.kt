@@ -13,10 +13,14 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -70,6 +74,8 @@ fun MainScreen(
     @Suppress("UNUSED_PARAMETER") onPlaySomething: (CatalogItem, EpisodeTarget?) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenDownloads: () -> Unit = {},
+    onOpenCachedShow: (CatalogItem) -> Unit = {},
+    onPlayOffline: () -> Unit = {},
     @Suppress("UNUSED_PARAMETER") profileInitial: String? = null,
     @Suppress("UNUSED_PARAMETER") profileAvatar: Int = 0,
     @Suppress("UNUSED_PARAMETER") profileImage: String? = null,
@@ -228,6 +234,10 @@ fun MainScreen(
                             onNewEpisodeClick = onOpenNewEpisode,
                             onUpNextClick = onUpNext,
                             onQuickPlay = { item -> onPlaySomething(item, null) },
+                            onPlayCached = { item ->
+                                if (downloadsViewModel.playItem(item)) onPlayOffline()
+                            },
+                            onOpenCachedShow = onOpenCachedShow,
                             onBackToTop = openRail,
                             contentFocusRequester = feedRequester,
                             onOpenRail = openRail,
@@ -282,15 +292,22 @@ fun MainScreen(
             )
         }
 
-        downloadIndicatorState(downloadList)?.let { indicator ->
-            DownloadIndicator(
-                state = indicator,
-                onClick = onOpenDownloads,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 20.dp, end = 28.dp)
-                    .zIndex(6f),
-            )
+        val statusTop = if (adaptive.isTv) 0.dp else WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        val navBottom = if (adaptive.isTv) 0.dp else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        if (!adaptive.isTv) {
+            downloadIndicatorState(downloadList)?.let { indicator ->
+                DownloadIndicator(
+                    state = indicator,
+                    onClick = onOpenDownloads,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(
+                            top = (if (adaptive.isPhone) 12.dp else 20.dp) + statusTop,
+                            end = if (adaptive.isPhone) 16.dp else 28.dp,
+                        )
+                        .zIndex(6f),
+                )
+            }
         }
 
         AnimatedVisibility(
@@ -299,7 +316,7 @@ fun MainScreen(
             exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 44.dp)
+                .padding(bottom = if (useBottomNav) 84.dp + navBottom else 44.dp)
                 .zIndex(6f),
         ) {
             Box(
