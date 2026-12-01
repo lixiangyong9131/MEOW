@@ -271,6 +271,34 @@ class HomeViewModel @Inject constructor(
             }
             return@combine UnifiedHomeUiState.Loading
         }
+        val metadataByKey = buildMap<String, CatalogItem> {
+            fun collect(rows: List<CatalogRow>) {
+                for (r in rows) {
+                    for (it in r.items) {
+                        val existing = get(it.key)
+                        if (existing == null) {
+                            put(it.key, it)
+                        } else if ((existing.overview.isBlank() && it.overview.isNotBlank()) || (existing.rating == null && it.rating != null)) {
+                            put(
+                                it.key,
+                                existing.copy(
+                                    overview = existing.overview.ifBlank { it.overview },
+                                    rating = existing.rating ?: it.rating,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+            continueList?.let(::collect)
+            myListList?.let(::collect)
+            catalog?.values?.forEach(::collect)
+            extras.values.forEach { list ->
+                for (it in list) {
+                    if (!containsKey(it.key)) put(it.key, it)
+                }
+            }
+        }
         val sections = buildList {
             val seenIds = HashSet<String>()
             fun uniqueRow(row: CatalogRow): CatalogRow =
@@ -280,7 +308,16 @@ class HomeViewModel @Inject constructor(
                 add(SectionedRow(RailDestination.HOME, null, uniqueRow(row)))
             }
             cachedList.forEach { row ->
-                add(SectionedRow(RailDestination.HOME, null, uniqueRow(row)))
+                val enriched = row.copy(
+                    items = row.items.map { item ->
+                        val ref = metadataByKey[item.key]
+                        item.copy(
+                            overview = item.overview.ifBlank { ref?.overview.orEmpty() },
+                            rating = item.rating ?: ref?.rating,
+                        )
+                    },
+                )
+                add(SectionedRow(RailDestination.HOME, null, uniqueRow(enriched)))
             }
             myListList.orEmpty().forEach { row ->
                 add(SectionedRow(RailDestination.HOME, null, uniqueRow(row.withItemLimit(maxItems))))

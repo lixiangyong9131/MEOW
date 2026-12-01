@@ -4,18 +4,24 @@ import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -44,6 +50,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -61,8 +68,10 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -95,7 +104,7 @@ import com.shieldstream.tv.ui.theme.LocalAdaptiveLayout
 import kotlinx.coroutines.launch
 
 private enum class SettingsSectionTab(@param:StringRes val labelRes: Int) {
-    SOURCES(StringsR.string.settings_cms_sources_title),
+    SOURCES(StringsR.string.settings_tab_sources),
     PLAYBACK(StringsR.string.settings_playback),
     SYSTEM(StringsR.string.settings_about),
 }
@@ -336,6 +345,12 @@ private fun NetflixSettingsLayout(
         }
     }
 
+    val swipeTabsModifier = Modifier.swipeSettingsTabs(
+        enabled = adaptive.showTouchControls,
+        currentTab = activeTab,
+        onChangeTab = { activeTab = it },
+    )
+
     if (adaptive.useBottomNav) {
         Column(
             Modifier
@@ -365,40 +380,69 @@ private fun NetflixSettingsLayout(
                     color = Color.White,
                 )
             }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            val selectedIndex = SettingsSectionTab.entries.indexOf(activeTab).coerceAtLeast(0)
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .height(40.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.White.copy(alpha = 0.08f))
+                    .padding(3.dp),
             ) {
-                SettingsSectionTab.entries.forEach { tab ->
-                    val selected = tab == activeTab
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(38.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(if (selected) Color.White else Color.White.copy(alpha = 0.08f))
-                            .tvClickable { activeTab = tab }
-                            .padding(horizontal = 8.dp),
-                    ) {
-                        Text(
-                            text = localizedStringResource(tab.labelRes),
-                            color = if (selected) Color.Black else Color.White.copy(alpha = 0.75f),
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                val tabWidth = maxWidth / SettingsSectionTab.entries.size
+                val sliderOffset by animateDpAsState(
+                    targetValue = tabWidth * selectedIndex,
+                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                    label = "mobileSettingsTabSlider",
+                )
+                Box(
+                    Modifier
+                        .offset(x = sliderOffset)
+                        .width(tabWidth)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White),
+                )
+                Row(Modifier.fillMaxSize()) {
+                    SettingsSectionTab.entries.forEach { tab ->
+                        val selected = tab == activeTab
+                        val textColor by animateColorAsState(
+                            targetValue = if (selected) Color.Black else Color.White.copy(alpha = 0.78f),
+                            animationSpec = tween(160),
+                            label = "mobileSettingsTabText",
                         )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(50))
+                                .tvClickable { activeTab = tab }
+                                .padding(horizontal = 8.dp),
+                        ) {
+                            Text(
+                                text = localizedStringResource(tab.labelRes),
+                                color = textColor,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
-            Box(Modifier.weight(1f).fillMaxWidth()) {
+            Box(Modifier.weight(1f).fillMaxWidth().then(swipeTabsModifier)) {
                 AnimatedContent(
                     targetState = activeTab,
-                    transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(100)) },
+                    transitionSpec = {
+                        val forward = targetState.ordinal >= initialState.ordinal
+                        val enter = slideInHorizontally(tween(200)) { if (forward) it / 3 else -it / 3 } + fadeIn(tween(180))
+                        val exit = slideOutHorizontally(tween(160)) { if (forward) -it / 4 else it / 4 } + fadeOut(tween(120))
+                        enter togetherWith exit
+                    },
                     label = "mobileSettingsTabContent",
                 ) { currentTab ->
                     SectionContentPane(currentTab, horizontalInset = 16.dp)
@@ -511,6 +555,15 @@ private fun NetflixSettingsLayout(
                 .weight(1f)
                 .fillMaxHeight()
                 .padding(top = statusTop)
+                .then(swipeTabsModifier)
+                .onPreviewKeyEvent { event ->
+                    if (adaptive.isTv && event.type == KeyEventType.KeyDown && event.key == Key.DirectionLeft) {
+                        scope.launch { railRequesters[activeTab]?.requestFocusWithRetry() }
+                        true
+                    } else {
+                        false
+                    }
+                }
                 .onFocusChanged { rightPaneFocused = it.hasFocus },
         ) {
             ProvideMinimalScroll(margin = 48.dp) {
@@ -634,5 +687,37 @@ private fun CmsSourcesEntryCard(
                 color = if (enabledCount > 0) SettingsGreen else SettingsAmber,
             )
         }
+    }
+}
+
+@Composable
+private fun Modifier.swipeSettingsTabs(
+    enabled: Boolean,
+    currentTab: SettingsSectionTab,
+    onChangeTab: (SettingsSectionTab) -> Unit,
+): Modifier {
+    if (!enabled) return this
+    val latestTab by rememberUpdatedState(currentTab)
+    val latestOnChange by rememberUpdatedState(onChangeTab)
+    val thresholdPx = with(LocalDensity.current) { 56.dp.toPx() }
+    return pointerInput(thresholdPx) {
+        var totalDrag = 0f
+        detectHorizontalDragGestures(
+            onDragStart = { totalDrag = 0f },
+            onDragCancel = { totalDrag = 0f },
+            onDragEnd = {
+                val tabs = SettingsSectionTab.entries
+                val idx = tabs.indexOf(latestTab)
+                if (totalDrag <= -thresholdPx && idx < tabs.lastIndex) {
+                    latestOnChange(tabs[idx + 1])
+                } else if (totalDrag >= thresholdPx && idx > 0) {
+                    latestOnChange(tabs[idx - 1])
+                }
+                totalDrag = 0f
+            },
+            onHorizontalDrag = { _, dragAmount ->
+                totalDrag += dragAmount
+            },
+        )
     }
 }

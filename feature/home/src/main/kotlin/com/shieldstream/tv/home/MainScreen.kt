@@ -111,7 +111,10 @@ fun MainScreen(
                 searchOpen = true
                 railOpen = false
                 if (!useBottomNav) {
-                    scope.launch { searchRequester.requestFocusWithRetry() }
+                    scope.launch {
+                        androidx.compose.runtime.withFrameNanos { }
+                        searchRequester.requestFocusWithRetry()
+                    }
                 }
             }
             RailDestination.HOME,
@@ -274,7 +277,7 @@ fun MainScreen(
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.16f))
+                        .background(Color.Black.copy(alpha = 0.42f))
                         .pointerInput(Unit) { detectTapGestures { closeRailToContent() } },
                 )
             }
@@ -294,7 +297,7 @@ fun MainScreen(
 
         val statusTop = if (adaptive.isTv) 0.dp else WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val navBottom = if (adaptive.isTv) 0.dp else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        if (!adaptive.isTv) {
+        if (!adaptive.isTv && !searchOpen) {
             downloadIndicatorState(downloadList)?.let { indicator ->
                 DownloadIndicator(
                     state = indicator,

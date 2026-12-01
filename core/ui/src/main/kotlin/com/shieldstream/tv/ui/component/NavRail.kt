@@ -106,14 +106,14 @@ fun NavRail(
     val railBrush = remember(expanded) {
         if (expanded) {
             Brush.horizontalGradient(
-                0f to Color.Black.copy(alpha = 0.86f),
-                0.76f to Color.Black.copy(alpha = 0.62f),
+                0f to Color.Black.copy(alpha = 0.28f),
+                0.75f to Color.Black.copy(alpha = 0.14f),
                 1f to Color.Transparent,
             )
         } else {
             Brush.horizontalGradient(
-                0f to Color.Black.copy(alpha = 0.64f),
-                0.68f to Color.Black.copy(alpha = 0.28f),
+                0f to Color.Black.copy(alpha = 0.16f),
+                0.68f to Color.Black.copy(alpha = 0.06f),
                 1f to Color.Transparent,
             )
         }
@@ -137,8 +137,13 @@ fun NavRail(
         modifier = modifier
             .fillMaxHeight()
             .width(railWidth)
-            .background(railBrush)
-            .background(frostSheen)
+            .then(
+                if (expanded) {
+                    Modifier.background(railBrush).background(frostSheen)
+                } else {
+                    Modifier
+                },
+            )
             .focusProperties { canFocus = expanded }
             .onFocusChanged {
                 hasFocus = it.hasFocus

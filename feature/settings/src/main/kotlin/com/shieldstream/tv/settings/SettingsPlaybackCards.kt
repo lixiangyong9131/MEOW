@@ -328,14 +328,6 @@ internal fun DeviceOptimizationCard(
         onClick = {
             onChange(if (optimization == DeviceOptimization.AUTOMATIC) DeviceOptimization.CUSTOM else DeviceOptimization.AUTOMATIC)
         },
-        modifier = Modifier.onPreviewKeyEvent { event ->
-            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-            when (event.key) {
-                Key.DirectionLeft -> { onChange(DeviceOptimization.AUTOMATIC); true }
-                Key.DirectionRight -> { onChange(DeviceOptimization.CUSTOM); true }
-                else -> false
-            }
-        },
     ) { _ ->
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -390,14 +382,6 @@ internal fun DeviceOptimizationCard(
 internal fun SeekModeCard(thumbnails: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
     FocusCard(
         onClick = { if (enabled) onChange(!thumbnails) },
-        modifier = Modifier.onPreviewKeyEvent { event ->
-            if (!enabled || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-            when (event.key) {
-                Key.DirectionLeft -> { onChange(true); true }
-                Key.DirectionRight -> { onChange(false); true }
-                else -> false
-            }
-        },
     ) { _ ->
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -441,18 +425,10 @@ internal fun qualityLabel(quality: Quality): String = if (quality == Quality.UNK
 @Composable
 internal fun BufferCard(seconds: Int, enabled: Boolean, onChange: (Int) -> Unit) {
     FocusCard(
-        modifier = Modifier.onPreviewKeyEvent { event ->
-            if (!enabled || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-            when (event.key) {
-                Key.DirectionLeft -> {
-                    if (seconds > MIN_BUFFER) onChange(-10)
-                    true
-                }
-                Key.DirectionRight -> {
-                    if (seconds < MAX_BUFFER) onChange(10)
-                    true
-                }
-                else -> false
+        onClick = {
+            if (enabled) {
+                val delta = if (seconds >= MAX_BUFFER) MIN_BUFFER - seconds else 10
+                onChange(delta)
             }
         },
     ) { focused ->

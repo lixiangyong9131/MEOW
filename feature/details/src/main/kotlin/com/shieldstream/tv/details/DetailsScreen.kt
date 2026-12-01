@@ -48,6 +48,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -55,6 +56,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -205,7 +207,7 @@ private fun DetailsContent(
     }
     var actionsOpen by remember { mutableStateOf(false) }
     var openDownloadsDirectly by remember { mutableStateOf(false) }
-    var cacheMenuOpen by remember { mutableStateOf(false) }
+    var cacheMenuOpen by rememberSaveable { mutableStateOf(false) }
     var seriesOpen by remember { mutableStateOf(false) }
     var restoreFocusToSeries by remember { mutableStateOf(false) }
     var skipDialogOpen by remember { mutableStateOf(false) }
@@ -637,7 +639,6 @@ private fun DetailsContent(
                             viewModel.download(episodes, quality)
                         },
                         onOpenManager = {
-                            cacheMenuOpen = false
                             onOpenDownloads()
                         },
                         onDismiss = { cacheMenuOpen = false },
@@ -677,7 +678,6 @@ private fun DetailsContent(
                             viewModel.clearShowDownloads()
                         },
                         onOpenManager = {
-                            cacheMenuOpen = false
                             onOpenDownloads()
                         },
                         onDismiss = { cacheMenuOpen = false },
@@ -962,10 +962,17 @@ private fun InfoBlock(
 
         val progress = state.mainProgress
         val resumable = progress?.isResumable == true
-        val episodeCode = state.selectedEpisode?.takeIf { state.isSeries }?.let { " ${it.localizedCode()}" }.orEmpty()
+        val episodeCode = state.selectedEpisode?.takeIf { state.isSeries }?.let { ep ->
+            if (adaptive.isPhone && ep.season == 1) {
+                " ${localizedStringResource(StringsR.string.details_more_episode, ep.number)}"
+            } else {
+                " ${ep.localizedCode()}"
+            }
+        }.orEmpty()
         val playLabel = when {
             state.pendingPlay -> localizedStringResource(StringsR.string.details_preparing)
             isLocallyCached && resumable -> localizedStringResource(StringsR.string.details_resume_episode, episodeCode)
+            isLocallyCached && adaptive.isPhone -> localizedStringResource(StringsR.string.details_play_episode, episodeCode)
             isLocallyCached -> localizedStringResource(StringsR.string.downloads_play_offline)
             sourcesLoading -> localizedStringResource(StringsR.string.details_finding_sources)
             noSourcesTerminal -> localizedStringResource(StringsR.string.details_no_sources)
@@ -975,62 +982,118 @@ private fun InfoBlock(
         val hasCacheButton = cacheLabel != null && onCacheClick != null
         val hasSeriesWorks = onOpenSeriesWorks != null
         val hasTrailer = onTrailer != null
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = if (adaptive.isTv) Modifier.wrapContentWidth(Alignment.Start, unbounded = true) else Modifier.fillMaxWidth(),
-        ) {
-            TvButton(
-                text = playLabel,
-                icon = AppIcons.Play,
-                loading = state.pendingPlay || (sourcesLoading && !isLocallyCached),
-                emphasis = TvButtonEmphasis.Primary,
-                onClick = onPlay,
-                enabled = interactive,
-                modifier = Modifier
-                    .focusRequester(playRequester)
-                    .then(if (adaptive.isTv) Modifier.horizontalRowBoundary(stopLeft = true, stopRight = false) else Modifier),
-            )
-            if (hasCacheButton) {
+        if (adaptive.isPhone) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 TvButton(
-                    text = cacheLabel!!,
-                    icon = cacheIcon,
-                    onClick = onCacheClick!!,
-                    enabled = interactive,
-                )
-            }
-            TvButton(
-                text = localizedStringResource(
-                    if (state.inMyList) StringsR.string.details_in_my_list else StringsR.string.details_my_list,
-                ),
-                icon = if (state.inMyList) AppIcons.Check else AppIcons.Add,
-                onClick = onToggleMyList,
-                enabled = interactive,
-                modifier = if (adaptive.isTv) Modifier.horizontalRowBoundary(stopLeft = false, stopRight = !hasSeriesWorks && !hasTrailer) else Modifier,
-            )
-            if (onOpenSeriesWorks != null) {
-                TvButton(
-                    text = localizedStringResource(StringsR.string.details_series_works),
-                    icon = AppIcons.List,
-                    onClick = onOpenSeriesWorks,
+                    text = playLabel,
+                    icon = AppIcons.Play,
+                    loading = state.pendingPlay || (sourcesLoading && !isLocallyCached),
+                    emphasis = TvButtonEmphasis.Primary,
+                    onClick = onPlay,
                     enabled = interactive,
                     modifier = Modifier
-                        .focusRequester(seriesRequester)
-                        .then(if (adaptive.isTv) Modifier.horizontalRowBoundary(stopLeft = false, stopRight = !hasTrailer) else Modifier),
+                        .weight(1f, fill = false)
+                        .focusRequester(playRequester),
                 )
-            }
-            if (onTrailer != null) {
-                TvButton(
-                    text = localizedStringResource(StringsR.string.details_trailer),
-                    icon = AppIcons.Movie,
-                    onClick = onTrailer,
+                if (hasCacheButton) {
+                    PhoneActionIconButton(
+                        icon = AppIcons.CloudDownload,
+                        label = localizedStringResource(StringsR.string.details_cache_short),
+                        contentDescription = cacheLabel!!,
+                        enabled = interactive,
+                        onClick = onCacheClick!!,
+                    )
+                }
+                PhoneActionIconButton(
+                    icon = if (state.inMyList) AppIcons.Heart else AppIcons.HeartAdd,
+                    label = localizedStringResource(StringsR.string.details_list_short),
+                    contentDescription = localizedStringResource(
+                        if (state.inMyList) StringsR.string.details_in_my_list else StringsR.string.details_my_list,
+                    ),
+                    activeTint = if (state.inMyList) AppColors.Accent else null,
                     enabled = interactive,
-                    modifier = if (adaptive.isTv) Modifier.horizontalRowBoundary(stopLeft = false, stopRight = true) else Modifier,
+                    onClick = onToggleMyList,
                 )
+                if (onOpenSeriesWorks != null) {
+                    PhoneActionIconButton(
+                        icon = AppIcons.List,
+                        contentDescription = localizedStringResource(StringsR.string.details_series_works),
+                        enabled = interactive,
+                        onClick = onOpenSeriesWorks,
+                        modifier = Modifier.focusRequester(seriesRequester),
+                    )
+                }
+                if (onTrailer != null) {
+                    PhoneActionIconButton(
+                        icon = AppIcons.Movie,
+                        contentDescription = localizedStringResource(StringsR.string.details_trailer),
+                        enabled = interactive,
+                        onClick = onTrailer,
+                    )
+                }
+            }
+        } else {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = if (adaptive.isTv) Modifier.wrapContentWidth(Alignment.Start, unbounded = true) else Modifier.fillMaxWidth(),
+            ) {
+                TvButton(
+                    text = playLabel,
+                    icon = AppIcons.Play,
+                    loading = state.pendingPlay || (sourcesLoading && !isLocallyCached),
+                    emphasis = TvButtonEmphasis.Primary,
+                    onClick = onPlay,
+                    enabled = interactive,
+                    modifier = Modifier
+                        .focusRequester(playRequester)
+                        .then(if (adaptive.isTv) Modifier.horizontalRowBoundary(stopLeft = true, stopRight = false) else Modifier),
+                )
+                if (hasCacheButton) {
+                    TvButton(
+                        text = cacheLabel!!,
+                        icon = cacheIcon,
+                        onClick = onCacheClick!!,
+                        enabled = interactive,
+                    )
+                }
+                TvButton(
+                    text = localizedStringResource(
+                        if (state.inMyList) StringsR.string.details_in_my_list else StringsR.string.details_my_list,
+                    ),
+                    icon = if (state.inMyList) AppIcons.Check else AppIcons.Add,
+                    onClick = onToggleMyList,
+                    enabled = interactive,
+                    modifier = if (adaptive.isTv) Modifier.horizontalRowBoundary(stopLeft = false, stopRight = !hasSeriesWorks && !hasTrailer) else Modifier,
+                )
+                if (onOpenSeriesWorks != null) {
+                    TvButton(
+                        text = localizedStringResource(StringsR.string.details_series_works),
+                        icon = AppIcons.List,
+                        onClick = onOpenSeriesWorks,
+                        enabled = interactive,
+                        modifier = Modifier
+                            .focusRequester(seriesRequester)
+                            .then(if (adaptive.isTv) Modifier.horizontalRowBoundary(stopLeft = false, stopRight = !hasTrailer) else Modifier),
+                    )
+                }
+                if (onTrailer != null) {
+                    TvButton(
+                        text = localizedStringResource(StringsR.string.details_trailer),
+                        icon = AppIcons.Movie,
+                        onClick = onTrailer,
+                        enabled = interactive,
+                        modifier = if (adaptive.isTv) Modifier.horizontalRowBoundary(stopLeft = false, stopRight = true) else Modifier,
+                    )
+                }
             }
         }
         val probedSources = sourcesReady?.sources.orEmpty()
-            .filter { state.sourceProbes.containsKey(it.id) }
+            .filter { state.sourceProbes[it.id]?.ok == true }
         val probingInFlight = sourcesLoading ||
             (sourcesReady != null && !state.probingDone && probedSources.isEmpty() && eligibleCount > 0)
         Column(Modifier.fillMaxWidth().heightIn(min = 96.dp)) {
@@ -1049,25 +1112,35 @@ private fun InfoBlock(
             )
             Spacer(Modifier.height(8.dp))
             when {
-                probedSources.isNotEmpty() -> androidx.compose.foundation.lazy.LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(vertical = 4.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    items(probedSources.size, key = { i -> probedSources[i].id }) { i ->
-                        val src = probedSources[i]
-                        val probe = state.sourceProbes[src.id]
-                        ProbeCard(
-                            label = src.title,
-                            detail = probe?.summary.orEmpty(),
-                            ok = probe?.ok == true,
-                            pingMs = probe?.pingMs,
-                            onClick = { onPlaySource(src) },
-                            modifier = Modifier.horizontalRowBoundary(
-                                stopLeft = i == 0,
-                                stopRight = i == probedSources.lastIndex,
-                            ),
-                        )
+                probedSources.isNotEmpty() -> {
+                    val sourcesRowState = androidx.compose.foundation.lazy.rememberLazyListState()
+                    val firstSourceId = probedSources.firstOrNull()?.id
+                    LaunchedEffect(state.details.item.key, state.selectedEpisode?.season, state.selectedEpisode?.number, firstSourceId) {
+                        if (!sourcesRowState.isScrollInProgress) {
+                            sourcesRowState.scrollToItem(0)
+                        }
+                    }
+                    androidx.compose.foundation.lazy.LazyRow(
+                        state = sourcesRowState,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(vertical = 4.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        items(probedSources.size, key = { i -> probedSources[i].id }) { i ->
+                            val src = probedSources[i]
+                            val probe = state.sourceProbes[src.id]
+                            ProbeCard(
+                                label = src.title,
+                                detail = probe?.summary.orEmpty(),
+                                ok = probe?.ok == true,
+                                pingMs = probe?.pingMs,
+                                onClick = { onPlaySource(src) },
+                                modifier = Modifier.horizontalRowBoundary(
+                                    stopLeft = i == 0,
+                                    stopRight = i == probedSources.lastIndex,
+                                ),
+                            )
+                        }
                     }
                 }
                 probingInFlight -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1485,6 +1558,64 @@ internal fun WatchBar(fraction: Float, modifier: Modifier = Modifier) {
                 .fillMaxWidth(fraction.coerceIn(0f, 1f))
                 .background(AppColors.Accent),
         )
+    }
+}
+
+@Composable
+private fun PhoneActionIconButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    label: String? = null,
+    active: Boolean = false,
+    activeTint: Color? = null,
+) {
+    val fg = when {
+        !enabled -> Color.White.copy(alpha = 0.35f)
+        activeTint != null -> activeTint
+        active -> Color.Black
+        else -> Color.White
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+        modifier = modifier
+            .height(40.dp)
+            .then(if (label == null) Modifier.width(40.dp) else Modifier)
+            .clip(androidx.compose.foundation.shape.CircleShape)
+            .background(
+                when {
+                    !enabled -> Color.White.copy(alpha = 0.06f)
+                    active -> Color.White
+                    else -> Color.White.copy(alpha = 0.14f)
+                },
+            )
+            .border(
+                1.dp,
+                if (active) Color.Transparent else Color.White.copy(alpha = 0.16f),
+                androidx.compose.foundation.shape.CircleShape,
+            )
+            .tvClickable(enabled = enabled, onClick = onClick)
+            .then(if (label != null) Modifier.padding(horizontal = 12.dp) else Modifier),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = fg,
+            modifier = Modifier.size(18.dp),
+        )
+        if (!label.isNullOrBlank()) {
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = label,
+                color = if (!enabled) Color.White.copy(alpha = 0.35f) else if (active) Color.Black else Color.White,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
     }
 }
 

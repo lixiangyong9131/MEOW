@@ -288,6 +288,7 @@
     <string name="photo_page_done">¡Listo! Ya está en la tele.</string>
     <string name="photo_page_error">No se pudo enviar. Inténtalo de nuevo.</string>
     <string name="settings_cat_sources">Servicios y fuentes</string>
+    <string name="settings_tab_sources">Fuentes</string>
     <string name="settings_cms_sources_title">Fuentes directas (CMS)</string>
     <string name="settings_cms_sources_summary">Ver o alternar fuentes integradas, añadir URLs CMS o importar desde el móvil</string>
     <string name="settings_cms_sources_manage">Pulsa OK para activar, desactivar, probar o priorizar; también puedes añadir una URL CMS V10 o usar el código QR.</string>

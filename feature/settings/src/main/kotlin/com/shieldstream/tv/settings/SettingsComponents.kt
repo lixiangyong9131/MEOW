@@ -146,19 +146,11 @@ internal fun SubtitleColor.shift(colors: List<SubtitleColor>, delta: Int): Subti
     return colors[(index + delta + colors.size) % colors.size]
 }
 
-/** On/Off setting row: OK toggles, Left selects On, Right selects Off. */
+/** On/Off setting row: OK toggles. */
 @Composable
 internal fun OnOffCard(title: String, summary: String, enabled: Boolean, onChange: (Boolean) -> Unit) {
     FocusCard(
         onClick = { onChange(!enabled) },
-        modifier = Modifier.onPreviewKeyEvent { event ->
-            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-            when (event.key) {
-                Key.DirectionLeft -> { onChange(true); true }
-                Key.DirectionRight -> { onChange(false); true }
-                else -> false
-            }
-        },
     ) { _ ->
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {

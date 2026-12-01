@@ -155,4 +155,5 @@
     <string name="home_cached_episodes_badge">%1$d offline</string>
     <string name="home_cached_clear">Borrar caché</string>
     <string name="home_cached_cleared">Caché borrada</string>
+    <string name="home_view_more">Ver más</string>
 </resources>

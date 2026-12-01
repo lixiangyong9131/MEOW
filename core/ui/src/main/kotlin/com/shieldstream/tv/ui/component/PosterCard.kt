@@ -33,6 +33,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -80,8 +81,9 @@ fun PosterCard(
     @Suppress("UNUSED_PARAMETER") caption: (@Composable ColumnScope.() -> Unit)? = null,
     overlay: @Composable BoxScope.() -> Unit = {},
 ) {
+    val isTv = LocalAdaptiveLayout.current.isTv
     var focused by remember { mutableStateOf(false) }
-    val scale = focusScale(focused, 1.05f)
+    val scale = if (isTv) focusScale(focused, 1.05f) else 1f
     val context = LocalContext.current
     val posterRequest = remember(item.posterUrl, context) {
         item.posterUrl?.let { url ->
@@ -95,23 +97,35 @@ fun PosterCard(
 
     Box(
         modifier = modifier
-            .zIndex(if (focused) 1f else 0f)
+            .then(if (isTv && focused) Modifier.zIndex(1f) else Modifier)
             .width(width)
             .aspectRatio(2f / 3f)
             // Bambi 1.0.6: el foco (clickable) va ANTES que la escala. Si la escala va delante, el rectángulo que
             // la tarjeta pide "traer a la vista" crece con la animación y la lista de filas da un "saltito".
-            .onFocusChanged {
-                focused = it.isFocused
-                if (it.isFocused) onFocused()
-            }
+            .then(
+                if (isTv) {
+                    Modifier.onFocusChanged {
+                        focused = it.isFocused
+                        if (it.isFocused) onFocused()
+                    }
+                } else {
+                    Modifier
+                },
+            )
             .tvClickable(onLongClick = onLongClick, onClick = onClick)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
+            .then(
+                if (isTv) {
+                    Modifier.graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                    }
+                } else {
+                    Modifier
+                },
+            )
             .clip(CardShape)
             .background(Color(0xFF232327))
-            .then(if (focused) Modifier.border(2.dp, Color.White, CardShape) else Modifier),
+            .then(if (isTv && focused) Modifier.border(2.dp, Color.White, CardShape) else Modifier),
     ) {
         if (posterRequest != null) {
             AsyncImage(
@@ -208,6 +222,8 @@ private fun BoxScope.BottomLabel(
     label: String,
     fraction: Float?,
     title: String? = null,
+    badge: String? = null,
+    badgeDot: Boolean = false,
     gradientHeight: Dp = 84.dp,
     barHeight: Dp = 3.dp,
 ) {
@@ -230,6 +246,13 @@ private fun BoxScope.BottomLabel(
             .fillMaxWidth()
             .padding(horizontal = 8.dp, vertical = 7.dp),
     ) {
+        if (!badge.isNullOrBlank()) {
+            StatusPill(
+                text = badge,
+                dot = badgeDot,
+            )
+            Spacer(Modifier.height(4.dp))
+        }
         if (!title.isNullOrBlank()) {
             Text(
                 text = title,
@@ -350,29 +373,50 @@ fun LabeledPosterCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onFocused: () -> Unit = {},
+    width: Dp = LocalAdaptiveLayout.current.posterWidth,
     badgeDot: Boolean = false,
+    badgeIcon: ImageVector? = null,
+    badgeAnimating: Boolean = false,
+    badgeProgress: Float? = null,
     onLongClick: (() -> Unit)? = null,
 ) {
-    val showTitle = !LocalAdaptiveLayout.current.isTv
+    val adaptive = LocalAdaptiveLayout.current
+    val showTitle = !adaptive.isTv
     PosterCard(
         item = item,
         onClick = onClick,
         modifier = modifier,
         onFocused = onFocused,
+        width = width,
         onLongClick = onLongClick,
         showTitleOnPoster = false,
     ) {
-        if (badge.isNotEmpty()) {
-            StatusPill(
-                text = badge,
-                dot = badgeDot,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(6.dp),
-            )
+        if (badge.isNotEmpty() || badgeIcon != null || badgeAnimating) {
+            val badgeMod = Modifier
+                .align(Alignment.TopStart)
+                .padding(6.dp)
+            if (badgeAnimating || badgeIcon == AppIcons.CloudDone) {
+                CacheStatusPill(
+                    text = badge,
+                    isCaching = badgeAnimating,
+                    progress = badgeProgress,
+                    modifier = badgeMod,
+                )
+            } else {
+                StatusPill(
+                    text = badge,
+                    dot = badgeDot,
+                    icon = badgeIcon,
+                    modifier = badgeMod,
+                )
+            }
         }
         if (label.isNotEmpty() || showTitle) {
-            BottomLabel(label, fraction = null, title = if (showTitle) item.title else null)
+            BottomLabel(
+                label = label,
+                fraction = null,
+                title = if (showTitle) item.title else null,
+            )
         }
     }
 }

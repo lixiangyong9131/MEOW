@@ -178,22 +178,13 @@ fun CmsSourcesScreen(
 
                 item(key = "top_actions") {
                     if (adaptive.useBottomNav) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                            ActionTile(
-                                icon = AppIcons.Add,
-                                title = localizedStringResource(StringsR.string.settings_cms_sources_add),
-                                subtitle = localizedStringResource(StringsR.string.settings_cms_sources_add_hint),
-                                onClick = { viewModel.openEditor() },
-                                modifier = Modifier.fillMaxWidth().focusRequester(firstRequester),
-                            )
-                            ActionTile(
-                                icon = AppIcons.List,
-                                title = localizedStringResource(StringsR.string.settings_cms_sources_scan_import),
-                                subtitle = localizedStringResource(StringsR.string.settings_cms_sources_scan_import_hint),
-                                onClick = onOpenPhoneConfig,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
+                        ActionTile(
+                            icon = AppIcons.Add,
+                            title = localizedStringResource(StringsR.string.settings_cms_sources_add),
+                            subtitle = localizedStringResource(StringsR.string.settings_cms_sources_add_hint),
+                            onClick = { viewModel.openEditor() },
+                            modifier = Modifier.fillMaxWidth().focusRequester(firstRequester),
+                        )
                     } else {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),

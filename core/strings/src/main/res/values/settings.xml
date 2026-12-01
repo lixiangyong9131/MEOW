@@ -288,6 +288,7 @@
     <string name="photo_page_done">完成！照片已显示在电视上。</string>
     <string name="photo_page_error">发送失败，请重试。</string>
     <string name="settings_cat_sources">服务与片源</string>
+    <string name="settings_tab_sources">播放源</string>
     <string name="settings_cms_sources_title">直连播放源（CMS）</string>
     <string name="settings_cms_sources_summary">查看、启用或停用内置源，添加自定义 CMS 接口，或手机扫码导入</string>
     <string name="settings_cms_sources_manage">按 OK 可启用、停用、测试或置顶；可添加单条 CMS V10 接口，或通过手机扫码配置。</string>

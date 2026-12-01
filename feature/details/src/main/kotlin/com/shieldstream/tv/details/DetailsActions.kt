@@ -4,9 +4,14 @@ import com.shieldstream.tv.ui.theme.AppColors
 import com.shieldstream.tv.strings.R as StringsR
 import com.shieldstream.tv.strings.localizedStringResource
 import com.shieldstream.tv.domain.TraktRatingTarget
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,20 +20,28 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.ui.input.pointer.pointerInput
 import com.shieldstream.tv.ui.theme.LocalAdaptiveLayout
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
@@ -43,6 +56,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,11 +71,19 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.shieldstream.tv.model.Episode
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import com.shieldstream.tv.ui.component.requestFocusWithRetry
 import com.shieldstream.tv.model.DownloadQuality
 import com.shieldstream.tv.model.DownloadStatus
@@ -71,6 +93,7 @@ import com.shieldstream.tv.model.WatchProgress
 import com.shieldstream.tv.ui.component.ActionMenuDialog
 import com.shieldstream.tv.ui.component.ActionMenuItem
 import com.shieldstream.tv.ui.component.AppIcons
+import com.shieldstream.tv.ui.component.CacheStatusPill
 import com.shieldstream.tv.ui.component.BottomActionDialog
 import com.shieldstream.tv.ui.component.LineIcons
 import com.shieldstream.tv.ui.component.TvButton
@@ -617,15 +640,123 @@ internal fun EpisodeCachePickerDialog(
     }
 
     val adaptive = LocalAdaptiveLayout.current
-    val tileW = if (adaptive.isPhone) 64.dp else 74.dp
-    val tileH = if (adaptive.isPhone) 52.dp else 56.dp
+    val tileW = if (adaptive.isPhone) 78.dp else 74.dp
+    val tileH = if (adaptive.isPhone) 60.dp else 56.dp
+    val sheetTitle = "${localizedStringResource(StringsR.string.downloads_picker_title)} · ${item.title}"
 
-    BottomActionDialog(
-        title = "${localizedStringResource(StringsR.string.downloads_picker_title)} · ${item.title}",
-        onDismiss = onDismiss,
-        scrimAlpha = 0.88f,
-        bottomPadding = if (adaptive.isPhone) 16.dp else 28.dp,
-    ) {
+    val sheetContainer: @Composable (@Composable ColumnScope.() -> Unit) -> Unit = { body ->
+        if (adaptive.showTouchControls) {
+            BackHandler(onBack = onDismiss)
+            val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            val scope = rememberCoroutineScope()
+            val dragOffsetY = remember { Animatable(0f) }
+            var sheetHeightPx by remember { mutableStateOf(0f) }
+            val dismissThresholdPx = with(LocalDensity.current) { 72.dp.toPx() }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.65f))
+                    .pointerInput(Unit) { detectTapGestures { onDismiss() } },
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onSizeChanged { sheetHeightPx = it.height.toFloat() }
+                        .offset { IntOffset(0, dragOffsetY.value.roundToInt()) }
+                        .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                        .background(Color(0xFF121216))
+                        .border(
+                            1.dp,
+                            Color.White.copy(alpha = 0.10f),
+                            RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                        )
+                        .pointerInput(Unit) { detectTapGestures { } }
+                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp + navBottom),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .pointerInput(dismissThresholdPx) {
+                                detectVerticalDragGestures(
+                                    onDragEnd = {
+                                        if (dragOffsetY.value > dismissThresholdPx) {
+                                            scope.launch {
+                                                val target = sheetHeightPx.coerceAtLeast(1800f)
+                                                dragOffsetY.animateTo(target, tween(150, easing = FastOutLinearInEasing))
+                                                onDismiss()
+                                            }
+                                        } else {
+                                            scope.launch { dragOffsetY.animateTo(0f, tween(150)) }
+                                        }
+                                    },
+                                    onDragCancel = {
+                                        scope.launch { dragOffsetY.animateTo(0f, tween(150)) }
+                                    },
+                                    onVerticalDrag = { change, dragAmount ->
+                                        change.consume()
+                                        val next = (dragOffsetY.value + dragAmount).coerceAtLeast(0f)
+                                        scope.launch { dragOffsetY.snapTo(next) }
+                                    },
+                                )
+                            },
+                    ) {
+                        Box(
+                            Modifier
+                                .padding(top = 10.dp, bottom = 6.dp)
+                                .width(38.dp)
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(Color.White.copy(alpha = 0.28f))
+                                .align(Alignment.CenterHorizontally),
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp, bottom = 10.dp),
+                        ) {
+                            Text(
+                                text = sheetTitle,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.10f))
+                                    .tvClickable(onClick = onDismiss),
+                            ) {
+                                Icon(
+                                    LineIcons.Close,
+                                    contentDescription = localizedStringResource(StringsR.string.downloads_close_menu),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
+                    body()
+                }
+            }
+        } else {
+            BottomActionDialog(
+                title = sheetTitle,
+                onDismiss = onDismiss,
+                scrimAlpha = 0.88f,
+                bottomPadding = 28.dp,
+                content = body,
+            )
+        }
+    }
+
+    sheetContainer {
         Text(
             text = localizedStringResource(StringsR.string.downloads_picker_hint),
             color = Color.White.copy(alpha = 0.65f),
@@ -724,18 +855,17 @@ internal fun EpisodeCachePickerDialog(
                         modifier = Modifier.padding(vertical = 18.dp),
                     )
                 } else {
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 260.dp)
-                            .verticalScroll(rememberScrollState()),
-                    ) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    if (adaptive.showTouchControls) {
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(minSize = 72.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 260.dp)
+                                .padding(vertical = 4.dp),
                         ) {
-                            loadedEpisodes.forEach { ep ->
+                            gridItems(loadedEpisodes, key = { WatchProgress.episodeKey(item.id, it.season, it.number) }) { ep ->
                                 val key = WatchProgress.episodeKey(item.id, ep.season, ep.number)
                                 val d = downloadsById[key]
                                 val isDone = d?.isDone == true
@@ -745,61 +875,193 @@ internal fun EpisodeCachePickerDialog(
                                 val checked = key in selectedKeys && canPick
                                 val shape = RoundedCornerShape(8.dp)
                                 val bg = when {
-                                    isDone -> Color(0xFF153D2C)
+                                    isDone -> Color(0xFF1C1C20)
                                     isActive || isPaused -> Color(0xFF3A191D)
                                     checked -> Color.White
                                     else -> Color.White.copy(alpha = 0.08f)
                                 }
                                 val borderColor = when {
-                                    isDone -> Color(0xFF34D399)
+                                    isDone -> Color(0xFF34D399).copy(alpha = 0.45f)
                                     isActive -> AppColors.Accent
                                     checked -> Color.White
                                     else -> Color.White.copy(alpha = 0.16f)
                                 }
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center,
+                                Box(
                                     modifier = Modifier
-                                        .width(tileW)
+                                        .fillMaxWidth()
                                         .height(tileH)
                                         .clip(shape)
                                         .background(bg)
                                         .border(1.dp, borderColor, shape)
                                         .tvClickable(enabled = canPick) {
                                             selectedKeys = if (checked) selectedKeys - key else selectedKeys + key
-                                        }
-                                        .padding(horizontal = 4.dp),
+                                        },
                                 ) {
                                     Text(
                                         text = "${ep.number}",
                                         color = when {
                                             checked -> Color.Black
-                                            isDone -> Color(0xFF86EFAC)
+                                            isDone -> Color.White.copy(alpha = 0.88f)
                                             canPick -> Color.White
                                             else -> Color.White.copy(alpha = 0.55f)
                                         },
                                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        modifier = Modifier.align(Alignment.Center),
                                     )
-                                    val subText = when {
-                                        isDone -> localizedStringResource(StringsR.string.downloads_episode_cached_short)
-                                        isActive -> "${(d!!.progress * 100).toInt()}%"
-                                        isPaused -> localizedStringResource(StringsR.string.downloads_episode_paused_short)
-                                        checked -> "✓"
-                                        else -> ""
+                                    if (isDone) {
+                                        CacheStatusPill(
+                                            text = "",
+                                            isCaching = false,
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(3.dp),
+                                        )
+                                    } else if (isActive) {
+                                        CacheStatusPill(
+                                            text = "${(d!!.progress * 100).toInt()}%",
+                                            isCaching = true,
+                                            progress = d.progress,
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(3.dp),
+                                        )
+                                    } else {
+                                        val cornerText = when {
+                                            isPaused -> "⏸"
+                                            checked -> "✓"
+                                            else -> ""
+                                        }
+                                        if (cornerText.isNotEmpty()) {
+                                            Text(
+                                                text = cornerText,
+                                                color = when {
+                                                    checked -> Color.Black
+                                                    isActive -> Color(0xFFFF8A80)
+                                                    else -> Color.White.copy(alpha = 0.7f)
+                                                },
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(top = 3.dp, end = 5.dp),
+                                            )
+                                        }
                                     }
-                                    if (subText.isNotEmpty()) {
+                                    if (isActive) {
+                                        Box(
+                                            Modifier
+                                                .align(Alignment.BottomStart)
+                                                .fillMaxWidth()
+                                                .height(2.dp)
+                                                .background(Color.White.copy(alpha = 0.15f)),
+                                        ) {
+                                            Box(
+                                                Modifier
+                                                    .fillMaxWidth(d!!.progress.coerceIn(0f, 1f))
+                                                    .fillMaxHeight()
+                                                    .background(AppColors.Accent),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 260.dp)
+                                .verticalScroll(rememberScrollState()),
+                        ) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            ) {
+                                loadedEpisodes.forEach { ep ->
+                                    val key = WatchProgress.episodeKey(item.id, ep.season, ep.number)
+                                    val d = downloadsById[key]
+                                    val isDone = d?.isDone == true
+                                    val isActive = d?.isActive == true
+                                    val isPaused = d != null && !isDone && !isActive && d.status != DownloadStatus.FAILED
+                                    val canPick = key in selectableKeys
+                                    val checked = key in selectedKeys && canPick
+                                    val shape = RoundedCornerShape(8.dp)
+                                    val bg = when {
+                                        isDone -> Color(0xFF153D2C)
+                                        isActive || isPaused -> Color(0xFF3A191D)
+                                        checked -> Color.White
+                                        else -> Color.White.copy(alpha = 0.08f)
+                                    }
+                                    val borderColor = when {
+                                        isDone -> Color(0xFF34D399)
+                                        isActive -> AppColors.Accent
+                                        checked -> Color.White
+                                        else -> Color.White.copy(alpha = 0.16f)
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .width(tileW)
+                                            .height(tileH)
+                                            .clip(shape)
+                                            .background(bg)
+                                            .border(1.dp, borderColor, shape)
+                                            .tvClickable(enabled = canPick) {
+                                                selectedKeys = if (checked) selectedKeys - key else selectedKeys + key
+                                            },
+                                    ) {
                                         Text(
-                                            text = subText,
+                                            text = "${ep.number}",
                                             color = when {
                                                 checked -> Color.Black
-                                                isDone -> Color(0xFF6EE7B7)
-                                                isActive -> Color(0xFFFF8A80)
-                                                else -> Color.White.copy(alpha = 0.7f)
+                                                isDone -> Color(0xFF86EFAC)
+                                                canPick -> Color.White
+                                                else -> Color.White.copy(alpha = 0.55f)
                                             },
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                            modifier = Modifier.align(Alignment.Center),
                                         )
+                                        val cornerText = when {
+                                            isDone -> "✓"
+                                            isActive -> "${(d!!.progress * 100).toInt()}%"
+                                            isPaused -> "⏸"
+                                            checked -> "✓"
+                                            else -> ""
+                                        }
+                                        if (cornerText.isNotEmpty()) {
+                                            Text(
+                                                text = cornerText,
+                                                color = when {
+                                                    checked -> Color.Black
+                                                    isDone -> Color(0xFF6EE7B7)
+                                                    isActive -> Color(0xFFFF8A80)
+                                                    else -> Color.White.copy(alpha = 0.7f)
+                                                },
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(top = 3.dp, end = 5.dp),
+                                            )
+                                        }
+                                        if (isActive) {
+                                            Box(
+                                                Modifier
+                                                    .align(Alignment.BottomStart)
+                                                    .fillMaxWidth()
+                                                    .height(2.dp)
+                                                    .background(Color.White.copy(alpha = 0.15f)),
+                                            ) {
+                                                Box(
+                                                    Modifier
+                                                        .fillMaxWidth(d!!.progress.coerceIn(0f, 1f))
+                                                        .fillMaxHeight()
+                                                        .background(AppColors.Accent),
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -810,30 +1072,115 @@ internal fun EpisodeCachePickerDialog(
         }
 
         Spacer(Modifier.height(14.dp))
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            if (showDownloadCount > 0) {
+        if (adaptive.showTouchControls) {
+            val startEnabled = selectedEpisodes.isNotEmpty()
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.White.copy(alpha = 0.12f))
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(12.dp))
+                        .tvClickable(onClick = onOpenManager)
+                        .padding(horizontal = 12.dp),
+                ) {
+                    Icon(
+                        AppIcons.List,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = localizedStringResource(StringsR.string.downloads_picker_manage, showDownloadCount),
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Row(
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (startEnabled) Color.White else Color.White.copy(alpha = 0.14f))
+                        .tvClickable(enabled = startEnabled) { onStartCache(selectedEpisodes, quality) }
+                        .padding(horizontal = 12.dp),
+                ) {
+                    val fg = if (startEnabled) Color.Black else Color.White.copy(alpha = 0.4f)
+                    Icon(
+                        LineIcons.Download,
+                        contentDescription = null,
+                        tint = fg,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = localizedStringResource(StringsR.string.downloads_picker_start_button),
+                        color = fg,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (selectedEpisodes.isNotEmpty()) {
+                        Spacer(Modifier.width(6.dp))
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(19.dp)
+                                .clip(CircleShape)
+                                .background(AppColors.Accent),
+                        ) {
+                            Text(
+                                text = "${selectedEpisodes.size}",
+                                color = Color.White,
+                                textAlign = TextAlign.Center,
+                                style = TextStyle(
+                                    fontSize = 10.sp,
+                                    lineHeight = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                ),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            ) {
                 TvButton(
                     text = localizedStringResource(StringsR.string.downloads_picker_manage, showDownloadCount),
                     icon = AppIcons.List,
                     onClick = onOpenManager,
                 )
+                Spacer(Modifier.weight(1f))
+                TvButton(
+                    text = if (selectedEpisodes.isNotEmpty()) {
+                        localizedStringResource(StringsR.string.downloads_picker_start, selectedEpisodes.size)
+                    } else {
+                        localizedStringResource(StringsR.string.downloads_picker_start_empty)
+                    },
+                    icon = LineIcons.Download,
+                    emphasis = TvButtonEmphasis.Primary,
+                    enabled = selectedEpisodes.isNotEmpty(),
+                    onClick = { onStartCache(selectedEpisodes, quality) },
+                )
             }
-            Spacer(Modifier.weight(1f))
-            TvButton(
-                text = if (selectedEpisodes.isNotEmpty()) {
-                    localizedStringResource(StringsR.string.downloads_picker_start, selectedEpisodes.size)
-                } else {
-                    localizedStringResource(StringsR.string.downloads_picker_start_empty)
-                },
-                icon = LineIcons.Download,
-                emphasis = TvButtonEmphasis.Primary,
-                enabled = selectedEpisodes.isNotEmpty(),
-                onClick = { onStartCache(selectedEpisodes, quality) },
-            )
         }
     }
 }

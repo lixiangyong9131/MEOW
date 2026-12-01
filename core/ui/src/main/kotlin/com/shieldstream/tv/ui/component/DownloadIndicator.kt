@@ -67,18 +67,46 @@ val DownloadIndicatorState.busy: Boolean get() = active > 0 || preparing != null
 fun DownloadIndicator(state: DownloadIndicatorState, onClick: (() -> Unit)?, modifier: Modifier = Modifier) {
     var focused by remember { mutableStateOf(false) }
     val fg = if (focused) Color.Black else Color.White
-    val shape = RoundedCornerShape(10.dp)
+    val iconTint = when {
+        focused -> Color.Black
+        state.busy -> AppColors.Accent
+        else -> Color.White.copy(alpha = 0.9f)
+    }
+    val shape = RoundedCornerShape(50)
     Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
             .onFocusChanged { focused = it.isFocused }
             .clip(shape)
-            .background(if (focused) Color.White else Color.Black.copy(alpha = 0.55f))
-            .border(1.dp, if (focused) Color.Transparent else Color.White.copy(alpha = 0.18f), shape)
+            .background(if (focused) Color.White else Color(0xD9141418))
+            .border(
+                1.dp,
+                when {
+                    focused -> Color.Transparent
+                    state.busy -> AppColors.Accent.copy(alpha = 0.45f)
+                    else -> Color.White.copy(alpha = 0.16f)
+                },
+                shape,
+            )
             .then(if (onClick != null) Modifier.tvClickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp, vertical = 7.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(LineIcons.Download, contentDescription = null, tint = fg, modifier = Modifier.size(18.dp))
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(20.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(
+                        when {
+                            focused -> Color.Black.copy(alpha = 0.10f)
+                            state.busy -> AppColors.Accent.copy(alpha = 0.18f)
+                            else -> Color.White.copy(alpha = 0.12f)
+                        },
+                    ),
+            ) {
+                Icon(LineIcons.Download, contentDescription = null, tint = iconTint, modifier = Modifier.size(13.dp))
+            }
             Spacer(Modifier.width(6.dp))
             val text = buildString {
                 when {
@@ -88,23 +116,24 @@ fun DownloadIndicator(state: DownloadIndicatorState, onClick: (() -> Unit)?, mod
                     // Nada en marcha: acceso a lo descargado, con cuántos hay.
                     else -> append(state.done)
                 }
-                if (state.active > 1) append("  ·  ${state.active}")
+                if (state.active > 1) append(" · ${state.active}")
             }
-            Text(text, color = fg, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text(text, color = fg, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
         }
         state.percent?.let { p ->
             Spacer(Modifier.height(4.dp))
             Box(
                 Modifier
-                    .width(64.dp)
-                    .height(3.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(fg.copy(alpha = 0.2f)),
+                    .width(56.dp)
+                    .height(2.5.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(fg.copy(alpha = 0.18f)),
             ) {
                 Box(
                     Modifier
                         .fillMaxWidth(p / 100f)
-                        .height(3.dp)
+                        .height(2.5.dp)
+                        .clip(RoundedCornerShape(50))
                         .background(if (focused) Color.Black else AppColors.Accent),
                 )
             }

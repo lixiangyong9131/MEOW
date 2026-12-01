@@ -319,6 +319,13 @@ fun AppNavHost(
                         navController.navigate("details")
                     }
                 },
+                onOpenShow = { item ->
+                    if (entry.isVisible()) {
+                        navController.navigate(
+                            "downloads?itemId=${android.net.Uri.encode(item.id)}&title=${android.net.Uri.encode(item.title)}",
+                        )
+                    }
+                },
             )
         }
         composable("person/{id}") { entry ->

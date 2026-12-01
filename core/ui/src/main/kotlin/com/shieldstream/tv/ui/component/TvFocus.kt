@@ -113,7 +113,8 @@ fun Modifier.onBackKey(enabled: Boolean, onBack: () -> Unit): Modifier = onKeyEv
 
 @Composable
 fun Modifier.tvClickable(enabled: Boolean = true, onClick: () -> Unit): Modifier {
-    if (com.shieldstream.tv.ui.theme.LocalAdaptiveLayout.current.isTv) {
+    val adaptive = com.shieldstream.tv.ui.theme.LocalAdaptiveLayout.current
+    if (adaptive.isTv || adaptive.isPhone) {
         return clickable(interactionSource = null, indication = null, enabled = enabled, onClick = onClick)
     }
     val interactionSource = remember { MutableInteractionSource() }
@@ -129,7 +130,8 @@ fun Modifier.tvClickable(enabled: Boolean = true, onClick: () -> Unit): Modifier
 @Composable
 fun Modifier.tvClickable(onLongClick: (() -> Unit)?, onClick: () -> Unit): Modifier {
     if (onLongClick == null) return tvClickable(onClick = onClick)
-    if (com.shieldstream.tv.ui.theme.LocalAdaptiveLayout.current.isTv) {
+    val adaptive = com.shieldstream.tv.ui.theme.LocalAdaptiveLayout.current
+    if (adaptive.isTv || adaptive.isPhone) {
         return combinedClickable(interactionSource = null, indication = null, onLongClick = onLongClick, onClick = onClick)
     }
     val interactionSource = remember { MutableInteractionSource() }

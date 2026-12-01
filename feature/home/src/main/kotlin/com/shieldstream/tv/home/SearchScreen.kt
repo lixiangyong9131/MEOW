@@ -73,6 +73,7 @@ import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.geometry.Rect
@@ -277,8 +278,8 @@ fun SearchScreen(
         } else {
             val restored = lastCardKey != null && runCatching { cardRequester.requestFocus() }.getOrDefault(false)
             restored ||
-                runCatching { firstResultRequester.requestFocus() }.getOrDefault(false) ||
-                runCatching { visibleResultRequester.requestFocus() }.getOrDefault(false)
+                runCatching { visibleResultRequester.requestFocus() }.getOrDefault(false) ||
+                runCatching { firstResultRequester.requestFocus() }.getOrDefault(false)
         }
     }
     val moveFocusToLeftPane: () -> Boolean = {
@@ -719,7 +720,7 @@ fun SearchScreen(
                         onMoveRightToResults = { false },
                         onOpenRail = null,
                         onSelectHistory = {},
-                        onClearHistory = {},
+                        onRemoveHistory = {},
                         onToggleGenresExpanded = { genresExpanded = !genresExpanded },
                         onSelectMediaType = viewModel::selectMediaType,
                         onSelectSort = viewModel::selectSort,
@@ -743,23 +744,13 @@ fun SearchScreen(
             .background(Color.Black)
             .onBackKey(enabled = interceptBack, onBack = handleLocalBack),
     ) {
-        if (onOpenRail != null) {
-            Box(
-                Modifier
-                    .width(1.dp)
-                    .fillMaxHeight()
-                    .onFocusChanged { if (it.isFocused) onOpenRail() }
-                    .focusable(),
-            )
-        }
-
         Column(
             Modifier
                 .width(leftColumnWidth)
                 .fillMaxHeight()
                 .padding(start = 36.dp, top = 34.dp, end = 16.dp, bottom = 20.dp)
                 .onFocusChanged { leftFocusTracker.hasFocus = it.hasFocus }
-                .onPreviewKeyEvent { event ->
+                .onKeyEvent { event ->
                     if (!systemKeyboard &&
                         event.type == KeyEventType.KeyDown &&
                         event.key == Key.DirectionRight
@@ -799,9 +790,7 @@ fun SearchScreen(
                         .height(46.dp)
                         .onFocusChanged { focusState ->
                             searchBoxFocused = focusState.isFocused
-                            if (focusState.isFocused && adaptive.isTv && !suppressAutoIme && !systemKeyboard) {
-                                systemKeyboard = true
-                            } else if (!focusState.hasFocus && !systemKeyboard) {
+                            if (!focusState.hasFocus && !systemKeyboard) {
                                 suppressAutoIme = false
                             }
                         }
@@ -979,7 +968,7 @@ fun SearchScreen(
                     closeSystemKeyboard()
                     viewModel.selectHistoryQuery(term)
                 },
-                onClearHistory = viewModel::clearHistory,
+                onRemoveHistory = viewModel::removeHistoryQuery,
                 onToggleGenresExpanded = { genresExpanded = !genresExpanded },
                 onSelectMediaType = viewModel::selectMediaType,
                 onSelectSort = viewModel::selectSort,
@@ -1084,7 +1073,7 @@ private fun SearchFilterPanel(
     onMoveRightToResults: () -> Boolean,
     onOpenRail: (() -> Unit)?,
     onSelectHistory: (String) -> Unit,
-    onClearHistory: () -> Unit,
+    onRemoveHistory: (String) -> Unit,
     onToggleGenresExpanded: () -> Unit,
     onSelectMediaType: (SearchMediaType) -> Unit,
     onSelectSort: (SearchSort) -> Unit,
@@ -1121,24 +1110,9 @@ private fun SearchFilterPanel(
         ) {
             if (searchHistory.isNotEmpty()) {
                 item(key = "search_history") {
+                    var pendingDeleteTerm by remember(searchHistory) { mutableStateOf<String?>(null) }
                     FilterGroupBlock(
                         title = localizedStringResource(StringsR.string.home_recent_searches),
-                        trailing = {
-                            CompactActionChip(
-                                label = localizedStringResource(StringsR.string.home_clear_history),
-                                onClick = onClearHistory,
-                                compact = true,
-                                modifier = Modifier
-                                    .trackLeftFocus(leftFocusTracker)
-                                    .onPreviewKeyEvent { event ->
-                                        if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionRight) {
-                                            onMoveRightToResults()
-                                        } else {
-                                            false
-                                        }
-                                    },
-                            )
-                        },
                     ) {
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(7.dp),
@@ -1146,16 +1120,41 @@ private fun SearchFilterPanel(
                         ) {
                             searchHistory.forEachIndexed { idx, term ->
                                 val req = if (idx == 0) firstHistoryRequester else null
+                                val isDeletePending = pendingDeleteTerm == term
                                 FilterPillChip(
-                                    label = term,
-                                    selected = false,
+                                    label = if (isDeletePending) "$term  ×" else term,
+                                    selected = isDeletePending,
                                     compact = true,
-                                    onClick = { onSelectHistory(term) },
+                                    onClick = {
+                                        if (isDeletePending) {
+                                            pendingDeleteTerm = null
+                                            onRemoveHistory(term)
+                                        } else {
+                                            onSelectHistory(term)
+                                        }
+                                    },
+                                    onLongClick = {
+                                        pendingDeleteTerm = if (isDeletePending) null else term
+                                    },
                                     modifier = Modifier
                                         .trackLeftFocus(leftFocusTracker, req)
+                                        .onFocusChanged { state ->
+                                            if (!state.isFocused && pendingDeleteTerm == term) {
+                                                pendingDeleteTerm = null
+                                            }
+                                        }
                                         .onPreviewKeyEvent { event ->
-                                            if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp) {
-                                                runCatching { searchBoxRequester.requestFocus() }.getOrDefault(false)
+                                            if (event.type == KeyEventType.KeyDown) {
+                                                when {
+                                                    isDeletePending && event.key == Key.Back -> {
+                                                        pendingDeleteTerm = null
+                                                        true
+                                                    }
+                                                    event.key == Key.DirectionUp -> {
+                                                        runCatching { searchBoxRequester.requestFocus() }.getOrDefault(false)
+                                                    }
+                                                    else -> false
+                                                }
                                             } else {
                                                 false
                                             }
@@ -1371,6 +1370,7 @@ private fun FilterPillChip(
     modifier: Modifier = Modifier,
     subtle: Boolean = false,
     compact: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
 ) {
     var focused by remember { mutableStateOf(false) }
     val bg = when {
@@ -1380,11 +1380,13 @@ private fun FilterPillChip(
         else -> Color.White.copy(alpha = 0.08f)
     }
     val border = when {
+        focused && selected -> AppColors.Accent
         focused -> Color.White
         selected -> AppColors.Accent
         else -> Color.White.copy(alpha = 0.16f)
     }
     val textColor = when {
+        focused && selected -> AppColors.Accent
         focused -> Color.Black
         selected -> Color.White
         else -> Color.White.copy(alpha = 0.8f)
@@ -1400,7 +1402,7 @@ private fun FilterPillChip(
             .clip(CircleShape)
             .background(bg, CircleShape)
             .border(1.dp, border, CircleShape)
-            .tvClickable(onClick = onClick)
+            .tvClickable(onLongClick = onLongClick, onClick = onClick)
             .padding(horizontal = if (compact) 8.dp else 12.dp, vertical = if (compact) 4.dp else 6.dp),
     ) {
         Text(

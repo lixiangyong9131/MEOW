@@ -136,14 +136,6 @@ internal fun LightweightModeCard(viewModel: SettingsViewModel = hiltViewModel())
     val enabled by viewModel.lightweightUi.collectAsStateWithLifecycle()
     FocusCard(
         onClick = { viewModel.setLightweightUi(!enabled) },
-        modifier = Modifier.onPreviewKeyEvent { event ->
-            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-            when (event.key) {
-                Key.DirectionLeft -> { viewModel.setLightweightUi(true); true }
-                Key.DirectionRight -> { viewModel.setLightweightUi(false); true }
-                else -> false
-            }
-        },
     ) { _ ->
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {

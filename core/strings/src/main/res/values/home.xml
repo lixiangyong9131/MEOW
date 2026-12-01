@@ -155,4 +155,5 @@
     <string name="home_cached_episodes_badge">已缓存 %1$d 集</string>
     <string name="home_cached_clear">清除缓存</string>
     <string name="home_cached_cleared">已清除缓存</string>
+    <string name="home_view_more">查看更多</string>
 </resources>

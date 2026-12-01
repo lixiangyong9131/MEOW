@@ -70,6 +70,7 @@
     <string name="downloads_picker_select_season">全选未缓存</string>
     <string name="downloads_picker_clear_selection">清空</string>
     <string name="downloads_picker_start">开始缓存 (%1$d 集)</string>
+    <string name="downloads_picker_start_button">开始缓存</string>
     <string name="downloads_picker_start_empty">请先点选剧集</string>
     <string name="downloads_picker_manage">已缓存管理 (%1$d)</string>
     <string name="downloads_show_clear_all">清除本剧全部</string>

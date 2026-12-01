@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 enum class TvButtonEmphasis {
@@ -95,8 +96,10 @@ fun TvButton(
                 },
             )
             .padding(
-                horizontal = if (adaptive.isPhone) 16.dp else 22.dp,
-                vertical = if (adaptive.isPhone) 9.dp else 10.dp,
+                start = if (adaptive.isPhone) 11.dp else 22.dp,
+                end = if (adaptive.isPhone) 15.dp else 22.dp,
+                top = if (adaptive.isPhone) 9.dp else 10.dp,
+                bottom = if (adaptive.isPhone) 9.dp else 10.dp,
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -106,14 +109,16 @@ fun TvButton(
                 strokeWidth = 2.dp,
                 modifier = Modifier.size(18.dp),
             )
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(if (adaptive.isPhone) 6.dp else 10.dp))
         } else if (icon != null) {
-            Icon(icon, contentDescription = null, tint = content, modifier = Modifier.size(22.dp))
-            Spacer(Modifier.width(10.dp))
+            Icon(icon, contentDescription = null, tint = content, modifier = Modifier.size(if (adaptive.isPhone) 20.dp else 22.dp))
+            Spacer(Modifier.width(if (adaptive.isPhone) 6.dp else 10.dp))
         }
         Text(
             text = text,
             color = content,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.titleMedium.copy(
                 fontWeight = if (emphasis == TvButtonEmphasis.Primary || focused) FontWeight.Bold else FontWeight.SemiBold,
             ),

@@ -27,6 +27,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import com.shieldstream.tv.ui.component.CacheStatusPill
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -488,31 +489,20 @@ private fun EpisodeCard(
                 }
             }
             when {
-                download?.isDone == true -> Text(
-                    text = localizedStringResource(StringsR.string.downloads_episode_cached_short),
-                    color = Color(0xFF86EFAC),
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
+                download?.isDone == true -> CacheStatusPill(
+                    text = "",
+                    isCaching = false,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(4.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(Color(0xCC144732))
-                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                        .padding(3.dp),
                 )
-                download?.isActive == true -> Text(
+                download?.isActive == true -> CacheStatusPill(
                     text = "${(download.progress * 100).toInt()}%",
-                    color = Color.White,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
+                    isCaching = true,
+                    progress = null,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(4.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(Color(0xCCE50914))
-                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                        .padding(3.dp),
                 )
                 download?.status == DownloadStatus.PAUSED -> Text(
                     text = localizedStringResource(StringsR.string.downloads_episode_paused_short),

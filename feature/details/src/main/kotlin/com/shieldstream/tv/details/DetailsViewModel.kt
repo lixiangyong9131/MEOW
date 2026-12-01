@@ -481,9 +481,7 @@ class DetailsViewModel @Inject constructor(
                     ?: continueTarget(details)
                     ?: (details.seasons.firstOrNull()?.number to null)
                 if (season != null) {
-                    val offlineEps = offlineEpisodesFor(item, season)
                     val prefetched = earlyEpisodes?.takeIf { season == earlySeason && !playImmediately && it.isNotEmpty() }
-                        ?: offlineEps.takeIf { season == earlySeason && !playImmediately && it.isNotEmpty() }
                     if (prefetched != null) {
                         val selected = episode?.let { n -> prefetched.firstOrNull { it.number == n } }
                             ?: prefetched.firstOrNull()

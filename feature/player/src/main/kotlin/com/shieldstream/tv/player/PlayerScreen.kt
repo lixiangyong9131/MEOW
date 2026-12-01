@@ -1521,34 +1521,52 @@ private fun ControlsOverlay(
                 ),
         ) {
             if (!showTouchControls && !playback.isPlaying && scrubMs == null && dragMs == null) {
+                val isPreparing = playback.durationMs <= 0L
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.padding(bottom = 14.dp),
                 ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.14f)),
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.Play,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(16.dp),
+                    if (isPreparing) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Text(
+                            text = if (com.shieldstream.tv.model.Lang.current == com.shieldstream.tv.model.AppLanguage.ES) {
+                                "Preparando reproducción…"
+                            } else {
+                                "准备播放…"
+                            },
+                            color = Color.White.copy(alpha = 0.85f),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    } else {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.14f)),
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.Play,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                        Text(
+                            text = if (com.shieldstream.tv.model.Lang.current == com.shieldstream.tv.model.AppLanguage.ES) {
+                                "Pulsa OK para reproducir / pausar"
+                            } else {
+                                "按 OK 键播放 / 暂停"
+                            },
+                            color = Color.White.copy(alpha = 0.78f),
+                            style = MaterialTheme.typography.bodyMedium,
                         )
                     }
-                    Text(
-                        text = if (com.shieldstream.tv.model.Lang.current == com.shieldstream.tv.model.AppLanguage.ES) {
-                            "Pulsa OK para reproducir / pausar"
-                        } else {
-                            "按 OK 键播放 / 暂停"
-                        },
-                        color = Color.White.copy(alpha = 0.78f),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
                 }
             }
             PlayerTimelineSection(

@@ -105,6 +105,8 @@
     <string name="details_episodes_order_desc">↓ Inverso</string>
     <string name="details_expand">▼ Más</string>
     <string name="details_collapse">▲ Menos</string>
+    <string name="details_cache_short">Caché</string>
+    <string name="details_list_short">Lista</string>
     <string name="details_no_synopsis">Sin sinopsis disponible</string>
     <string name="details_probed_sources_ready">Fuentes verificadas · Pulsa para reproducir</string>
     <string name="details_probed_sources_checking_suffix"> · verificando…</string>

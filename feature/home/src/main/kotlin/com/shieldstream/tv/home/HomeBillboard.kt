@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.widthIn
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -163,6 +166,7 @@ internal fun HeroBackdrop(item: CatalogItem) {
 @Composable
 private fun HeroBackdropContent(artworkUrl: String?) {
     val adaptive = LocalAdaptiveLayout.current
+    val statusTop = if (adaptive.isTv) 0.dp else WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     Box(Modifier.fillMaxSize()) {
         if (artworkUrl != null) {
             AmbientBackdropImage(
@@ -174,17 +178,17 @@ private fun HeroBackdropContent(artworkUrl: String?) {
             heroUrl = artworkUrl,
             ambientUrl = null,
             stageHeight = when {
-                adaptive.useBottomNav -> 320.dp
+                adaptive.useBottomNav -> 310.dp + statusTop
                 adaptive.isCompactHeight -> 280.dp
                 else -> 420.dp
             },
             heroWidthFraction = when {
-                adaptive.useBottomNav -> 0.56f
+                adaptive.useBottomNav -> 0.54f
                 adaptive.isPhone -> 0.46f
                 else -> 0.40f
             },
             leftScrimAlpha = 0f,
-            topPadding = if (adaptive.isPhone) 6.dp else 12.dp,
+            topPadding = if (adaptive.isPhone) statusTop + 14.dp else 12.dp,
             endPadding = when {
                 adaptive.isPhone -> 12.dp
                 adaptive.isTablet -> 36.dp

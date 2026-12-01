@@ -117,17 +117,16 @@ fun FeatheredBackdropStage(
                             brush = if (endPadding > 0.dp) {
                                 Brush.horizontalGradient(
                                     0f to Color.Transparent,
-                                    0.18f to Color.White.copy(alpha = 0.85f),
-                                    0.32f to Color.White,
-                                    0.84f to Color.White,
-                                    0.95f to Color.White.copy(alpha = 0.55f),
+                                    0.28f to Color.White.copy(alpha = 0.65f),
+                                    0.45f to Color.White,
+                                    0.78f to Color.White,
                                     1f to Color.Transparent,
                                 )
                             } else {
                                 Brush.horizontalGradient(
                                     0f to Color.Transparent,
-                                    0.18f to Color.White.copy(alpha = 0.85f),
-                                    0.34f to Color.White,
+                                    0.26f to Color.White.copy(alpha = 0.65f),
+                                    0.44f to Color.White,
                                 )
                             },
                             blendMode = BlendMode.DstIn,
@@ -135,9 +134,8 @@ fun FeatheredBackdropStage(
                         drawRect(
                             brush = Brush.verticalGradient(
                                 0f to if (topPadding > 0.dp) Color.Transparent else Color.White,
-                                0.06f to Color.White,
-                                0.70f to Color.White,
-                                0.97f to Color.Transparent,
+                                0.14f to Color.White,
+                                0.68f to Color.White,
                                 1f to Color.Transparent,
                             ),
                             blendMode = BlendMode.DstIn,
@@ -193,12 +191,12 @@ fun AmbientBackdropImage(url: String, modifier: Modifier = Modifier) {
     )
 }
 
-private const val AmbientWidth = 144
-private const val AmbientHeight = 144
-private const val AmbientRadius = 18
+private const val AmbientWidth = 480
+private const val AmbientHeight = 270
+private const val AmbientRadius = 26
 
 private object AmbientTransformation : Transformation {
-    override val cacheKey: String = "ambient-$AmbientWidth-$AmbientRadius-565"
+    override val cacheKey: String = "ambient-$AmbientWidth-$AmbientRadius-8888"
 
     private val threadBuffers = object : ThreadLocal<Pair<IntArray, IntArray>>() {
         override fun initialValue(): Pair<IntArray, IntArray> =
@@ -215,8 +213,8 @@ private object AmbientTransformation : Transformation {
         scaled.getPixels(pixels, 0, AmbientWidth, 0, 0, AmbientWidth, AmbientHeight)
         if (scaled !== input) scaled.recycle()
         boxBlurWithScratch(pixels, scratch, AmbientWidth, AmbientHeight, AmbientRadius, passes = 3)
-        // Ambient color wash is strictly opaque: RGB_565 halves decoded memory & GPU upload bandwidth.
-        val output = Bitmap.createBitmap(AmbientWidth, AmbientHeight, Bitmap.Config.RGB_565)
+        // ARGB_8888 avoids 16-bit RGB_565 color banding / grainy mosaic in dark TV ambient gradients.
+        val output = Bitmap.createBitmap(AmbientWidth, AmbientHeight, Bitmap.Config.ARGB_8888)
         output.setPixels(pixels, 0, AmbientWidth, 0, 0, AmbientWidth, AmbientHeight)
         return output
     }

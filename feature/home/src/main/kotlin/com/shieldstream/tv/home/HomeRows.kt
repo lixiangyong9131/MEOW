@@ -5,9 +5,22 @@ import com.shieldstream.tv.strings.R as StringsR
 import com.shieldstream.tv.strings.localizedStringResource
 import com.shieldstream.tv.model.HomeFilter
 import com.shieldstream.tv.model.Lang
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.foundation.layout.Box
@@ -18,9 +31,13 @@ import com.shieldstream.tv.ui.theme.DisplayFont
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
+import android.os.Build
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -29,8 +46,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,6 +64,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -64,13 +88,21 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import com.shieldstream.tv.model.CatalogItem
 import com.shieldstream.tv.model.CatalogRow
 import com.shieldstream.tv.model.ContinueInfo
@@ -96,6 +128,7 @@ import com.shieldstream.tv.ui.component.onBackKey
 import com.shieldstream.tv.ui.component.rememberLoopingRowState
 import com.shieldstream.tv.ui.component.requestFocusWithRetry
 import com.shieldstream.tv.ui.component.shouldLoop
+import com.shieldstream.tv.ui.component.tvClickable
 import com.shieldstream.tv.ui.theme.LocalAdaptiveLayout
 import com.shieldstream.tv.ui.theme.LocalLightweightUi
 import kotlinx.coroutines.delay
@@ -222,6 +255,7 @@ internal fun RowsBrowser(
     var cachedMenu by remember { mutableStateOf<ItemMenu?>(null) }
     var upNextMenu by remember { mutableStateOf<UpNextMenu?>(null) }
     var quickMenuItem by remember { mutableStateOf<CatalogItem?>(null) }
+    var drawerStorageKey by rememberSaveable { mutableStateOf<String?>(null) }
     var wasMenuOpen by remember { mutableStateOf(false) }
     var quickNoticeRes by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(quickNoticeRes) {
@@ -446,7 +480,7 @@ internal fun RowsBrowser(
         val section = currentEntry.section
         focusedSection = section
         onActiveSectionChange(section)
-        if (!railFocused) {
+        if (!railFocused && !adaptiveLayout.useBottomNav && inputModeManager.inputMode != InputMode.Touch) {
             val parsedSlot = currentKey.substringAfterLast('/').toIntOrNull()
             val slot = parsedSlot ?: resolveTargetSlot(currentEntry)
             scrollAndFocusRow(currentRowIndex, slotOverride = slot, useRestoreRequester = true)
@@ -482,7 +516,18 @@ internal fun RowsBrowser(
         focusedSection = targetEntry.section
         onActiveSectionChange(targetEntry.section)
         if (adaptiveLayout.useBottomNav || inputModeManager.inputMode == InputMode.Touch) {
-            listState.scrollToItem(targetIndex)
+            val currentFirst = listState.firstVisibleItemIndex
+            val distance = abs(targetIndex - currentFirst)
+            if (distance > 2) {
+                val preJump = if (targetIndex > currentFirst) {
+                    (targetIndex - 2).coerceAtLeast(0)
+                } else {
+                    (targetIndex + 2).coerceAtMost(sectionedRows.lastIndex)
+                }
+                listState.scrollToItem(preJump)
+                withFrameNanos { }
+            }
+            listState.animateScrollToItem(targetIndex)
         } else {
             scrollAndFocusRow(targetIndex, slotOverride = topSlot, useRestoreRequester = true)
         }
@@ -581,12 +626,12 @@ internal fun RowsBrowser(
             )
             val heroBoxHeight = when {
                 adaptive.isCompactHeight -> 112.dp + statusTop
-                adaptive.useBottomNav -> 158.dp + statusTop
+                adaptive.useBottomNav -> 140.dp + statusTop
                 adaptive.isTablet -> 178.dp + statusTop
                 else -> 194.dp
             }
             val heroEndPadding = when {
-                adaptive.useBottomNav -> 20.dp
+                adaptive.useBottomNav -> 96.dp
                 adaptive.isPhone -> 140.dp
                 adaptive.isTablet -> 220.dp
                 else -> 360.dp
@@ -595,11 +640,15 @@ internal fun RowsBrowser(
                 Modifier
                     .fillMaxWidth()
                     .height(heroBoxHeight)
-                    .padding(start = startPadding, top = 10.dp + statusTop, end = heroEndPadding),
+                    .padding(
+                        start = startPadding,
+                        top = (if (adaptive.useBottomNav) 12.dp else 10.dp) + statusTop,
+                        end = heroEndPadding,
+                    ),
             ) {
                 Column(
-                    Modifier.align(Alignment.BottomStart),
-                    verticalArrangement = Arrangement.Bottom,
+                    Modifier.align(if (adaptive.useBottomNav) Alignment.TopStart else Alignment.BottomStart),
+                    verticalArrangement = if (adaptive.useBottomNav) Arrangement.Top else Arrangement.Bottom,
                 ) {
                     header?.let {
                         Text(
@@ -762,6 +811,11 @@ internal fun RowsBrowser(
                                     syncRestoreKey()
                                     quickMenuItem = item
                                 },
+                                onViewMore = if (adaptive.isPhone) {
+                                    { drawerStorageKey = storageKey }
+                                } else {
+                                    null
+                                },
                             )
                         }
                     }
@@ -793,6 +847,41 @@ internal fun RowsBrowser(
                     .padding(horizontal = 18.dp, vertical = 9.dp),
             )
         }
+
+        val drawerEntry = drawerStorageKey?.let { key ->
+            sectionedRows.firstOrNull { rowStorageKey(it) == key }
+        }
+        MobileCategoryDrawer(
+            entry = drawerEntry,
+            onDismiss = { drawerStorageKey = null },
+            onLoadMore = if (onLoadMoreRow != null) {
+                { e ->
+                    if (e.row.style == RowStyle.POSTER) onLoadMoreRow(e.filter, e.row.id)
+                }
+            } else {
+                null
+            },
+            onItemClick = { clicked -> onItemClick(clicked) },
+            onContinueClick = onContinueClick?.let { fn ->
+                { clicked, info -> fn(clicked, info) }
+            },
+            onNewEpisodeClick = onNewEpisodeClick?.let { fn ->
+                { clicked, ep -> fn(clicked, ep) }
+            },
+            onUpNextClick = onUpNextClick?.let { fn ->
+                { clicked, ep -> fn(clicked, ep) }
+            },
+            onCachedClick = { clicked ->
+                if (clicked.type == com.shieldstream.tv.model.MediaType.TV && onOpenCachedShow != null) {
+                    onOpenCachedShow(clicked)
+                } else if (onPlayCached != null) {
+                    onPlayCached(clicked)
+                } else {
+                    onItemClick(clicked)
+                }
+            },
+            onQuickMenu = { clicked -> quickMenuItem = clicked },
+        )
     }
 
     continueMenu?.let { menu ->
@@ -1046,6 +1135,7 @@ private fun CatalogRowView(
     onCachedMenu: (Int, CatalogItem) -> Unit = { _, _ -> },
     onUpNextMenu: (Int, CatalogItem, Episode) -> Unit,
     onQuickMenu: (CatalogItem) -> Unit = {},
+    onViewMore: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier.fillMaxWidth()) {
@@ -1082,26 +1172,51 @@ private fun CatalogRowView(
             }
         }
         Row(
-            modifier = Modifier.padding(start = startPadding, top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = startPadding, end = startPadding, top = 4.dp),
         ) {
-            Text(
-                text = row.title,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = Color.White,
-                modifier = Modifier.alignByBaseline(),
-            )
-            if (row.style == RowStyle.CONTINUE || row.style == RowStyle.UP_NEXT || row.style == RowStyle.MY_LIST || row.style == RowStyle.CACHED) {
-                Spacer(Modifier.width(10.dp))
-                val hintRes = if (LocalAdaptiveLayout.current.isTv) {
-                    StringsR.string.home_hold_ok_for_options
-                } else {
-                    StringsR.string.home_hold_touch_for_options
-                }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f),
+            ) {
                 Text(
-                    text = localizedStringResource(hintRes),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.45f),
+                    text = row.title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.alignByBaseline(),
+                )
+                if (row.style == RowStyle.CONTINUE || row.style == RowStyle.UP_NEXT || row.style == RowStyle.MY_LIST || row.style == RowStyle.CACHED) {
+                    Spacer(Modifier.width(10.dp))
+                    val hintRes = if (LocalAdaptiveLayout.current.isTv) {
+                        StringsR.string.home_hold_ok_for_options
+                    } else {
+                        StringsR.string.home_hold_touch_for_options
+                    }
+                    Text(
+                        text = localizedStringResource(hintRes),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.45f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.alignByBaseline(),
+                    )
+                }
+            }
+            if (LocalAdaptiveLayout.current.isPhone && onViewMore != null && row.items.isNotEmpty()) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "${localizedStringResource(StringsR.string.home_view_more)} ›",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = Color.White.copy(alpha = 0.78f),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White.copy(alpha = 0.10f))
+                        .tvClickable(onClick = onViewMore)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
                 )
             }
         }
@@ -1236,13 +1351,13 @@ private fun CatalogRowView(
                                 }
                             }
                     }
-                    LaunchedEffect(row.items.size) {
+                    LaunchedEffect(row.items.size, isTouchMode) {
                         val grew = row.items.size > lastSizeSeen
                         val wasFocused = tracker.hasFocus
                         val restoreTarget = tracker.key
                         val restoreSlot = tracker.slot
                         lastSizeSeen = row.items.size
-                        if (grew && wasFocused && restoreTarget != null) {
+                        if (!isTouchMode && grew && wasFocused && restoreTarget != null) {
                             withFrameNanos { }
                             // Only restore if focus was actually dropped off the row (not when user actively moved).
                             if (!tracker.hasFocus && !parkingActive) {
@@ -1251,8 +1366,8 @@ private fun CatalogRowView(
                             }
                         }
                     }
-                    LaunchedEffect(pendingRestoreKey) {
-                        if (pendingRestoreKey != null) {
+                    LaunchedEffect(pendingRestoreKey, isTouchMode) {
+                        if (!isTouchMode && pendingRestoreKey != null) {
                             withFrameNanos { }
                             val restored = runCatching { paginationRestoreRequester.requestFocus() }.isSuccess
                             if (!restored && pendingRestoreSlot >= 0) {
@@ -1369,6 +1484,7 @@ private fun CatalogRowView(
                             .focusProperties { canFocus = parkingActive }
                             .focusTarget(),
                     )
+                    val isPhone = LocalAdaptiveLayout.current.isPhone
                     LazyRow(
                         state = rowState,
                         contentPadding = PaddingValues(horizontal = startPadding, vertical = 14.dp),
@@ -1385,10 +1501,15 @@ private fun CatalogRowView(
                                     }
                                 }
                             }
-                            val itemModifier = if (keyOf(row, virtual) == focusKey) {
+                            val baseItemMod = if (keyOf(row, virtual) == focusKey) {
                                 Modifier.focusRequester(restoreRequester).focusRequester(slotReq)
                             } else {
                                 Modifier.focusRequester(slotReq)
+                            }
+                            val itemModifier = if (!isPhone) {
+                                baseItemMod.leftRailBlurModifier(rowState, virtual)
+                            } else {
+                                baseItemMod
                             }
                             RowItemCard(
                                 row = row,
@@ -1455,36 +1576,42 @@ private fun CatalogRowView(
                         }
                     } else {
                         itemsIndexed(row.items, key = { _, item -> item.key }) { index, item ->
-                            val slotReq = remember(index) { FocusRequester() }
-                            DisposableEffect(index) {
-                                slotRequesters[index] = slotReq
-                                onDispose {
-                                    if (slotRequesters[index] === slotReq) {
-                                        slotRequesters.remove(index)
+                            val edgeMod = if (isPhone && isTouchMode) {
+                                Modifier
+                            } else {
+                                val slotReq = remember(index) { FocusRequester() }
+                                DisposableEffect(index) {
+                                    slotRequesters[index] = slotReq
+                                    onDispose {
+                                        if (slotRequesters[index] === slotReq) {
+                                            slotRequesters.remove(index)
+                                        }
                                     }
                                 }
-                            }
-                            val baseFocusMod = if (keyOf(row, index) == focusKey) {
-                                Modifier.focusRequester(restoreRequester).focusRequester(slotReq)
-                            } else {
-                                Modifier.focusRequester(slotReq)
-                            }
-                            val focusMod = if (item.key == pendingRestoreKey) {
-                                baseFocusMod.focusRequester(paginationRestoreRequester)
-                            } else {
-                                baseFocusMod
-                            }
-                            val edgeMod = when {
-                                index == 0 && onOpenRail != null -> focusMod.onPreviewKeyEvent { event ->
-                                    if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionLeft) {
-                                        onOpenRail()
-                                        true
-                                    } else {
-                                        false
-                                    }
+                                val baseFocusMod = if (keyOf(row, index) == focusKey) {
+                                    Modifier.focusRequester(restoreRequester).focusRequester(slotReq)
+                                } else {
+                                    Modifier.focusRequester(slotReq)
                                 }
-                                index == 0 && railRequester != null -> focusMod.focusProperties { left = railRequester }
-                                else -> focusMod
+                                val focusMod = if (item.key == pendingRestoreKey) {
+                                    baseFocusMod.focusRequester(paginationRestoreRequester)
+                                } else {
+                                    baseFocusMod
+                                }.let { mod ->
+                                    if (!isPhone) mod.leftRailBlurModifier(rowState, index) else mod
+                                }
+                                when {
+                                    index == 0 && onOpenRail != null -> focusMod.onPreviewKeyEvent { event ->
+                                        if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionLeft) {
+                                            onOpenRail()
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
+                                    index == 0 && railRequester != null -> focusMod.focusProperties { left = railRequester }
+                                    else -> focusMod
+                                }
                             }
                             RowItemCard(
                                 row = row,
@@ -1560,6 +1687,28 @@ private fun CatalogRowView(
     }
 }
 
+/**
+ * Fades and (on API 31+) blurs individual poster cards only when they scroll left past the 51.dp
+ * pivot resting position into the collapsed left-rail zone, without adding any screen-wide scrim or FBO.
+ */
+private fun Modifier.leftRailBlurModifier(
+    rowState: LazyListState,
+    slot: Int,
+): Modifier = graphicsLayer {
+    val layoutInfo = rowState.layoutInfo
+    val itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == slot } ?: return@graphicsLayer
+    val leftEdgePx = itemInfo.offset + layoutInfo.beforeContentPadding
+    val thresholdPx = 44.dp.toPx()
+    if (leftEdgePx < thresholdPx) {
+        val overlap = ((thresholdPx - leftEdgePx) / 64.dp.toPx()).coerceIn(0f, 1f)
+        alpha = 1f - overlap * 0.78f
+        if (Build.VERSION.SDK_INT >= 31 && overlap > 0.04f) {
+            val radius = overlap * 18f
+            renderEffect = BlurEffect(radius, radius, TileMode.Decal)
+        }
+    }
+}
+
 @Composable
 private fun RowItemCard(
     row: CatalogRow,
@@ -1598,7 +1747,9 @@ private fun RowItemCard(
         )
         RowStyle.CACHED -> {
             val cachedInfo = row.cached[item.key]
+            val isPhone = LocalAdaptiveLayout.current.isPhone
             val badgeText = when {
+                isPhone -> if (cachedInfo != null && cachedInfo.episodeCount > 0) "${cachedInfo.episodeCount}" else ""
                 cachedInfo != null && cachedInfo.episodeCount > 0 ->
                     localizedStringResource(StringsR.string.home_cached_episodes_badge, cachedInfo.episodeCount)
                 else -> localizedStringResource(StringsR.string.home_cached_badge)
@@ -1608,6 +1759,7 @@ private fun RowItemCard(
                 item = item,
                 badge = badgeText,
                 badgeDot = false,
+                badgeIcon = if (isPhone) AppIcons.CloudDone else null,
                 label = sizeText,
                 onClick = { onCachedClick?.invoke(item) ?: onItemClick(item) },
                 onLongClick = onCachedMenu,
@@ -1766,4 +1918,201 @@ private fun neighbourKey(rows: List<CatalogRow>, row: CatalogRow, virtual: Int, 
     }
     val index = minOf(virtual % row.items.size, newSize - 1)
     return keyOf(row, if (loops && shouldLoop(newSize)) firstVirtualIndex(newSize) + index else index)
+}
+
+@Composable
+private fun MobileCategoryDrawer(
+    entry: SectionedRow?,
+    onDismiss: () -> Unit,
+    onLoadMore: ((SectionedRow) -> Unit)?,
+    onItemClick: (CatalogItem) -> Unit,
+    onContinueClick: ((CatalogItem, ContinueInfo) -> Unit)?,
+    onNewEpisodeClick: ((CatalogItem, Episode) -> Unit)?,
+    onUpNextClick: ((CatalogItem, Episode) -> Unit)?,
+    onCachedClick: ((CatalogItem) -> Unit)?,
+    onQuickMenu: (CatalogItem) -> Unit,
+) {
+    BackHandler(enabled = entry != null) { onDismiss() }
+    AnimatedVisibility(
+        visible = entry != null,
+        enter = fadeIn(tween(180)),
+        exit = fadeOut(tween(150)),
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(8f),
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.65f))
+                .pointerInput(Unit) { detectTapGestures { onDismiss() } },
+        )
+    }
+    AnimatedVisibility(
+        visible = entry != null,
+        enter = slideInVertically(tween(220)) { it } + fadeIn(tween(180)),
+        exit = slideOutVertically(tween(180)) { it } + fadeOut(tween(140)),
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(9f),
+    ) {
+        val current = entry ?: return@AnimatedVisibility
+        val row = current.row
+        val adaptive = LocalAdaptiveLayout.current
+        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val cardWidth = ((adaptive.screenWidthDp - 32 - 20) / 3).coerceAtLeast(88).dp
+        val gridState = rememberLazyGridState()
+        val drawerScope = rememberCoroutineScope()
+        val dragOffsetY = remember(current) { Animatable(0f) }
+        var sheetHeightPx by remember { mutableStateOf(0f) }
+        val dismissThresholdPx = with(LocalDensity.current) { 72.dp.toPx() }
+        LaunchedEffect(gridState, row.items.size, current) {
+            if (row.style == RowStyle.POSTER && onLoadMore != null) {
+                snapshotFlow { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+                    .collectLatest { lastVisible ->
+                        if (lastVisible >= row.items.lastIndex - 6 && row.items.isNotEmpty()) {
+                            onLoadMore(current)
+                        }
+                    }
+            }
+        }
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.84f)
+                    .onSizeChanged { sheetHeightPx = it.height.toFloat() }
+                    .offset { IntOffset(0, dragOffsetY.value.roundToInt()) }
+                    .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                    .background(Color(0xFF121216))
+                    .border(
+                        1.dp,
+                        Color.White.copy(alpha = 0.10f),
+                        RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                    )
+                    .pointerInput(Unit) { detectTapGestures { } },
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .pointerInput(current, dismissThresholdPx) {
+                            detectVerticalDragGestures(
+                                onDragEnd = {
+                                    if (dragOffsetY.value > dismissThresholdPx) {
+                                        drawerScope.launch {
+                                            val target = sheetHeightPx.coerceAtLeast(1800f)
+                                            dragOffsetY.animateTo(target, tween(150, easing = FastOutLinearInEasing))
+                                            onDismiss()
+                                        }
+                                    } else {
+                                        drawerScope.launch { dragOffsetY.animateTo(0f, tween(150)) }
+                                    }
+                                },
+                                onDragCancel = {
+                                    drawerScope.launch { dragOffsetY.animateTo(0f, tween(160)) }
+                                },
+                                onVerticalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    val next = (dragOffsetY.value + dragAmount).coerceAtLeast(0f)
+                                    drawerScope.launch { dragOffsetY.snapTo(next) }
+                                },
+                            )
+                        },
+                ) {
+                    Box(
+                        Modifier
+                            .padding(top = 10.dp, bottom = 6.dp)
+                            .width(38.dp)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(Color.White.copy(alpha = 0.28f))
+                            .align(Alignment.CenterHorizontally),
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 12.dp, top = 4.dp, bottom = 10.dp),
+                    ) {
+                        Text(
+                            text = row.title,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(Color.White.copy(alpha = 0.10f))
+                                .tvClickable(onClick = onDismiss),
+                        ) {
+                            Icon(
+                                LineIcons.Close,
+                                contentDescription = localizedStringResource(StringsR.string.home_cancel),
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+                LazyVerticalGrid(
+                    state = gridState,
+                    columns = GridCells.Fixed(3),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 20.dp + navBottom),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    gridItemsIndexed(row.items, key = { idx, item -> "${row.id}_drawer_${item.key}_$idx" }) { _, item ->
+                        if (row.style == RowStyle.CACHED) {
+                            val cachedInfo = row.cached[item.key]
+                            val badgeText = if (cachedInfo != null && cachedInfo.episodeCount > 0) "${cachedInfo.episodeCount}" else ""
+                            val sizeText = cachedInfo?.totalBytes?.takeIf { it > 0L }?.let(::formatCacheSize).orEmpty()
+                            LabeledPosterCard(
+                                item = item,
+                                badge = badgeText,
+                                badgeDot = false,
+                                badgeIcon = AppIcons.CloudDone,
+                                label = sizeText,
+                                width = cardWidth,
+                                onClick = { onCachedClick?.invoke(item) ?: onItemClick(item) },
+                                onLongClick = { onQuickMenu(item) },
+                            )
+                        } else {
+                            CatalogPosterCard(
+                                item = item,
+                                width = cardWidth,
+                                onClick = {
+                                    when (row.style) {
+                                        RowStyle.CONTINUE -> {
+                                            val info = row.progress[item.key]
+                                            if (info != null && onContinueClick != null) onContinueClick(item, info)
+                                            else onItemClick(item)
+                                        }
+                                        RowStyle.NEW_EPISODES -> {
+                                            val ep = row.newEpisodes[item.key]
+                                            if (ep != null && onNewEpisodeClick != null) onNewEpisodeClick(item, ep)
+                                            else onItemClick(item)
+                                        }
+                                        RowStyle.UP_NEXT -> {
+                                            val ep = row.upNext[item.key]?.episode
+                                            if (ep != null && onUpNextClick != null) onUpNextClick(item, ep)
+                                            else onItemClick(item)
+                                        }
+                                        else -> onItemClick(item)
+                                    }
+                                },
+                                onLongClick = { onQuickMenu(item) },
+                                newEpisodeCount = row.newEpisodeCounts[item.key] ?: 0,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

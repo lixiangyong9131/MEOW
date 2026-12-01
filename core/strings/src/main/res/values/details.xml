@@ -106,6 +106,8 @@
     <string name="details_episodes_order_desc">↓ 倒序</string>
     <string name="details_expand">▼ 展开</string>
     <string name="details_collapse">▲ 收起</string>
+    <string name="details_cache_short">缓存</string>
+    <string name="details_list_short">片单</string>
     <string name="details_no_synopsis">暂无剧情简介</string>
     <string name="details_probed_sources_ready">已检测片源 · 点击直接播放</string>
     <string name="details_probed_sources_checking_suffix"> · 检测中…</string>
