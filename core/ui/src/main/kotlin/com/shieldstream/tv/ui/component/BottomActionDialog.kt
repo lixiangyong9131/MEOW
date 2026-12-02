@@ -35,6 +35,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -87,6 +89,17 @@ private fun DialogBackHandler(onBack: () -> Unit) {
     }
 }
 
+val LocalModalScrimAlpha = compositionLocalOf<MutableState<Float>?> { null }
+
+@Composable
+private fun ReportModalScrim(alpha: Float) {
+    val host = LocalModalScrimAlpha.current ?: return
+    LaunchedEffect(alpha) { host.value = alpha }
+    DisposableEffect(host) {
+        onDispose { host.value = 0f }
+    }
+}
+
 @Composable
 fun BottomActionDialog(
     title: String,
@@ -98,6 +111,7 @@ fun BottomActionDialog(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     DialogBackHandler(onBack = onDismiss)
+    ReportModalScrim(scrimAlpha)
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     Box(
         modifier
@@ -180,11 +194,13 @@ fun ActionMenuDialog(
     val bottomSheetMode = adaptive.useBottomNav
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val panelShape = if (bottomSheetMode) RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp) else MenuPanelShape
+    val resolvedScrimAlpha = scrimAlpha.coerceIn(0.75f, 0.94f) * entryAlpha
+    ReportModalScrim(resolvedScrimAlpha)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = scrimAlpha.coerceIn(0.75f, 0.94f) * entryAlpha))
+            .background(Color.Black.copy(alpha = resolvedScrimAlpha))
             .pointerInput(Unit) { detectTapGestures { onDismiss() } }
             .then(if (consumeOpeningKeyRelease) Modifier.consumeInitialConfirmationKeyUp() else Modifier)
             .onBackKey(enabled = true, onBack = onDismiss),

@@ -88,7 +88,7 @@ object NetworkModule {
                         if (isMobileApi) {
                             "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Mobile Safari/537.36"
                         } else {
-                            "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
+                            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
                         },
                     )
                     .header("Referer", if (isMobileApi) "https://m.douban.com/" else "https://movie.douban.com/")

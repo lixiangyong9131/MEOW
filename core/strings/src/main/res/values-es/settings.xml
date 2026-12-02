@@ -337,4 +337,11 @@
     <string name="update_checking_desc">Versión actual v%1$s. Buscando una nueva versión…</string>
     <string name="update_latest_version_desc">Tu versión actual v%1$s ya es la más reciente.</string>
     <string name="update_recheck">Volver a comprobar</string>
+    <string name="settings_clear_cache_title">Limpiar caché</string>
+    <string name="settings_clear_cache_hint">%1$s usados (imágenes, catálogo y temporales; no borra descargas ni historial)</string>
+    <string name="settings_clear_cache_empty">No hay caché acumulada (0 MB)</string>
+    <string name="settings_clear_cache_clearing">Limpiando caché…</string>
+    <string name="settings_clear_cache_freed">Se liberaron %1$s de caché</string>
+    <string name="settings_clear_cache_action">Limpiar</string>
+    <string name="settings_clear_cache_done">Limpio</string>
 </resources>

@@ -40,6 +40,7 @@ import android.os.Build
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -303,9 +304,10 @@ internal fun RowsBrowser(
             },
         )
     }
+    val heroHeaderCount = if (adaptiveLayout.useBottomNav) 1 else 0
     val currentSectionedRows by rememberUpdatedState(sectionedRows)
     val currentScrollRequest by rememberUpdatedState(scrollToSectionRequest)
-    LaunchedEffect(listState, adaptiveLayout.useBottomNav) {
+    LaunchedEffect(listState, heroHeaderCount) {
         snapshotFlow {
             if (currentScrollRequest != null) return@snapshotFlow null
             val rowsSnapshot = currentSectionedRows
@@ -314,21 +316,22 @@ internal fun RowsBrowser(
             val visible = layoutInfo.visibleItemsInfo
             if (visible.isEmpty()) return@snapshotFlow null
             val atBottom = visible.lastOrNull()?.let { last ->
-                last.index == rowsSnapshot.lastIndex && (last.offset + last.size) <= layoutInfo.viewportEndOffset + 8
+                last.index == rowsSnapshot.lastIndex + heroHeaderCount && (last.offset + last.size) <= layoutInfo.viewportEndOffset + 8
             } == true
             if (atBottom) {
-                return@snapshotFlow rowsSnapshot.getOrNull(visible.last().index)?.section
+                return@snapshotFlow rowsSnapshot.getOrNull(visible.last().index - heroHeaderCount)?.section
             }
             val switchLine = (layoutInfo.viewportEndOffset * 0.42f).toInt().coerceAtLeast(120)
             val crossedSection = visible.lastOrNull { info ->
-                val entry = rowsSnapshot.getOrNull(info.index) ?: return@lastOrNull false
+                val rowIdx = info.index - heroHeaderCount
+                val entry = rowsSnapshot.getOrNull(rowIdx) ?: return@lastOrNull false
                 val isSectionStart = entry.section != RailDestination.HOME &&
-                    (info.index == 0 || rowsSnapshot[info.index - 1].section != entry.section)
+                    (rowIdx == 0 || rowsSnapshot[rowIdx - 1].section != entry.section)
                 isSectionStart && info.offset <= switchLine
             }
-            val targetIdx = crossedSection?.index
-                ?: (visible.firstOrNull { (it.offset + it.size) > 72 } ?: visible.first()).index
-            rowsSnapshot.getOrNull(targetIdx)?.section
+            val targetIdx = crossedSection?.let { it.index - heroHeaderCount }
+                ?: ((visible.firstOrNull { (it.offset + it.size) > 72 } ?: visible.first()).index - heroHeaderCount)
+            rowsSnapshot.getOrNull(targetIdx.coerceAtLeast(0))?.section
         }
             .filterNotNull()
             .distinctUntilChanged()
@@ -399,9 +402,10 @@ internal fun RowsBrowser(
         onActiveSectionChange(entry.section)
         onEnterImmersive()
 
-        val rowVisible = listState.layoutInfo.visibleItemsInfo.any { it.index == targetRowIndex }
+        val listItemIndex = targetRowIndex + heroHeaderCount
+        val rowVisible = listState.layoutInfo.visibleItemsInfo.any { it.index == listItemIndex }
         if (!rowVisible) {
-            listState.scrollToItem(targetRowIndex)
+            listState.scrollToItem(listItemIndex)
         }
         for (attempt in 0 until 12) {
             val handle = rowHandles[storageKey]
@@ -411,8 +415,8 @@ internal fun RowsBrowser(
                     return true
                 }
             }
-            if (attempt == 2 && listState.layoutInfo.visibleItemsInfo.none { it.index == targetRowIndex }) {
-                listState.scrollToItem(targetRowIndex)
+            if (attempt == 2 && listState.layoutInfo.visibleItemsInfo.none { it.index == listItemIndex }) {
+                listState.scrollToItem(listItemIndex)
             }
             withFrameNanos { }
         }
@@ -465,7 +469,7 @@ internal fun RowsBrowser(
         onActiveSectionChange(targetEntry.section)
         onEnterImmersive()
 
-        val rowVisible = listState.layoutInfo.visibleItemsInfo.any { it.index == targetIndex }
+        val rowVisible = listState.layoutInfo.visibleItemsInfo.any { it.index == targetIndex + heroHeaderCount }
         if (rowVisible && rowHandles[targetStorageKey]?.focusSlotImmediate(targetSlot) == true) {
             verticalState.job?.cancel()
             verticalState.pendingRowIndex = -1
@@ -537,18 +541,19 @@ internal fun RowsBrowser(
         focusedSection = targetEntry.section
         onActiveSectionChange(targetEntry.section)
         if (adaptiveLayout.useBottomNav || inputModeManager.inputMode == InputMode.Touch) {
+            val listTargetIndex = if (targetIndex == 0 && heroHeaderCount > 0) 0 else targetIndex + heroHeaderCount
             val currentFirst = listState.firstVisibleItemIndex
-            val distance = abs(targetIndex - currentFirst)
+            val distance = abs(listTargetIndex - currentFirst)
             if (distance > 2) {
-                val preJump = if (targetIndex > currentFirst) {
-                    (targetIndex - 2).coerceAtLeast(0)
+                val preJump = if (listTargetIndex > currentFirst) {
+                    (listTargetIndex - 2).coerceAtLeast(0)
                 } else {
-                    (targetIndex + 2).coerceAtMost(sectionedRows.lastIndex)
+                    (listTargetIndex + 2).coerceAtMost(sectionedRows.lastIndex + heroHeaderCount)
                 }
                 listState.scrollToItem(preJump)
                 withFrameNanos { }
             }
-            listState.animateScrollToItem(targetIndex)
+            listState.animateScrollToItem(listTargetIndex)
         } else {
             scrollAndFocusRow(targetIndex, slotOverride = topSlot, useRestoreRequester = true)
         }
@@ -595,7 +600,20 @@ internal fun RowsBrowser(
         val lightweight = LocalLightweightUi.current
         if (!lightweight) {
             Box(Modifier.fillMaxSize().graphicsLayer {}) {
-                HeroBackdropSlot(heroState)
+                HeroBackdropSlot(
+                    heroState = heroState,
+                    stageScrollOffset = if (adaptive.useBottomNav) {
+                        {
+                            if (listState.firstVisibleItemIndex == 0) {
+                                listState.firstVisibleItemScrollOffset.toFloat()
+                            } else {
+                                10_000f
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                )
             }
         }
         // Performance critical: NEVER allocate a full-screen Offscreen FBO during normal vertical/horizontal
@@ -657,30 +675,36 @@ internal fun RowsBrowser(
                 adaptive.isTablet -> 220.dp
                 else -> 360.dp
             }
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(heroBoxHeight)
-                    .padding(
-                        start = startPadding,
-                        top = (if (adaptive.useBottomNav) 12.dp else if (adaptive.isTv) 44.dp else 14.dp) + statusTop,
-                        end = heroEndPadding,
-                    ),
-            ) {
-                Column(
-                    Modifier.align(Alignment.TopStart),
-                    verticalArrangement = Arrangement.Top,
+            val heroHeaderBlock: @Composable () -> Unit = {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .then(if (adaptive.useBottomNav) Modifier.heightIn(min = 148.dp + statusTop) else Modifier.height(heroBoxHeight))
+                        .padding(
+                            start = startPadding,
+                            top = (if (adaptive.useBottomNav) 12.dp else if (adaptive.isTv) 44.dp else 14.dp) + statusTop,
+                            end = heroEndPadding,
+                            bottom = if (adaptive.useBottomNav) 8.dp else 0.dp,
+                        ),
                 ) {
-                    header?.let {
-                        Text(
-                            text = it.uppercase(Lang.locale),
-                            fontFamily = DisplayFont,
-                            fontSize = if (adaptive.isPhone) 22.sp else 30.sp,
-                            color = AppColors.Accent,
-                        )
+                    Column(
+                        Modifier.align(Alignment.TopStart),
+                        verticalArrangement = Arrangement.Top,
+                    ) {
+                        header?.let {
+                            Text(
+                                text = it.uppercase(Lang.locale),
+                                fontFamily = DisplayFont,
+                                fontSize = if (adaptive.isPhone) 22.sp else 30.sp,
+                                color = AppColors.Accent,
+                            )
+                        }
+                        HeroInfoSlot(heroState, onOpenItem = onItemClick)
                     }
-                    HeroInfoSlot(heroState, onOpenItem = onItemClick)
                 }
+            }
+            if (!adaptive.useBottomNav) {
+                heroHeaderBlock()
             }
             Box(
                 Modifier
@@ -710,6 +734,11 @@ internal fun RowsBrowser(
                         modifier = Modifier.fillMaxSize().clipToBounds().graphicsLayer {},
                         contentPadding = PaddingValues(bottom = if (adaptive.isPhone) 96.dp else 260.dp),
                     ) {
+                        if (adaptive.useBottomNav) {
+                            item(key = "mobile_hero_header", contentType = "mobile_hero_header") {
+                                heroHeaderBlock()
+                            }
+                        }
                         itemsIndexed(sectionedRows, key = { _, entry -> rowStorageKey(entry) }, contentType = { _, entry -> entry.row.style }) { rowIndex, entry ->
                             val row = entry.row
                             val storageKey = rowStorageKey(entry)
@@ -1033,9 +1062,9 @@ private fun sectionLabel(section: RailDestination): String? = when (section) {
 }
 
 @Composable
-private fun HeroBackdropSlot(heroState: StateFlow<CatalogItem>) {
+private fun HeroBackdropSlot(heroState: StateFlow<CatalogItem>, stageScrollOffset: (() -> Float)? = null) {
     val hero by heroState.collectAsState()
-    HeroBackdrop(hero)
+    HeroBackdrop(hero, stageScrollOffset)
 }
 
 @Composable

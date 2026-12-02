@@ -3,17 +3,16 @@ package com.shieldstream.tv.downloads
 import com.shieldstream.tv.media.HlsAdFilter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.launch
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -194,33 +193,44 @@ internal class HlsDownloader(
             totalDownloadedBytes.addAndGet(bytes)
         }
 
-        val semaphore = Semaphore(SEGMENT_CONCURRENCY)
+        val workerCount = minOf(SEGMENT_CONCURRENCY, segments.size)
+        val nextIndex = AtomicInteger(0)
+        val lastProgressAt = AtomicLong(0L)
         try {
-            coroutineScope {
-                segments.map { asset ->
-                    async(Dispatchers.IO) {
-                        semaphore.withPermit {
-                            if (isStopped() || !currentCoroutineContext().isActive) {
-                                throw CancelledException()
+            if (workerCount > 0) {
+                coroutineScope {
+                    repeat(workerCount) {
+                        launch(Dispatchers.IO) {
+                            while (true) {
+                                val idx = nextIndex.getAndIncrement()
+                                if (idx >= segments.size) break
+                                if (isStopped() || !currentCoroutineContext().isActive) {
+                                    throw CancelledException()
+                                }
+                                val asset = segments[idx]
+                                val target = File(segDir, asset.fileName)
+                                val bytes = if (target.exists() && target.length() > 0L) {
+                                    target.length()
+                                } else {
+                                    downloadAssetWithRetry(asset.url, target)
+                                }
+                                val done = doneSegments.incrementAndGet()
+                                val downloaded = totalDownloadedBytes.addAndGet(bytes)
+                                val now = System.currentTimeMillis()
+                                val prev = lastProgressAt.get()
+                                if (done >= totalSegments || (now - prev >= PROGRESS_INTERVAL_MS && lastProgressAt.compareAndSet(prev, now))) {
+                                    val estimatedTotal = if (done >= totalSegments) {
+                                        downloaded
+                                    } else {
+                                        val avg = downloaded.toDouble() / done
+                                        maxOf(downloaded, (avg * totalSegments).toLong())
+                                    }
+                                    onProgress(downloaded, estimatedTotal)
+                                }
                             }
-                            val target = File(segDir, asset.fileName)
-                            val bytes = if (target.exists() && target.length() > 0L) {
-                                target.length()
-                            } else {
-                                downloadAsset(asset.url, target)
-                            }
-                            val done = doneSegments.incrementAndGet()
-                            val downloaded = totalDownloadedBytes.addAndGet(bytes)
-                            val estimatedTotal = if (done >= totalSegments) {
-                                downloaded
-                            } else {
-                                val avg = downloaded.toDouble() / done
-                                maxOf(downloaded, (avg * totalSegments).toLong())
-                            }
-                            onProgress(downloaded, estimatedTotal)
                         }
                     }
-                }.awaitAll()
+                }
             }
         } catch (e: CancellationException) {
             throw CancelledException()
@@ -249,6 +259,23 @@ internal class HlsDownloader(
         }
     }
 
+    private suspend fun downloadAssetWithRetry(url: String, target: File): Long {
+        var attempt = 0
+        while (true) {
+            try {
+                return downloadAsset(url, target)
+            } catch (e: CancelledException) {
+                throw e
+            } catch (e: HlsAuthOrExpiredException) {
+                throw e
+            } catch (e: IOException) {
+                attempt++
+                if (attempt >= MAX_SEGMENT_ATTEMPTS || isStopped() || !currentCoroutineContext().isActive) throw e
+                delay(250L * attempt)
+            }
+        }
+    }
+
     private suspend fun downloadAsset(url: String, target: File): Long {
         val part = File(target.parentFile, "${target.name}.part")
         val req = Request.Builder().url(url).header("User-Agent", userAgent).build()
@@ -256,7 +283,7 @@ internal class HlsDownloader(
             checkHttpResponse(resp.code)
             val body = resp.body ?: throw IOException("Empty segment body")
             var written = 0L
-            FileOutputStream(part, false).use { out ->
+            BufferedOutputStream(FileOutputStream(part, false), BUFFER_SIZE).use { out ->
                 val buf = ByteArray(BUFFER_SIZE)
                 val input = body.byteStream()
                 while (true) {
@@ -299,7 +326,9 @@ internal class HlsDownloader(
 
     companion object {
         private const val MAX_MASTER_DEPTH = 3
-        private const val SEGMENT_CONCURRENCY = 6
+        private const val SEGMENT_CONCURRENCY = 16
+        private const val MAX_SEGMENT_ATTEMPTS = 3
+        private const val PROGRESS_INTERVAL_MS = 250L
         private const val BUFFER_SIZE = 128 * 1024
     }
 }

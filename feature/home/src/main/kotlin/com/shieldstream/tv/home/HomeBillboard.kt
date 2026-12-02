@@ -158,13 +158,13 @@ internal fun heroBackdropUrl(item: CatalogItem, lightweight: Boolean, highRes: B
     if (lightweight) null else item.posterUrl ?: BackdropUrls.fullScreen(item.backdropUrl, lightweight = false, highRes = highRes)
 
 @Composable
-internal fun HeroBackdrop(item: CatalogItem) {
+internal fun HeroBackdrop(item: CatalogItem, stageScrollOffset: (() -> Float)? = null) {
     val artworkUrl = heroBackdropUrl(item, lightweight = false, highRes = LocalHighResBackdrops.current)
-    HeroBackdropContent(artworkUrl)
+    HeroBackdropContent(artworkUrl, stageScrollOffset)
 }
 
 @Composable
-private fun HeroBackdropContent(artworkUrl: String?) {
+private fun HeroBackdropContent(artworkUrl: String?, stageScrollOffset: (() -> Float)? = null) {
     val adaptive = LocalAdaptiveLayout.current
     Box(Modifier.fillMaxSize()) {
         if (artworkUrl != null) {
@@ -195,7 +195,15 @@ private fun HeroBackdropContent(artworkUrl: String?) {
             },
             verticalBias = -0.05f,
             fadeBottomToBlack = false,
-            modifier = Modifier.align(Alignment.TopCenter),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .then(
+                    if (stageScrollOffset != null) {
+                        Modifier.graphicsLayer { translationY = -stageScrollOffset() }
+                    } else {
+                        Modifier
+                    },
+                ),
         )
         Box(
             Modifier.fillMaxSize().background(

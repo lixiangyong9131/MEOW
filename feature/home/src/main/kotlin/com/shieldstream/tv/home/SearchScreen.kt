@@ -592,18 +592,18 @@ fun SearchScreen(
                     Modifier
                         .weight(1f)
                         .height(44.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(50))
                         .background(Color(0xFF1C1C20))
                         .border(
                             width = 1.dp,
                             color = if (systemKeyboard) AppColors.Accent else Color.White.copy(alpha = 0.16f),
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(50),
                         )
                         .tvClickable {
                             mobileFiltersOpen = false
                             systemKeyboard = true
                         }
-                        .padding(horizontal = 12.dp),
+                        .padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(AppIcons.Search, contentDescription = null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(18.dp))

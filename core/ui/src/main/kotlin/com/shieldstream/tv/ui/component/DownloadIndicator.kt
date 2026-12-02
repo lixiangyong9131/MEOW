@@ -43,6 +43,18 @@ data class DownloadIndicatorState(
     val done: Int = 0,
 )
 
+/**
+ * Progreso combinado (0f–0.99f) de la tanda activa de descargas, promediando tareas activas y
+ * completadas recientes del mismo título dentro de [BATCH_LOOKBACK_MS]; `null` si no hay activas.
+ */
+fun batchDownloadProgress(downloads: List<Download>): Float? {
+    val active = downloads.filter { it.isActive }
+    if (active.isEmpty()) return null
+    val tracked = activeBatchDownloads(downloads, active)
+    val avg = tracked.sumOf { if (it.isDone) 1.0 else it.progress.toDouble() } / tracked.size
+    return avg.toFloat().coerceIn(0f, 0.99f)
+}
+
 /** null si no hay ninguna descarga (ni terminada, ni en marcha, ni preparándose). */
 fun downloadIndicatorState(downloads: List<Download>, preparing: String? = null): DownloadIndicatorState? {
     if (downloads.isEmpty() && preparing == null) return null
@@ -50,19 +62,11 @@ fun downloadIndicatorState(downloads: List<Download>, preparing: String? = null)
     val totalPercent = if (active.isEmpty()) {
         null
     } else {
-        val activeItemKeys = active.mapTo(HashSet()) { it.itemId to it.type }
-        val minActiveCreatedAt = active.minOf { it.createdAt }
-        val batchCutoff = if (minActiveCreatedAt > BATCH_LOOKBACK_MS) minActiveCreatedAt - BATCH_LOOKBACK_MS else 0L
-        val recentDone = downloads.filter { d ->
-            d.isDone &&
-                (d.itemId to d.type) in activeItemKeys &&
-                (minActiveCreatedAt <= 0L || d.createdAt >= batchCutoff)
-        }
+        val tracked = activeBatchDownloads(downloads, active)
         val hasRunning = active.any { it.status == DownloadStatus.RUNNING }
-        if (!hasRunning && recentDone.isEmpty()) {
+        if (!hasRunning && tracked.size == active.size) {
             null
         } else {
-            val tracked = active + recentDone
             val avg = tracked.sumOf { if (it.isDone) 1.0 else it.progress.toDouble() } / tracked.size
             (avg * 100).toInt().coerceIn(0, 99)
         }
@@ -73,6 +77,18 @@ fun downloadIndicatorState(downloads: List<Download>, preparing: String? = null)
         preparing = preparing,
         done = downloads.count { it.isDone },
     )
+}
+
+private fun activeBatchDownloads(downloads: List<Download>, active: List<Download>): List<Download> {
+    val activeItemKeys = active.mapTo(HashSet()) { it.itemId to it.type }
+    val minActiveCreatedAt = active.minOf { it.createdAt }
+    val batchCutoff = if (minActiveCreatedAt > BATCH_LOOKBACK_MS) minActiveCreatedAt - BATCH_LOOKBACK_MS else 0L
+    val recentDone = downloads.filter { d ->
+        d.isDone &&
+            (d.itemId to d.type) in activeItemKeys &&
+            (minActiveCreatedAt <= 0L || d.createdAt >= batchCutoff)
+    }
+    return active + recentDone
 }
 
 private const val BATCH_LOOKBACK_MS = 30 * 60 * 1000L

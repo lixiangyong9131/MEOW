@@ -106,6 +106,7 @@ fun NavRail(
     expanded: Boolean = true,
     backdropUrl: String? = null,
     matchEmptyCanvas: Boolean = false,
+    modalDimAlpha: Float = 0f,
     onLogoClick: (() -> Unit)? = null,
     onFocusChange: (Boolean) -> Unit = {},
     @Suppress("UNUSED_PARAMETER") peekExpanded: Boolean = false,
@@ -134,7 +135,6 @@ fun NavRail(
         targetValue = when {
             expanded -> 0.10f
             backdropUrl != null && backdropReady -> 0.08f
-            !matchEmptyCanvas -> 0.08f
             else -> 0f
         },
         animationSpec = tween(180),
@@ -187,11 +187,17 @@ fun NavRail(
                     }
                 },
         ) {
+            val emptyCanvasColor = when {
+                backdropUrl != null -> Color(0xFF070709)
+                matchEmptyCanvas -> Color(0xFF070709)
+                expanded -> Color(0xFF0D0E12)
+                else -> Color.Black
+            }
             Box(
                 Modifier
                     .fillMaxHeight()
                     .width(featherEnd)
-                    .background(if (matchEmptyCanvas && backdropUrl == null) Color(0xFF070709) else Color(0xFF0F1117)),
+                    .background(emptyCanvasColor),
             )
             if (backdropUrl != null) {
                 Box(
@@ -224,99 +230,110 @@ fun NavRail(
                     )
                 }
             }
-            Box(
-                Modifier
-                    .fillMaxHeight()
-                    .width(featherEnd)
-                    .background(
-                        Brush.horizontalGradient(
-                            0f to Color.White.copy(alpha = frostPeakAlpha),
-                            0.65f to Color.White.copy(alpha = frostPeakAlpha * 0.5f),
-                            1f to Color.Transparent,
-                        ),
-                    ),
-            )
-        }
-        Column(
-            modifier = Modifier
-                .fillMaxHeight()
-                .padding(horizontal = 10.dp, vertical = 24.dp),
-            verticalArrangement = Arrangement.Top,
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .padding(start = 8.dp)
-                    .then(
-                        if (onLogoClick != null) {
-                            Modifier
-                                .focusProperties { canFocus = false }
-                                .clickable(interactionSource = null, indication = null, onClick = onLogoClick)
-                        } else {
-                            Modifier
-                        },
-                    ),
-            ) {
-                Image(
-                    painter = painterResource(UiR.drawable.blackcat_logo),
-                    contentDescription = null,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(RoundedCornerShape(6.dp)),
-                )
-                AnimatedVisibility(visible = expanded, enter = fadeIn(tween(120)), exit = fadeOut(tween(100))) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Spacer(Modifier.width(12.dp))
-                        Text(
-                            text = "MEOW",
-                            color = Color.White,
-                            style = MaterialTheme.typography.titleLarge.copy(
-                                fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = 1.5.sp,
+            if (frostPeakAlpha > 0.001f) {
+                Box(
+                    Modifier
+                        .fillMaxHeight()
+                        .width(featherEnd)
+                        .background(
+                            Brush.horizontalGradient(
+                                0f to Color.White.copy(alpha = frostPeakAlpha),
+                                0.65f to Color.White.copy(alpha = frostPeakAlpha * 0.5f),
+                                1f to Color.Transparent,
                             ),
-                            maxLines = 1,
-                        )
-                    }
-                }
+                        ),
+                )
             }
-            Spacer(Modifier.weight(1f))
-            Box {
-                Column {
-                    mainDestinations.forEach { dest ->
-                        RailItem(
-                            destination = dest,
-                            selected = dest == selected,
-                            expanded = expanded,
-                            focusable = expanded,
-                            showStaticIndicator = false,
-                            onClick = { onSelect(dest) },
-                            modifier = if (dest == selected) Modifier.focusRequester(selectedRequester) else Modifier,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                    }
-                }
-                if (selectedMainIndex >= 0) {
-                    Box(
-                        Modifier
-                            .offset(x = 8.dp, y = indicatorY)
-                            .width(3.dp)
-                            .height(20.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(AppColors.Accent),
+            Column(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .width(railWidth)
+                    .padding(horizontal = 10.dp, vertical = 24.dp),
+                verticalArrangement = Arrangement.Top,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .padding(start = 8.dp)
+                        .then(
+                            if (onLogoClick != null) {
+                                Modifier
+                                    .focusProperties { canFocus = false }
+                                    .clickable(interactionSource = null, indication = null, onClick = onLogoClick)
+                            } else {
+                                Modifier
+                            },
+                        ),
+                ) {
+                    Image(
+                        painter = painterResource(UiR.drawable.blackcat_logo),
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(RoundedCornerShape(6.dp)),
                     )
+                    AnimatedVisibility(visible = expanded, enter = fadeIn(tween(120)), exit = fadeOut(tween(100))) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                text = "MEOW",
+                                color = Color.White,
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 1.5.sp,
+                                ),
+                                maxLines = 1,
+                            )
+                        }
+                    }
                 }
+                Spacer(Modifier.weight(1f))
+                Box {
+                    Column {
+                        mainDestinations.forEach { dest ->
+                            RailItem(
+                                destination = dest,
+                                selected = dest == selected,
+                                expanded = expanded,
+                                focusable = expanded,
+                                showStaticIndicator = false,
+                                onClick = { onSelect(dest) },
+                                modifier = if (dest == selected) Modifier.focusRequester(selectedRequester) else Modifier,
+                            )
+                            Spacer(Modifier.height(6.dp))
+                        }
+                    }
+                    if (selectedMainIndex >= 0) {
+                        Box(
+                            Modifier
+                                .offset(x = 8.dp, y = indicatorY)
+                                .width(3.dp)
+                                .height(20.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(AppColors.Accent),
+                        )
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                RailItem(
+                    destination = RailDestination.SETTINGS,
+                    selected = selected == RailDestination.SETTINGS,
+                    expanded = expanded,
+                    focusable = expanded,
+                    showStaticIndicator = true,
+                    onClick = { onSelect(RailDestination.SETTINGS) },
+                    modifier = if (selected == RailDestination.SETTINGS) Modifier.focusRequester(selectedRequester) else Modifier,
+                )
             }
-            Spacer(Modifier.weight(1f))
-            RailItem(
-                destination = RailDestination.SETTINGS,
-                selected = selected == RailDestination.SETTINGS,
-                expanded = expanded,
-                focusable = expanded,
-                showStaticIndicator = true,
-                onClick = { onSelect(RailDestination.SETTINGS) },
-                modifier = if (selected == RailDestination.SETTINGS) Modifier.focusRequester(selectedRequester) else Modifier,
-            )
+            if (modalDimAlpha > 0.001f) {
+                Box(
+                    Modifier
+                        .fillMaxHeight()
+                        .width(featherEnd)
+                        .background(Color.Black.copy(alpha = modalDimAlpha)),
+                )
+            }
         }
     }
 }

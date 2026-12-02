@@ -88,6 +88,10 @@ abstract class DataModule {
 
     @Binds
     @Singleton
+    abstract fun bindCacheRepository(impl: com.shieldstream.tv.data.repository.CacheRepositoryImpl): com.shieldstream.tv.domain.CacheRepository
+
+    @Binds
+    @Singleton
     abstract fun bindEpisodeTrackingRepository(impl: EpisodeTrackingRepositoryImpl): EpisodeTrackingRepository
 
     @Binds

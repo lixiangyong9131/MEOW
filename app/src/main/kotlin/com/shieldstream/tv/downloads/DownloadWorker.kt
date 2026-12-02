@@ -30,8 +30,10 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
+import okhttp3.EventListener
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -40,7 +42,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Descarga un fichero al disco, retomando donde se quedó (cabecera Range) si se corta o se pausa.
- * Permite hasta 5 descargas simultáneas.
+ * Permite hasta 2 descargas simultáneas para concentrar conexiones y acelerar la finalización por episodio.
  */
 @HiltWorker
 class DownloadWorker @AssistedInject constructor(
@@ -159,7 +161,7 @@ class DownloadWorker @AssistedInject constructor(
                 else -> body.contentLength().takeIf { it > 0 }
             } ?: d.totalBytes
             downloads.update(d.id) { it.copy(totalBytes = total, downloadedBytes = have) }
-            FileOutputStream(file, have > 0).use { out ->
+            BufferedOutputStream(FileOutputStream(file, have > 0), BUFFER).use { out ->
                 val buffer = ByteArray(BUFFER)
                 val input = body.byteStream()
                 var lastUi = 0L
@@ -282,7 +284,7 @@ class DownloadWorker @AssistedInject constructor(
         private const val UI_INTERVAL_MS = 800L
         private const val NOTIFICATION_INTERVAL_MS = 3_000L
         private const val MAX_ATTEMPTS = 6
-        private const val MAX_CONCURRENT_DOWNLOADS = 5
+        private const val MAX_CONCURRENT_DOWNLOADS = 2
         private const val USER_AGENT = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
         private val DOWNLOAD_SLOTS = Semaphore(MAX_CONCURRENT_DOWNLOADS)
 
@@ -293,14 +295,15 @@ class DownloadWorker @AssistedInject constructor(
             cachedClient ?: synchronized(this) {
                 cachedClient ?: base.newBuilder()
                     .dns(DohDns)
+                    .eventListener(EventListener.NONE)
                     .dispatcher(
                         Dispatcher().apply {
                             maxRequests = 64
-                            maxRequestsPerHost = 16
+                            maxRequestsPerHost = 24
                         },
                     )
-                    .connectionPool(ConnectionPool(16, 2, TimeUnit.MINUTES))
-                    .connectTimeout(12, TimeUnit.SECONDS)
+                    .connectionPool(ConnectionPool(32, 2, TimeUnit.MINUTES))
+                    .connectTimeout(8, TimeUnit.SECONDS)
                     .readTimeout(30, TimeUnit.SECONDS)
                     .callTimeout(0, TimeUnit.SECONDS)
                     .followRedirects(true)

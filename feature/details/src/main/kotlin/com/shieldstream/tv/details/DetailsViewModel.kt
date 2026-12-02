@@ -105,31 +105,36 @@ class DetailsViewModel @Inject constructor(
         if (!force && (current.seriesWorks is SeriesWorksState.Loading || current.seriesWorks is SeriesWorksState.Ready)) return
         seriesWorksJob?.cancel()
         updateContent { it.copy(seriesWorks = SeriesWorksState.Loading) }
-        seriesWorksJob = viewModelScope.launch {
-            runCatching { catalogRepository.getSeriesWorks(item) }
-                .onSuccess { works ->
-                    updateContent { c ->
-                        c.copy(
-                            seriesWorks = SeriesWorksState.Ready(works),
-                            hasMultiSeasonSeries = works.size >= 2 || looksLikeMultiSeasonTitle(item.title),
-                        )
-                    }
+        lateinit var launched: Job
+        launched = viewModelScope.launch {
+            try {
+                val works = catalogRepository.getSeriesWorks(item)
+                if (seriesWorksJob !== launched) return@launch
+                updateContent { c ->
+                    c.copy(
+                        seriesWorks = SeriesWorksState.Ready(works),
+                        hasMultiSeasonSeries = works.size >= 2 || looksLikeMultiSeasonTitle(item.title),
+                    )
                 }
-                .onFailure {
-                    updateContent { c ->
-                        c.copy(
-                            seriesWorks = SeriesWorksState.Error(texts.get(StringsR.string.details_series_works_error)),
-                            hasMultiSeasonSeries = c.hasMultiSeasonSeries || looksLikeMultiSeasonTitle(item.title),
-                        )
-                    }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                if (seriesWorksJob !== launched) return@launch
+                updateContent { c ->
+                    c.copy(
+                        seriesWorks = SeriesWorksState.Error(texts.get(StringsR.string.details_series_works_error)),
+                        hasMultiSeasonSeries = c.hasMultiSeasonSeries || looksLikeMultiSeasonTitle(item.title),
+                    )
                 }
+            }
         }
+        seriesWorksJob = launched
     }
 
     fun ensureSeriesWorksLoaded() {
         val state = content() ?: return
-        val emptyReady = (state.seriesWorks as? SeriesWorksState.Ready)?.items?.isEmpty() == true
-        loadSeriesWorks(force = state.seriesWorks is SeriesWorksState.Error || emptyReady)
+        val emptyOrSingleReady = (state.seriesWorks as? SeriesWorksState.Ready)?.items.orEmpty().size <= 1
+        loadSeriesWorks(force = state.seriesWorks is SeriesWorksState.Error || emptyOrSingleReady)
     }
 
     private fun looksLikeMultiSeasonTitle(title: String): Boolean =

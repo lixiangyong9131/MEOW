@@ -340,6 +340,9 @@ private fun NetflixSettingsLayout(
                     item(key = "update") {
                         UpdateCard(modifier = Modifier.focusRequester(contentFirstRequester))
                     }
+                    item(key = "clear_cache") {
+                        ClearCacheCard()
+                    }
                 }
             }
         }

@@ -154,6 +154,11 @@ data class DoubanRexxarSearchSubjectsDto(
 )
 
 @Serializable
+data class DoubanRexxarWeixinSearchResponseDto(
+    val items: List<DoubanRexxarSearchItemDto> = emptyList(),
+)
+
+@Serializable
 data class DoubanRexxarSearchItemDto(
     @SerialName("target_type") val targetType: String = "",
     val target: DoubanRexxarCollectionItemDto? = null,

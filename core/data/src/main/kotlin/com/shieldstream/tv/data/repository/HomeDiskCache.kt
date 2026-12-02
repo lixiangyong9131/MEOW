@@ -28,6 +28,13 @@ class HomeDiskCache @Inject constructor(@ApplicationContext context: Context) {
 
     private val dir = File(context.filesDir, "home_cache")
 
+    fun sizeBytes(): Long = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+
+    fun clear() {
+        runCatching { dir.deleteRecursively() }
+            .onFailure { Log.w(TAG, "No se pudo limpiar la caché $TAG: ${it.message}") }
+    }
+
     fun readRows(key: String): Entry<List<CatalogRow>>? = read(key) { json ->
         json.getJSONArray("rows").objects().map { it.toRow() }
     }

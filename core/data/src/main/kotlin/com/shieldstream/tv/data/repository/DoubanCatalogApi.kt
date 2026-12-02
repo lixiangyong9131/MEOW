@@ -1,5 +1,6 @@
 package com.shieldstream.tv.data.repository
 
+import com.shieldstream.tv.domain.mapConcurrent
 import com.shieldstream.tv.network.api.DoubanApi
 import com.shieldstream.tv.network.api.TmdbApi
 import com.shieldstream.tv.network.dto.*
@@ -14,6 +15,12 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -51,6 +58,13 @@ class DoubanCatalogApi @Inject constructor(
     private val abstractCache = ConcurrentHashMap<String, CachedAbstract>()
     @Volatile
     private var abstractCooldownUntil = 0L
+    @Volatile
+    private var rexxarSearchCooldownUntil = 0L
+    @Volatile
+    private var webSearchCooldownUntil = 0L
+    @Volatile
+    private var suggestCooldownUntil = 0L
+    private val webJson = Json { ignoreUnknownKeys = true; isLenient = true }
     private data class CachedSeries(val at: Long, val items: List<com.shieldstream.tv.model.CatalogItem>)
     private val seriesCache = ConcurrentHashMap<String, CachedSeries>()
     private val seriesLocks = ConcurrentHashMap<String, Mutex>()
@@ -422,13 +436,7 @@ class DoubanCatalogApi @Inject constructor(
     private suspend fun executeSearchDouban(query: String): TmdbSearchResponse {
         // Query Douban suggest (with Rexxar fallback) and direct CMS search in parallel.
         val (rawSuggestions, initialHits) = coroutineScope {
-            val sugJob = async {
-                if (System.currentTimeMillis() < abstractCooldownUntil) {
-                    emptyList()
-                } else {
-                    runCatching { api.suggest(query) }.getOrDefault(emptyList())
-                }
-            }
+            val sugJob = async { safeSuggest(query) }
             val cmsJob = async { runCatching { cms.searchTitles(query) }.getOrDefault(emptyList()) }
             sugJob.await() to cmsJob.await()
         }
@@ -437,28 +445,48 @@ class DoubanCatalogApi @Inject constructor(
             cleanTitle(it.title).replace(" ", "").equals(cleanQuery, ignoreCase = true)
         }
         val rexxarSuggestions = if (rawSuggestions.size < 3 || !hasExactSuggest) {
-            runCatching {
-                val enc = java.net.URLEncoder.encode(query, "UTF-8")
-                api.rexxarSearch("$REXXAR_BASE/search?q=$enc&start=0&count=15")
-                    .subjects?.items.orEmpty()
-                    .filter { (it.targetType == "tv" || it.targetType == "movie") && it.target != null }
-                    .mapNotNull { entry ->
-                        val t = entry.target ?: return@mapNotNull null
-                        val clean = cleanTitle(t.title)
-                        if (t.id.isBlank() || clean.isBlank()) return@mapNotNull null
-                        DoubanSuggestDto(
-                            title = clean,
-                            img = t.bestCoverUrl(),
-                            url = "",
-                            id = t.id,
-                            type = entry.targetType,
-                            episode = if (entry.targetType == "tv") "1" else "",
-                            year = t.year,
-                            genres = t.subtitleGenres(),
-                            rating = t.rating?.value ?: 0.0,
-                        )
-                    }
-            }.getOrDefault(emptyList())
+            val enc = java.net.URLEncoder.encode(query, "UTF-8")
+            val (wxOk, wxItems) = fetchRexxarWeixinItems("$REXXAR_BASE/search/weixin?q=$enc&start=0&count=20")
+            val rxItems = if (!wxOk || wxItems.isEmpty()) {
+                fetchRexxarSearchItems("$REXXAR_BASE/search?q=$enc&start=0&count=15").second
+            } else {
+                emptyList()
+            }
+            val fromRexxar = (wxItems + rxItems)
+                .filter { (it.targetType == "tv" || it.targetType == "movie") && it.target != null }
+                .mapNotNull { entry ->
+                    val t = entry.target ?: return@mapNotNull null
+                    val clean = cleanTitle(t.title)
+                    if (t.id.isBlank() || clean.isBlank()) return@mapNotNull null
+                    DoubanSuggestDto(
+                        title = clean,
+                        img = t.bestCoverUrl(),
+                        url = "",
+                        id = t.id,
+                        type = entry.targetType,
+                        episode = if (entry.targetType == "tv") "1" else "",
+                        year = t.year,
+                        genres = t.subtitleGenres(),
+                        rating = t.rating?.value ?: 0.0,
+                    )
+                }
+            if (fromRexxar.isNotEmpty()) {
+                fromRexxar
+            } else {
+                safeWebSubjectSearch(query).entries.map { w ->
+                    DoubanSuggestDto(
+                        title = w.title,
+                        img = w.coverUrl,
+                        url = "",
+                        id = w.id,
+                        type = if (w.isTv) "tv" else "movie",
+                        episode = if (w.isTv) "1" else "",
+                        year = w.year?.toString().orEmpty(),
+                        genres = w.genres,
+                        rating = w.rating?.toDouble() ?: 0.0,
+                    )
+                }
+            }
         } else {
             emptyList()
         }
@@ -1076,50 +1104,37 @@ class DoubanCatalogApi @Inject constructor(
     suspend fun getSeriesWorks(item: com.shieldstream.tv.model.CatalogItem): List<com.shieldstream.tv.model.CatalogItem> =
         withContext(Dispatchers.IO) {
             if (item.type != com.shieldstream.tv.model.MediaType.TV) return@withContext emptyList()
-            if ((item.id.toIntOrNull() ?: 0) < 0) return@withContext emptyList()
             val queries = seriesQueryCandidates(item.title)
-            val base = queries.lastOrNull().orEmpty()
-            if (base.length < 2) return@withContext emptyList()
+            val initialBase = queries.lastOrNull().orEmpty()
+            if (initialBase.length < 2) return@withContext emptyList()
             val itemIsAnime = if (item.genres.isEmpty()) {
                 null
             } else {
                 item.genres.any { it.contains("动画") || it.contains("动漫") || it.equals("Animation", ignoreCase = true) }
             }
-            val cacheKey = "${base}_${itemIsAnime ?: "any"}"
+            val cacheKey = "${initialBase}_${itemIsAnime ?: "any"}"
             val raw = seriesLocks.getOrPut(cacheKey) { Mutex() }.withLock {
                 val now = System.currentTimeMillis()
                 seriesCache[cacheKey]?.takeIf { now - it.at < SERIES_CACHE_MS }?.let { return@withLock it.items }
 
+                var effectiveBase = initialBase
+                var anySearchSucceeded = false
                 val merged = LinkedHashMap<String, com.shieldstream.tv.model.CatalogItem>()
-                for (q in queries) {
-                    val (rexxarItems, suggestItems) = coroutineScope {
-                        val rxJob = async {
-                            runCatching {
-                                val enc = java.net.URLEncoder.encode(q, "UTF-8")
-                                api.rexxarSearch("$REXXAR_BASE/search?q=$enc&type=tv&start=0&count=20")
-                                    .subjects?.items.orEmpty()
-                                    .filter { it.targetType == "tv" && it.target != null }
-                                    .mapNotNull { it.target }
-                            }.getOrDefault(emptyList())
-                        }
-                        val sgJob = async {
-                            runCatching { api.suggest(q) }.getOrDefault(emptyList())
-                                .filter { it.episode.isNotBlank() }
-                        }
-                        rxJob.await() to sgJob.await()
-                    }
-                    for (t in rexxarItems) {
-                        val candId = t.id.trim()
-                        val title = cleanTitle(t.title)
-                        if (candId.isBlank() || title.isBlank()) continue
-                        val candGenres = t.subtitleGenres()
-                        if (!matchesSeries(q, title, candGenres, itemIsAnime)) continue
-                        val cover = t.bestCoverUrl().takeIf { it.isNotBlank() }?.let { TmdbImages.poster(it) }
-                        val yr = t.year.takeIf { YEAR_4_REGEX.matches(it) }?.toIntOrNull()
-                            ?: YEAR_ANY_REGEX.find(t.cardSubtitle)?.value?.toIntOrNull()
-                        val numericId = candId.toIntOrNull() ?: candId.hashCode()
-                        t.bestCoverUrl().takeIf { it.isNotBlank() }?.let { rememberCover(numericId, it) }
-                        merged[candId] = com.shieldstream.tv.model.CatalogItem(
+                fun addRexxar(t: DoubanRexxarCollectionItemDto, base: String): Boolean {
+                    val candId = t.id.trim()
+                    val title = cleanTitle(t.title)
+                    if (candId.isBlank() || title.isBlank()) return false
+                    val candGenres = t.subtitleGenres()
+                    if (!matchesSeries(base, title, candGenres, itemIsAnime)) return false
+                    val rawCover = t.bestCoverUrl().takeIf { it.isNotBlank() }
+                    val cover = rawCover?.let { TmdbImages.poster(it) }
+                    val yr = t.year.takeIf { YEAR_4_REGEX.matches(it) }?.toIntOrNull()
+                        ?: YEAR_ANY_REGEX.find(t.cardSubtitle)?.value?.toIntOrNull()
+                    val numericId = candId.toIntOrNull() ?: candId.hashCode()
+                    rawCover?.let { rememberCover(numericId, it) }
+                    merged.putIfAbsent(
+                        candId,
+                        com.shieldstream.tv.model.CatalogItem(
                             id = candId,
                             imdbId = null,
                             type = com.shieldstream.tv.model.MediaType.TV,
@@ -1130,107 +1145,194 @@ class DoubanCatalogApi @Inject constructor(
                             year = yr,
                             rating = t.rating?.value?.toFloat()?.takeIf { it > 0f },
                             genres = candGenres,
-                        )
-                    }
-                    for (sug in suggestItems) {
-                        val candId = sug.id.ifBlank { sug.url.extractDoubanId() }.trim()
-                        val title = cleanTitle(sug.title)
-                        if (candId.isBlank() || title.isBlank()) continue
-                        if (!matchesSeries(q, title, emptyList(), itemIsAnime)) continue
-                        if (merged.containsKey(candId)) continue
-                        val cover = sug.img.takeIf { it.isNotBlank() }?.let { TmdbImages.poster(it) }
-                        val yr = sug.year.takeIf { YEAR_4_REGEX.matches(it) }?.toIntOrNull()
-                        val numericId = candId.toIntOrNull() ?: candId.hashCode()
-                        sug.img.takeIf { it.isNotBlank() }?.let { rememberCover(numericId, it) }
-                        merged[candId] = com.shieldstream.tv.model.CatalogItem(
-                            id = candId,
+                        ),
+                    )
+                    return true
+                }
+                fun addSuggest(sug: DoubanSuggestDto, base: String): Boolean {
+                    val candId = sug.id.ifBlank { sug.url.extractDoubanId() }.trim()
+                    val title = cleanTitle(sug.title)
+                    if (candId.isBlank() || title.isBlank()) return false
+                    if (!matchesSeries(base, title, emptyList(), itemIsAnime)) return false
+                    if (merged.containsKey(candId)) return true
+                    val cover = sug.img.takeIf { it.isNotBlank() }?.let { TmdbImages.poster(it) }
+                    val yr = sug.year.takeIf { YEAR_4_REGEX.matches(it) }?.toIntOrNull()
+                    val numericId = candId.toIntOrNull() ?: candId.hashCode()
+                    sug.img.takeIf { it.isNotBlank() }?.let { rememberCover(numericId, it) }
+                    merged[candId] = com.shieldstream.tv.model.CatalogItem(
+                        id = candId,
+                        imdbId = null,
+                        type = com.shieldstream.tv.model.MediaType.TV,
+                        title = title,
+                        overview = sug.episode.takeIf { it.isNotBlank() }?.let { "全${it}集" }.orEmpty(),
+                        posterUrl = cover,
+                        backdropUrl = cover,
+                        year = yr,
+                        rating = null,
+                        genres = emptyList(),
+                    )
+                    return true
+                }
+                fun addWebEntry(entry: WebSearchEntry, base: String): Boolean {
+                    if (!entry.isTv) return false
+                    if (!matchesSeries(base, entry.title, entry.genres, itemIsAnime)) return false
+                    val numericId = entry.id.toIntOrNull() ?: entry.id.hashCode()
+                    entry.coverUrl.takeIf { it.isNotBlank() }?.let { rememberCover(numericId, it) }
+                    merged.putIfAbsent(
+                        entry.id,
+                        com.shieldstream.tv.model.CatalogItem(
+                            id = entry.id,
                             imdbId = null,
                             type = com.shieldstream.tv.model.MediaType.TV,
-                            title = title,
-                            overview = sug.episode.takeIf { it.isNotBlank() }?.let { "全${it}集" }.orEmpty(),
-                            posterUrl = cover,
-                            backdropUrl = cover,
-                            year = yr,
-                            rating = null,
-                            genres = emptyList(),
+                            title = entry.title,
+                            overview = entry.abstract,
+                            posterUrl = entry.coverUrl.takeIf { it.isNotBlank() },
+                            backdropUrl = entry.coverUrl.takeIf { it.isNotBlank() },
+                            year = entry.year,
+                            rating = entry.rating,
+                            genres = entry.genres,
+                        ),
+                    )
+                    return true
+                }
+
+                for (q in queries) {
+                    val (wxPair, sgList) = coroutineScope {
+                        val enc = java.net.URLEncoder.encode(q, "UTF-8")
+                        val wxJob = async { fetchRexxarWeixinItems("$REXXAR_BASE/search/weixin?q=$enc&start=0&count=30") }
+                        val sgJob = async {
+                            safeSuggest(q).filter { it.episode.isNotBlank() || seriesSeasonOrdinal(it.title) != null }
+                        }
+                        wxJob.await() to sgJob.await()
+                    }
+                    val (wxOk, wxRaw) = wxPair
+                    if (wxOk) anySearchSucceeded = true
+                    if (sgList.isNotEmpty()) anySearchSucceeded = true
+                    val wxTv = wxRaw.filter { it.targetType == "tv" && it.target != null }.mapNotNull { it.target }
+                    val rxTv = if (!wxOk || wxTv.isEmpty()) {
+                        val enc = java.net.URLEncoder.encode(q, "UTF-8")
+                        val (rxOk, rxRaw) = fetchRexxarSearchItems("$REXXAR_BASE/search?q=$enc&type=tv&start=0&count=20")
+                        if (rxOk) anySearchSucceeded = true
+                        rxRaw.filter { it.targetType == "tv" && it.target != null }.mapNotNull { it.target }
+                    } else {
+                        emptyList()
+                    }
+                    val rexxarItems = wxTv + rxTv
+                    rexxarItems.forEach { addRexxar(it, q) }
+                    sgList.forEach { addSuggest(it, q) }
+                    if (merged.isEmpty()) {
+                        // Recover canonical series base when query differs by 1 typo/variant character (e.g. 权利的游戏 -> 权力的游戏).
+                        val canonical = inferCanonicalSeriesBase(
+                            queryBase = q,
+                            titles = rexxarItems.map { cleanTitle(it.title) } + sgList.map { cleanTitle(it.title) },
                         )
+                        if (canonical != null) {
+                            effectiveBase = canonical
+                            rexxarItems.forEach { addRexxar(it, canonical) }
+                            sgList.forEach { addSuggest(it, canonical) }
+                        }
+                    } else {
+                        effectiveBase = q
                     }
                     if (merged.size >= 2) break
                 }
-                // Douban's general search often omits middle seasons (e.g. Game of Thrones S3/S5/S6).
-                // Probe any missing season ordinals in 1..maxSeason in parallel.
-                val presentOrdinals = merged.values.mapNotNull { seriesSeasonOrdinal(it.title) }.toSet()
-                val maxOrdinal = presentOrdinals.maxOrNull() ?: 0
-                if (maxOrdinal in 2..15) {
-                    val missingOrdinals = (1..maxOrdinal).filter { it !in presentOrdinals }.take(10)
-                    if (missingOrdinals.isNotEmpty()) {
-                        val gapTargets = coroutineScope {
-                            missingOrdinals.map { ord ->
-                                async {
-                                    val seasonQuery = "$base 第${chineseOrdinal(ord)}季"
-                                    runCatching {
-                                        val enc = java.net.URLEncoder.encode(seasonQuery, "UTF-8")
-                                        api.rexxarSearch("$REXXAR_BASE/search?q=$enc&type=tv&start=0&count=5")
-                                            .subjects?.items.orEmpty()
-                                            .filter { it.targetType == "tv" && it.target != null }
-                                            .mapNotNull { it.target }
-                                    }.getOrDefault(emptyList())
-                                }
-                            }.awaitAll().flatten()
-                        }
-                        for (t in gapTargets) {
-                            val candId = t.id.trim()
-                            val title = cleanTitle(t.title)
-                            if (candId.isBlank() || title.isBlank() || merged.containsKey(candId)) continue
-                            val candGenres = t.subtitleGenres()
-                            if (!matchesSeries(base, title, candGenres, itemIsAnime)) continue
-                            val cover = t.bestCoverUrl().takeIf { it.isNotBlank() }?.let { TmdbImages.poster(it) }
-                            val yr = t.year.takeIf { YEAR_4_REGEX.matches(it) }?.toIntOrNull()
-                                ?: YEAR_ANY_REGEX.find(t.cardSubtitle)?.value?.toIntOrNull()
-                            val numericId = candId.toIntOrNull() ?: candId.hashCode()
-                            t.bestCoverUrl().takeIf { it.isNotBlank() }?.let { rememberCover(numericId, it) }
-                            merged[candId] = com.shieldstream.tv.model.CatalogItem(
-                                id = candId,
-                                imdbId = null,
-                                type = com.shieldstream.tv.model.MediaType.TV,
-                                title = title,
-                                overview = t.cardSubtitle,
-                                posterUrl = cover,
-                                backdropUrl = cover,
-                                year = yr,
-                                rating = t.rating?.value?.toFloat()?.takeIf { it > 0f },
-                                genres = candGenres,
-                            )
+
+                // Fallback to Douban web subject_search when m.douban.com/suggest are throttled or omit seasons (e.g. Sherlock S3).
+                val initialOrdinals = merged.values.mapNotNull { seriesSeasonOrdinal(it.title) }.toSet()
+                val initialMaxOrd = maxOf(initialOrdinals.maxOrNull() ?: 0, seriesSeasonOrdinal(item.title) ?: 0)
+                val needsWebFallback = merged.size < 2 ||
+                    (initialMaxOrd in 2..25 && (1..initialMaxOrd).any { it !in initialOrdinals })
+                if (needsWebFallback) {
+                    val webRes = safeWebSubjectSearch(effectiveBase)
+                    if (webRes.succeeded) anySearchSucceeded = true
+                    webRes.entries.forEach { addWebEntry(it, effectiveBase) }
+                    if (merged.isEmpty() && webRes.entries.isNotEmpty()) {
+                        val canonical = inferCanonicalSeriesBase(
+                            queryBase = effectiveBase,
+                            titles = webRes.entries.map { it.title },
+                        )
+                        if (canonical != null) {
+                            effectiveBase = canonical
+                            webRes.entries.forEach { addWebEntry(it, canonical) }
                         }
                     }
                 }
-                val enriched = if (merged.size >= 2) {
-                    coroutineScope {
-                        merged.values.map { entry ->
-                            async {
-                                val numId = entry.id.toIntOrNull()
-                                if (numId != null && (isLowResCover(entry.posterUrl) || entry.rating == null)) {
-                                    val (subj, _) = rexxarDetail("tv", numId)
-                                    val hdCover = subj?.pic?.let { pic ->
-                                        pic.large.takeIf { it.isNotBlank() } ?: pic.normal.takeIf { it.isNotBlank() }
-                                    }?.let { rawUrl ->
-                                        rememberCover(numId, rawUrl)
-                                        TmdbImages.poster(rawUrl)
-                                    }
-                                    entry.copy(
-                                        posterUrl = hdCover ?: entry.posterUrl,
-                                        backdropUrl = hdCover ?: entry.backdropUrl,
-                                        rating = entry.rating ?: subj?.rating?.value?.toFloat()?.takeIf { it > 0f },
-                                        genres = entry.genres.ifEmpty { subj?.genres.orEmpty() },
-                                    )
-                                } else {
-                                    entry
-                                }
+
+                // Probe remaining missing ordinals in 1..maxSeason with bounded concurrency and throttle awareness.
+                val presentOrdinals = merged.values.mapNotNull { seriesSeasonOrdinal(it.title) }.toSet()
+                val maxOrdinal = maxOf(presentOrdinals.maxOrNull() ?: 0, seriesSeasonOrdinal(item.title) ?: 0)
+                if (maxOrdinal in 2..25) {
+                    val missingOrdinals = (1..maxOrdinal).filter { it !in presentOrdinals }.take(20)
+                    if (missingOrdinals.isNotEmpty()) {
+                        val gapResults = missingOrdinals.mapConcurrent(concurrency = 2) { ord ->
+                            val seasonQuery = "$effectiveBase 第${chineseOrdinal(ord)}季"
+                            val enc = java.net.URLEncoder.encode(seasonQuery, "UTF-8")
+                            val (wxOk, wxRaw) = fetchRexxarWeixinItems("$REXXAR_BASE/search/weixin?q=$enc&start=0&count=5")
+                            val wxTv = wxRaw.filter { it.targetType == "tv" && it.target != null }.mapNotNull { it.target }
+                            val rxTv = if (!wxOk) {
+                                val (rxOk, rxRaw) = fetchRexxarSearchItems("$REXXAR_BASE/search?q=$enc&type=tv&start=0&count=5")
+                                if (rxOk) anySearchSucceeded = true
+                                rxRaw.filter { it.targetType == "tv" && it.target != null }.mapNotNull { it.target }
+                            } else {
+                                anySearchSucceeded = true
+                                emptyList()
                             }
-                        }.awaitAll()
+                            val rxList = wxTv + rxTv
+                            val hasRxMatch = rxList.any {
+                                val t = cleanTitle(it.title)
+                                matchesSeries(effectiveBase, t, it.subtitleGenres(), itemIsAnime) &&
+                                    seriesSeasonOrdinal(t) == ord
+                            }
+                            val sg = if (!hasRxMatch) {
+                                safeSuggest(seasonQuery).filter { it.episode.isNotBlank() || seriesSeasonOrdinal(it.title) != null }
+                                    .also { if (it.isNotEmpty()) anySearchSucceeded = true }
+                            } else {
+                                emptyList()
+                            }
+                            rxList to sg
+                        }
+                        for ((rxList, sgList) in gapResults) {
+                            rxList.forEach { addRexxar(it, effectiveBase) }
+                            sgList.forEach { addSuggest(it, effectiveBase) }
+                        }
+                    }
+                }
+                if (merged.isEmpty() && !anySearchSucceeded) {
+                    warn("getSeriesWorks unavailable (rate-limited or network error) for '$initialBase'")
+                    throw IllegalStateException("Douban series search unavailable")
+                }
+                val filtered = filterCoherentSeriesWorks(item, merged.values.toList())
+                val enriched = if (filtered.size >= 2) {
+                    filtered.mapConcurrent(concurrency = 2) { entry ->
+                        val numId = entry.id.toIntOrNull()
+                        val cachedCover = numId?.let { id ->
+                            (coverCache[id] ?: coverPrefs.getString(id.toString(), null))?.takeIf { !isLowResCover(it) }
+                        }
+                        val withCachedCover = if (cachedCover != null && isLowResCover(entry.posterUrl)) {
+                            entry.copy(posterUrl = cachedCover, backdropUrl = cachedCover)
+                        } else {
+                            entry
+                        }
+                        if (numId != null && (isLowResCover(withCachedCover.posterUrl) || withCachedCover.rating == null)) {
+                            val (subj, _) = rexxarDetail("tv", numId)
+                            val hdCover = subj?.pic?.let { pic ->
+                                pic.large.takeIf { it.isNotBlank() } ?: pic.normal.takeIf { it.isNotBlank() }
+                            }?.let { rawUrl ->
+                                rememberCover(numId, rawUrl)
+                                TmdbImages.poster(rawUrl)
+                            }
+                            withCachedCover.copy(
+                                posterUrl = hdCover ?: withCachedCover.posterUrl,
+                                backdropUrl = hdCover ?: withCachedCover.backdropUrl,
+                                rating = withCachedCover.rating ?: subj?.rating?.value?.toFloat()?.takeIf { it > 0f },
+                                genres = withCachedCover.genres.ifEmpty { subj?.genres.orEmpty() },
+                            )
+                        } else {
+                            withCachedCover
+                        }
                     }
                 } else {
-                    merged.values.toList()
+                    filtered
                 }
                 val list = enriched.sortedWith(
                     compareBy<com.shieldstream.tv.model.CatalogItem>(
@@ -1246,7 +1348,14 @@ class DoubanCatalogApi @Inject constructor(
             }
             if (raw.size <= 1) return@withContext raw
             // Ensure current item stays represented if Douban search omitted that exact ID.
-            val withCurrent = if (raw.any { it.id == item.id }) {
+            val itemOrd = seriesSeasonOrdinal(item.title)
+            val itemClean = cleanTitle(item.title)
+            val alreadyPresent = raw.any {
+                it.id == item.id ||
+                    (itemOrd != null && seriesSeasonOrdinal(it.title) == itemOrd) ||
+                    cleanTitle(it.title).equals(itemClean, ignoreCase = true)
+            }
+            val withCurrent = if (alreadyPresent) {
                 raw
             } else {
                 (raw + item).sortedWith(
@@ -1290,6 +1399,76 @@ class DoubanCatalogApi @Inject constructor(
         return current
     }
 
+    private fun inferCanonicalSeriesBase(queryBase: String, titles: List<String>): String? {
+        val normQuery = queryBase.replace(Regex("\\s+"), "")
+        if (normQuery.length < 4) return null
+        val counts = LinkedHashMap<String, Int>()
+        for (raw in titles) {
+            val candBase = stripSeasonMarkers(raw).replace(Regex("\\s+"), "")
+            if (candBase.length != normQuery.length || candBase.equals(normQuery, ignoreCase = true)) continue
+            var diffs = 0
+            for (i in normQuery.indices) {
+                if (!normQuery[i].equals(candBase[i], ignoreCase = true)) diffs++
+                if (diffs > 1) break
+            }
+            if (diffs == 1) {
+                counts[candBase] = (counts[candBase] ?: 0) + 1
+            }
+        }
+        return counts.entries.maxByOrNull { it.value }?.takeIf { it.value >= 2 }?.key
+    }
+
+    private fun filterCoherentSeriesWorks(
+        anchor: com.shieldstream.tv.model.CatalogItem,
+        candidates: List<com.shieldstream.tv.model.CatalogItem>,
+    ): List<com.shieldstream.tv.model.CatalogItem> {
+        if (candidates.size <= 1) return candidates
+        val numbered = candidates.filter { seriesSeasonOrdinal(it.title) != null }
+        val anchorRegions = candidates.firstOrNull { it.id == anchor.id }
+            ?.let { subtitleRegions(it.overview) }
+            ?.takeIf { it.isNotEmpty() }
+            ?: numbered
+                .flatMap { subtitleRegions(it.overview) }
+                .groupingBy { it }
+                .eachCount()
+                .maxByOrNull { it.value }
+                ?.key
+                ?.let(::setOf)
+                .orEmpty()
+        val hasSeasonOne = numbered.any { seriesSeasonOrdinal(it.title) == 1 }
+        val minNumberedYear = numbered.mapNotNull { it.year }.minOrNull()
+        val maxNumberedYear = numbered.mapNotNull { it.year }.maxOrNull()
+
+        return candidates.filter { cand ->
+            if (cand.id == anchor.id) return@filter true
+            val candRegions = subtitleRegions(cand.overview)
+            if (anchorRegions.isNotEmpty() && candRegions.isNotEmpty() && candRegions.none { it in anchorRegions }) {
+                return@filter false
+            }
+            val ord = seriesSeasonOrdinal(cand.title)
+            if (ord == null && numbered.size >= 2 && !hasSeriesSpecialMarker(cand.title)) {
+                if (hasSeasonOne) return@filter false
+                val y = cand.year
+                if (y != null && minNumberedYear != null && maxNumberedYear != null) {
+                    if (y < minNumberedYear - 1 || y > maxNumberedYear + 4) return@filter false
+                }
+            }
+            true
+        }
+    }
+
+    private fun subtitleRegions(cardSubtitle: String): Set<String> {
+        if (!cardSubtitle.contains('/')) return emptySet()
+        val parts = cardSubtitle.split('/').map { it.trim() }.filter { it.isNotEmpty() }
+        if (parts.size < 2) return emptySet()
+        val regionPart = if (YEAR_4_REGEX.matches(parts[0])) parts.getOrNull(1) else parts[0]
+        if (regionPart.isNullOrBlank()) return emptySet()
+        return regionPart.split(Regex("\\s+")).filter { it.isNotBlank() }.toSet()
+    }
+
+    private fun hasSeriesSpecialMarker(title: String): Boolean =
+        SERIES_SPECIAL_REGEX.containsMatchIn(title)
+
     private fun matchesSeries(
         base: String,
         candidateTitle: String,
@@ -1319,19 +1498,198 @@ class DoubanCatalogApi @Inject constructor(
         1 -> "一"; 2 -> "二"; 3 -> "三"; 4 -> "四"; 5 -> "五"
         6 -> "六"; 7 -> "七"; 8 -> "八"; 9 -> "九"; 10 -> "十"
         in 11..19 -> "十" + chineseOrdinal(n - 10)
+        in 20..99 -> {
+            val tens = chineseOrdinal(n / 10) + "十"
+            val ones = n % 10
+            if (ones == 0) tens else tens + chineseOrdinal(ones)
+        }
         else -> n.toString()
     }
 
-    private fun seriesSeasonOrdinal(title: String): Int? {
-        Regex("第([一二三四五六七八九十\\d]+)[季部]").find(title)?.groupValues?.getOrNull(1)?.let { token ->
-            return when (token) {
-                "一" -> 1; "二" -> 2; "三" -> 3; "四" -> 4; "五" -> 5
-                "六" -> 6; "七" -> 7; "八" -> 8; "九" -> 9; "十" -> 10
-                else -> token.toIntOrNull()
-            }
+    internal fun seriesSeasonOrdinal(title: String): Int? {
+        Regex("第([一二三四五六七八九十两\\d]+)[季部]").find(title)?.groupValues?.getOrNull(1)?.let { token ->
+            parseChineseOrdinal(token)?.let { return it }
         }
         Regex("年番\\s*(\\d+)").find(title)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
         Regex("(?:Season|Part)\\s*(\\d+)", RegexOption.IGNORE_CASE).find(title)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
+        return null
+    }
+
+    private fun parseChineseOrdinal(token: String): Int? {
+        token.toIntOrNull()?.let { return it }
+        fun digit(ch: Char): Int? = when (ch) {
+            '一' -> 1; '二', '两' -> 2; '三' -> 3; '四' -> 4; '五' -> 5
+            '六' -> 6; '七' -> 7; '八' -> 8; '九' -> 9
+            else -> null
+        }
+        if (token.length == 1) {
+            return if (token[0] == '十') 10 else digit(token[0])
+        }
+        val tenIdx = token.indexOf('十')
+        if (tenIdx < 0) return null
+        val tens = if (tenIdx == 0) 1 else digit(token.substring(0, tenIdx).singleOrNull() ?: return null) ?: return null
+        val rest = token.substring(tenIdx + 1)
+        val ones = if (rest.isEmpty()) 0 else digit(rest.singleOrNull() ?: return null) ?: return null
+        return tens * 10 + ones
+    }
+
+    internal data class WebSearchEntry(
+        val id: String,
+        val title: String,
+        val abstract: String,
+        val coverUrl: String,
+        val rating: Float?,
+        val year: Int?,
+        val isTv: Boolean,
+        val genres: List<String>,
+    )
+
+    internal data class WebSearchResult(
+        val entries: List<WebSearchEntry>,
+        val succeeded: Boolean,
+    )
+
+    private fun isThrottleError(t: Throwable): Boolean =
+        t is retrofit2.HttpException && t.code() in setOf(401, 403, 418, 429)
+
+    private suspend fun safeSuggest(query: String): List<DoubanSuggestDto> {
+        val now = System.currentTimeMillis()
+        if (now < abstractCooldownUntil || now < suggestCooldownUntil) return emptyList()
+        return try {
+            api.suggest(query)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            if (isThrottleError(t)) {
+                suggestCooldownUntil = System.currentTimeMillis() + SUGGEST_COOLDOWN_MS
+            }
+            emptyList()
+        }
+    }
+
+    private suspend inline fun fetchRexxar(
+        crossinline block: suspend () -> List<DoubanRexxarSearchItemDto>,
+    ): Pair<Boolean, List<DoubanRexxarSearchItemDto>> {
+        val now = System.currentTimeMillis()
+        if (now < rexxarSearchCooldownUntil) return false to emptyList()
+        return try {
+            true to block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            if (isThrottleError(t)) {
+                rexxarSearchCooldownUntil = System.currentTimeMillis() + REXXAR_SEARCH_COOLDOWN_MS
+                warn("rexxar search throttled (${(t as retrofit2.HttpException).code()}); cooling down")
+            }
+            false to emptyList()
+        }
+    }
+
+    private suspend fun fetchRexxarWeixinItems(url: String): Pair<Boolean, List<DoubanRexxarSearchItemDto>> =
+        fetchRexxar { api.rexxarWeixinSearch(url).items }
+
+    private suspend fun fetchRexxarSearchItems(url: String): Pair<Boolean, List<DoubanRexxarSearchItemDto>> =
+        fetchRexxar { api.rexxarSearch(url).subjects?.items.orEmpty() }
+
+    private suspend fun safeWebSubjectSearch(query: String): WebSearchResult {
+        val now = System.currentTimeMillis()
+        if (now < webSearchCooldownUntil) return WebSearchResult(emptyList(), succeeded = false)
+        return try {
+            val enc = java.net.URLEncoder.encode(query, "UTF-8")
+            val html = api.subjectSearchHtml("$SUBJECT_SEARCH_BASE?search_text=$enc&cat=1002").use { it.string() }
+            val parsed = parseWebSubjectSearchHtml(html)
+            if (!parsed.succeeded) {
+                webSearchCooldownUntil = System.currentTimeMillis() + WEB_SEARCH_COOLDOWN_MS
+                warn("subject_search rate-limited for '$query'")
+            }
+            parsed
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            if (isThrottleError(t)) {
+                webSearchCooldownUntil = System.currentTimeMillis() + WEB_SEARCH_COOLDOWN_MS
+            }
+            WebSearchResult(emptyList(), succeeded = false)
+        }
+    }
+
+    internal fun parseWebSubjectSearchHtml(html: String): WebSearchResult {
+        val jsonStr = extractWebSearchDataJson(html) ?: return WebSearchResult(emptyList(), succeeded = false)
+        return runCatching {
+            val root = webJson.parseToJsonElement(jsonStr).jsonObject
+            val err = root["error_info"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            if (err.isNotBlank()) return@runCatching WebSearchResult(emptyList(), succeeded = false)
+            val items = root["items"]?.jsonArray ?: return@runCatching WebSearchResult(emptyList(), succeeded = true)
+            val out = ArrayList<WebSearchEntry>(items.size)
+            for (el in items) {
+                val obj = el as? kotlinx.serialization.json.JsonObject ?: continue
+                val rawId = obj["id"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                val rawTitle = obj["title"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val title = cleanTitle(rawTitle)
+                if (rawId.isBlank() || title.isBlank()) continue
+                val year = YEAR_PAREN_REGEX.find(rawTitle)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                val rawCover = obj["cover_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val coverUrl = if (rawCover.isNotBlank()) TmdbImages.poster(rawCover) else ""
+                val abstract = obj["abstract"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val rating = obj["rating"]?.let { it as? kotlinx.serialization.json.JsonObject }
+                    ?.get("value")?.jsonPrimitive?.doubleOrNull?.toFloat()?.takeIf { it > 0f }
+                val labels = obj["labels"]?.let { it as? kotlinx.serialization.json.JsonArray }
+                    ?.mapNotNull { (it as? kotlinx.serialization.json.JsonObject)?.get("text")?.jsonPrimitive?.contentOrNull }
+                    .orEmpty()
+                val moreUrl = obj["more_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val isTv = "剧集" in labels ||
+                    moreUrl.contains("is_tv:'1'") ||
+                    moreUrl.contains("is_tv:\"1\"") ||
+                    seriesSeasonOrdinal(title) != null
+                val genres = abstract.split('/').drop(1)
+                    .map { it.trim() }
+                    .filter { it.length in 1..6 && !it.contains("分钟") && !it.contains('(') && !it.contains('（') }
+                out += WebSearchEntry(
+                    id = rawId,
+                    title = title,
+                    abstract = abstract,
+                    coverUrl = coverUrl,
+                    rating = rating,
+                    year = year,
+                    isTv = isTv,
+                    genres = genres,
+                )
+            }
+            WebSearchResult(out, succeeded = true)
+        }.getOrElse {
+            WebSearchResult(emptyList(), succeeded = false)
+        }
+    }
+
+    private fun extractWebSearchDataJson(html: String): String? {
+        val marker = html.indexOf("window.__DATA__")
+        if (marker < 0) return null
+        val start = html.indexOf('{', marker)
+        if (start < 0) return null
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for (i in start until html.length) {
+            val ch = html[i]
+            if (inString) {
+                if (escaped) {
+                    escaped = false
+                } else if (ch == '\\') {
+                    escaped = true
+                } else if (ch == '"') {
+                    inString = false
+                }
+            } else {
+                when (ch) {
+                    '"' -> inString = true
+                    '{' -> depth++
+                    '}' -> {
+                        depth--
+                        if (depth == 0) return html.substring(start, i + 1)
+                    }
+                }
+            }
+        }
         return null
     }
 
@@ -1346,14 +1704,20 @@ class DoubanCatalogApi @Inject constructor(
     private companion object {
         const val ABSTRACT_CACHE_MS = 6 * 60 * 60 * 1000L
         const val ABSTRACT_COOLDOWN_MS = 5 * 60 * 1000L
+        const val REXXAR_SEARCH_COOLDOWN_MS = 5 * 60 * 1000L
+        const val WEB_SEARCH_COOLDOWN_MS = 90 * 1000L
+        const val SUGGEST_COOLDOWN_MS = 2 * 60 * 1000L
         const val SERIES_CACHE_MS = 30 * 60 * 1000L
         const val SEARCH_CACHE_MS = 30 * 1000L
         const val RATE_LIMIT_COOLDOWN_MS = 60_000L
         const val REXXAR_BASE = "https://m.douban.com/rexxar/api/v2"
+        const val SUBJECT_SEARCH_BASE = "https://search.douban.com/movie/subject_search"
         const val PAGE_SIZE = 20
         val YEAR_4_REGEX = Regex("^\\d{4}$")
         val YEAR_ANY_REGEX = Regex("(?:19|20)\\d{2}")
-        val SERIES_BOUNDARY_CHARS = setOf('第', '年', '：', ':', '之', '前', '后', '特', '番', '剧', '续', '全', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'S', 's')
+        val YEAR_PAREN_REGEX = Regex("\\(((?:19|20)\\d{2})\\)")
+        val SERIES_BOUNDARY_CHARS = setOf('第', '年', '：', ':', '之', '前', '后', '特', '番', '剧', '续', '全', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'S', 's')
+        val SERIES_SPECIAL_REGEX = Regex("(?:特别篇|番外篇?|前传|后传|终章|完结篇|剧场版|年番|Season|Series|Part|Vol\\.?|S\\d{1,2}|[:：])", RegexOption.IGNORE_CASE)
     }
 
     private fun cleanTitle(t: String) = t

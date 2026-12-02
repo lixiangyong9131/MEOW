@@ -85,4 +85,39 @@ class DownloadIndicatorTest {
         assertEquals(2, state.done)
         assertFalse(state.busy)
     }
+
+    @Test
+    fun `batchDownloadProgress combines progress across all active and recently done episodes of a show`() {
+        val now = 2_000_000_000L
+        val group = listOf(
+            // Old episode from an earlier session should not inflate the active batch
+            download("old_ep", status = DownloadStatus.DONE, downloadedBytes = 100L, createdAt = now - 3_600_000L),
+            // Current batch of 3 episodes: 1 done (100%) + 1 running (50%) + 1 queued (0%, unknown totalBytes)
+            download("s1_e1", status = DownloadStatus.DONE, downloadedBytes = 100L, createdAt = now),
+            download("s1_e2", status = DownloadStatus.RUNNING, downloadedBytes = 50L, createdAt = now + 100L),
+            download("s1_e3", status = DownloadStatus.QUEUED, downloadedBytes = 0L, totalBytes = 0L, createdAt = now + 200L),
+        )
+        val progress = batchDownloadProgress(group)!!
+        assertEquals(0.5f, progress, 0.001f)
+    }
+
+    @Test
+    fun `batchDownloadProgress returns 0 when all episodes in show are queued`() {
+        val group = listOf(
+            download("s1_e1", status = DownloadStatus.QUEUED, downloadedBytes = 0L, totalBytes = 0L, createdAt = 1000L),
+            download("s1_e2", status = DownloadStatus.QUEUED, downloadedBytes = 0L, totalBytes = 0L, createdAt = 2000L),
+            download("s1_e3", status = DownloadStatus.QUEUED, downloadedBytes = 0L, totalBytes = 0L, createdAt = 3000L),
+        )
+        assertEquals(0f, batchDownloadProgress(group)!!, 0.001f)
+    }
+
+    @Test
+    fun `batchDownloadProgress returns null once all episodes finish`() {
+        val group = listOf(
+            download("s1_e1", status = DownloadStatus.DONE, downloadedBytes = 100L),
+            download("s1_e2", status = DownloadStatus.DONE, downloadedBytes = 100L),
+            download("s1_e3", status = DownloadStatus.DONE, downloadedBytes = 100L),
+        )
+        assertNull(batchDownloadProgress(group))
+    }
 }

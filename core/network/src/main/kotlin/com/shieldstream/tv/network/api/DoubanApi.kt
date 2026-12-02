@@ -50,4 +50,10 @@ interface DoubanApi {
 
     @GET
     suspend fun rexxarSearch(@Url url: String): com.shieldstream.tv.network.dto.DoubanRexxarSearchResponseDto
+
+    @GET
+    suspend fun rexxarWeixinSearch(@Url url: String): com.shieldstream.tv.network.dto.DoubanRexxarWeixinSearchResponseDto
+
+    @GET
+    suspend fun subjectSearchHtml(@Url url: String): okhttp3.ResponseBody
 }

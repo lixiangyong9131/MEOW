@@ -81,6 +81,7 @@ import com.shieldstream.tv.ui.component.AppIcons
 import com.shieldstream.tv.ui.component.LabeledPosterCard
 import com.shieldstream.tv.ui.component.LineIcons
 import com.shieldstream.tv.ui.component.TouchBackButton
+import com.shieldstream.tv.ui.component.batchDownloadProgress
 import com.shieldstream.tv.ui.component.requestFocusWithRetry
 import com.shieldstream.tv.ui.component.tvClickable
 import com.shieldstream.tv.ui.theme.AppColors
@@ -330,7 +331,7 @@ fun DownloadsScreen(
                         rating = null,
                     )
                     val doneCount = group.count { it.isDone }
-                    val activeTask = group.firstOrNull { it.isActive }
+                    val groupProgress = remember(group) { batchDownloadProgress(group) }
                     val episodeCount = if (lead.type == MediaType.TV) {
                         group.mapNotNull { d -> d.episode?.let { ep -> (d.season ?: 1) to ep } }
                             .distinct()
@@ -340,7 +341,7 @@ fun DownloadsScreen(
                         0
                     }
                     val badgeText = when {
-                        activeTask != null -> "${(activeTask.progress * 100).toInt()}%"
+                        groupProgress != null -> "${(groupProgress * 100).toInt().coerceIn(0, 99)}%"
                         episodeCount > 0 -> "$episodeCount"
                         else -> ""
                     }
@@ -350,9 +351,9 @@ fun DownloadsScreen(
                         item = item,
                         badge = badgeText,
                         badgeDot = false,
-                        badgeIcon = if (activeTask != null) AppIcons.CloudDownload else AppIcons.CloudDone,
-                        badgeAnimating = activeTask != null,
-                        badgeProgress = activeTask?.progress,
+                        badgeIcon = if (groupProgress != null) AppIcons.CloudDownload else AppIcons.CloudDone,
+                        badgeAnimating = groupProgress != null,
+                        badgeProgress = groupProgress,
                         label = labelText,
                         width = cardWidth,
                         onClick = { onOpenShow(item) },

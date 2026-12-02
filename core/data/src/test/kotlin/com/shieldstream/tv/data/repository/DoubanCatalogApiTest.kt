@@ -384,6 +384,214 @@ class DoubanCatalogApiTest {
     }
 
     @Test
+    fun `getSeriesWorks parses ordinals above 10 and probes missing 10 and 11 seasons`() = runTest {
+        val api = mockk<DoubanApi>()
+        val baseEnc = "%E7%94%9F%E6%B4%BB%E5%A4%A7%E7%88%86%E7%82%B8"
+        fun item(id: String, title: String, year: String) = com.shieldstream.tv.network.dto.DoubanRexxarSearchItemDto(
+            targetType = "tv",
+            target = DoubanRexxarCollectionItemDto(
+                id = id,
+                title = title,
+                year = year,
+                coverUrl = "https://img3.doubanio.com/$id.jpg",
+                rating = DoubanRexxarRatingDto(value = 9.5),
+            ),
+        )
+        coEvery { api.rexxarSearch(match { it.contains("q=$baseEnc&") }) } returns
+            com.shieldstream.tv.network.dto.DoubanRexxarSearchResponseDto(
+                subjects = com.shieldstream.tv.network.dto.DoubanRexxarSearchSubjectsDto(
+                    items = listOf(
+                        item("1001", "生活大爆炸 第一季", "2007"),
+                        item("1006", "生活大爆炸 第六季", "2012"),
+                        item("1009", "生活大爆炸 第九季", "2015"),
+                        item("1012", "生活大爆炸 第十二季", "2018"),
+                    ),
+                ),
+            )
+        coEvery { api.suggest("生活大爆炸") } returns listOf(
+            com.shieldstream.tv.network.dto.DoubanSuggestDto(id = "1004", title = "生活大爆炸 第四季", year = "2010", episode = "24", img = "https://img3.doubanio.com/1004.jpg"),
+        )
+        val missingMap = mapOf(
+            "%E7%AC%AC%E4%BA%8C%E5%AD%A3" to item("1002", "生活大爆炸 第二季", "2008"),
+            "%E7%AC%AC%E4%B8%89%E5%AD%A3" to item("1003", "生活大爆炸 第三季", "2009"),
+            "%E7%AC%AC%E4%BA%94%E5%AD%A3" to item("1005", "生活大爆炸 第五季", "2011"),
+            "%E7%AC%AC%E4%B8%83%E5%AD%A3" to item("1007", "生活大爆炸 第七季", "2013"),
+            "%E7%AC%AC%E5%85%AB%E5%AD%A3" to item("1008", "生活大爆炸 第八季", "2014"),
+            "%E7%AC%AC%E5%8D%81%E5%AD%A3" to item("1010", "生活大爆炸 第十季", "2016"),
+            "%E7%AC%AC%E5%8D%81%E4%B8%80%E5%AD%A3" to item("1011", "生活大爆炸 第十一季", "2017"),
+        )
+        for ((token, dto) in missingMap) {
+            coEvery { api.rexxarSearch(match { it.contains(token) }) } returns
+                com.shieldstream.tv.network.dto.DoubanRexxarSearchResponseDto(
+                    subjects = com.shieldstream.tv.network.dto.DoubanRexxarSearchSubjectsDto(items = listOf(dto)),
+                )
+        }
+        coEvery { api.rexxarSubject(any()) } returns com.shieldstream.tv.network.dto.DoubanRexxarSubjectDto(
+            rating = DoubanRexxarRatingDto(value = 9.5),
+        )
+
+        val catalogApi = newCatalogApi(api)
+        assertEquals(10, catalogApi.seriesSeasonOrdinal("生活大爆炸 第十季"))
+        assertEquals(11, catalogApi.seriesSeasonOrdinal("生活大爆炸 第十一季"))
+        assertEquals(12, catalogApi.seriesSeasonOrdinal("生活大爆炸 第十二季"))
+        assertEquals(20, catalogApi.seriesSeasonOrdinal("测试剧 第二十季"))
+        assertEquals(21, catalogApi.seriesSeasonOrdinal("测试剧 第二十一季"))
+
+        val s1 = com.shieldstream.tv.model.CatalogItem(
+            id = "1001",
+            imdbId = null,
+            type = com.shieldstream.tv.model.MediaType.TV,
+            title = "生活大爆炸 第一季",
+            overview = "",
+            posterUrl = null,
+            backdropUrl = null,
+            year = 2007,
+            rating = 9.5f,
+        )
+        val series = catalogApi.getSeriesWorks(s1)
+        assertEquals((1001..1012).map { it.toString() }, series.map { it.id })
+    }
+
+    @Test
+    fun `getSeriesWorks falls back to suggest for missing gap seasons and handles typo or negative id`() = runTest {
+        val api = mockk<DoubanApi>()
+        val gotEnc = "%E6%9D%83%E5%8A%9B%E7%9A%84%E6%B8%B8%E6%88%8F"
+        val typoEnc = "%E6%9D%83%E5%88%A9%E7%9A%84%E6%B8%B8%E6%88%8F"
+        fun item(id: String, title: String, year: String) = com.shieldstream.tv.network.dto.DoubanRexxarSearchItemDto(
+            targetType = "tv",
+            target = DoubanRexxarCollectionItemDto(
+                id = id,
+                title = title,
+                year = year,
+                coverUrl = "https://img3.doubanio.com/$id.jpg",
+                rating = DoubanRexxarRatingDto(value = 9.4),
+            ),
+        )
+        val initialItems = listOf(
+            item("2004", "权力的游戏 第四季", "2014"),
+            item("2007", "权力的游戏 第七季", "2017"),
+        )
+        coEvery { api.rexxarSearch(match { it.contains("q=$gotEnc&") || it.contains("q=$typoEnc&") }) } returns
+            com.shieldstream.tv.network.dto.DoubanRexxarSearchResponseDto(
+                subjects = com.shieldstream.tv.network.dto.DoubanRexxarSearchSubjectsDto(items = initialItems),
+            )
+        coEvery { api.suggest("权力的游戏") } returns listOf(
+            com.shieldstream.tv.network.dto.DoubanSuggestDto(id = "2001", title = "权力的游戏 第一季", year = "2011", episode = "10", img = "https://img3.doubanio.com/2001.jpg"),
+            com.shieldstream.tv.network.dto.DoubanSuggestDto(id = "2002", title = "权力的游戏 第二季", year = "2012", episode = "10", img = "https://img3.doubanio.com/2002.jpg"),
+            com.shieldstream.tv.network.dto.DoubanSuggestDto(id = "2008", title = "权力的游戏 第八季", year = "2019", episode = "6", img = "https://img3.doubanio.com/2008.jpg"),
+        )
+        coEvery { api.suggest("权利的游戏") } returns emptyList()
+        // Gap probes: rexxarSearch returns S3 and S6, but returns empty for S5 (like live Douban),
+        // so suggest("权力的游戏 第五季") must recover S5.
+        coEvery { api.rexxarSearch(match { it.contains("%E7%AC%AC%E4%B8%89%E5%AD%A3") }) } returns
+            com.shieldstream.tv.network.dto.DoubanRexxarSearchResponseDto(
+                subjects = com.shieldstream.tv.network.dto.DoubanRexxarSearchSubjectsDto(items = listOf(item("2003", "权力的游戏 第三季", "2013"))),
+            )
+        coEvery { api.rexxarSearch(match { it.contains("%E7%AC%AC%E4%BA%94%E5%AD%A3") }) } returns
+            com.shieldstream.tv.network.dto.DoubanRexxarSearchResponseDto()
+        coEvery { api.suggest("权力的游戏 第五季") } returns listOf(
+            com.shieldstream.tv.network.dto.DoubanSuggestDto(id = "2005", title = "权力的游戏 第五季", year = "2015", episode = "10", img = "https://img3.doubanio.com/2005.jpg"),
+        )
+        coEvery { api.rexxarSearch(match { it.contains("%E7%AC%AC%E5%85%AD%E5%AD%A3") }) } returns
+            com.shieldstream.tv.network.dto.DoubanRexxarSearchResponseDto(
+                subjects = com.shieldstream.tv.network.dto.DoubanRexxarSearchSubjectsDto(items = listOf(item("2006", "权力的游戏 第六季", "2016"))),
+            )
+        coEvery { api.rexxarSearch(match { it.contains("%E7%AC%AC%E4%B8%80%E5%AD%A3") }) } returns
+            com.shieldstream.tv.network.dto.DoubanRexxarSearchResponseDto()
+        coEvery { api.suggest("权力的游戏 第一季") } returns listOf(
+            com.shieldstream.tv.network.dto.DoubanSuggestDto(id = "2001", title = "权力的游戏 第一季", year = "2011", episode = "10", img = "https://img3.doubanio.com/2001.jpg"),
+        )
+        coEvery { api.rexxarSearch(match { it.contains("%E7%AC%AC%E4%BA%8C%E5%AD%A3") || it.contains("%E7%AC%AC%E5%85%AB%E5%AD%A3") }) } returns
+            com.shieldstream.tv.network.dto.DoubanRexxarSearchResponseDto()
+        coEvery { api.suggest("权力的游戏 第二季") } returns listOf(
+            com.shieldstream.tv.network.dto.DoubanSuggestDto(id = "2002", title = "权力的游戏 第二季", year = "2012", episode = "10", img = "https://img3.doubanio.com/2002.jpg"),
+        )
+        coEvery { api.suggest("权力的游戏 第八季") } returns listOf(
+            com.shieldstream.tv.network.dto.DoubanSuggestDto(id = "2008", title = "权力的游戏 第八季", year = "2019", episode = "6", img = "https://img3.doubanio.com/2008.jpg"),
+        )
+        coEvery { api.rexxarSubject(any()) } returns com.shieldstream.tv.network.dto.DoubanRexxarSubjectDto(
+            rating = DoubanRexxarRatingDto(value = 9.4),
+        )
+
+        val catalogApi = newCatalogApi(api)
+        val gotS1 = com.shieldstream.tv.model.CatalogItem(
+            id = "2001",
+            imdbId = null,
+            type = com.shieldstream.tv.model.MediaType.TV,
+            title = "权力的游戏 第一季",
+            overview = "",
+            posterUrl = null,
+            backdropUrl = null,
+            year = 2011,
+            rating = 9.4f,
+        )
+        assertEquals((2001..2008).map { it.toString() }, catalogApi.getSeriesWorks(gotS1).map { it.id })
+
+        val cmsTypoS8 = com.shieldstream.tv.model.CatalogItem(
+            id = "-999",
+            imdbId = null,
+            type = com.shieldstream.tv.model.MediaType.TV,
+            title = "权利的游戏 第八季",
+            overview = "",
+            posterUrl = null,
+            backdropUrl = null,
+            year = 2019,
+            rating = null,
+        )
+        assertEquals((2001..2008).map { it.toString() }, catalogApi.getSeriesWorks(cmsTypoS8).map { it.id })
+    }
+
+    @Test
+    fun `search and getSeriesWorks leverage rexxarWeixinSearch when rexxarSearch and suggest are sparse`() = runTest {
+        val api = mockk<DoubanApi>()
+        fun item(id: String, type: String, title: String, year: String, subtitle: String = "美国 / 喜剧 家庭") =
+            com.shieldstream.tv.network.dto.DoubanRexxarSearchItemDto(
+                targetType = type,
+                target = DoubanRexxarCollectionItemDto(
+                    id = id,
+                    title = title,
+                    year = year,
+                    cardSubtitle = subtitle,
+                    coverUrl = "https://img3.doubanio.com/$id.jpg",
+                    rating = DoubanRexxarRatingDto(value = 9.5),
+                ),
+            )
+        coEvery { api.suggest(any()) } returns emptyList()
+        coEvery { api.rexxarSearch(any()) } returns com.shieldstream.tv.network.dto.DoubanRexxarSearchResponseDto()
+        coEvery { api.rexxarWeixinSearch(match { it.contains("search/weixin") }) } returns
+            com.shieldstream.tv.network.dto.DoubanRexxarWeixinSearchResponseDto(
+                items = listOf(
+                    item("3001", "tv", "摩登家庭 第一季", "2009"),
+                    item("3010", "tv", "摩登家庭 第十季", "2018"),
+                    item("3011", "tv", "摩登家庭 第十一季", "2019"),
+                    // Unrelated 2002 Chinese homonym show that must not appear in Modern Family series works.
+                    item("2373209", "tv", "摩登家庭", "2002", subtitle = "中国大陆 / 剧情 喜剧 爱情 家庭"),
+                ),
+            )
+        coEvery { api.rexxarSubject(any()) } returns com.shieldstream.tv.network.dto.DoubanRexxarSubjectDto(
+            rating = DoubanRexxarRatingDto(value = 9.6),
+        )
+
+        val catalogApi = newCatalogApi(api)
+        val searchRes = catalogApi.search("ignored", "摩登家庭")
+        assertEquals(listOf("3001", "3010", "3011", "2373209"), searchRes.results.map { it.id.toString() })
+
+        val mf1 = com.shieldstream.tv.model.CatalogItem(
+            id = "3001",
+            imdbId = null,
+            type = com.shieldstream.tv.model.MediaType.TV,
+            title = "摩登家庭 第一季",
+            overview = "",
+            posterUrl = null,
+            backdropUrl = null,
+            year = 2009,
+            rating = 9.5f,
+        )
+        val works = catalogApi.getSeriesWorks(mf1)
+        assertEquals(listOf("3001", "3010", "3011"), works.map { it.id })
+    }
+
+    @Test
     fun `lightweight tvDetails falls back to rexxar when abstract returns 403`() = runTest {
         val api = mockk<DoubanApi>()
         coEvery { api.abstract(any()) } throws IllegalStateException("HTTP 403")
@@ -585,6 +793,97 @@ class DoubanCatalogApiTest {
         )
         assertEquals("榜单字符串简介", chartItem.bestOverview())
         assertEquals("推荐对象短评", recommendItem.bestOverview())
+    }
+
+    @Test
+    fun `getSeriesWorks recovers missing S3 via subjectSearchHtml when m douban returns 403 and suggest omits S3`() = runTest {
+        val api = mockk<DoubanApi>()
+        val http403 = retrofit2.HttpException(
+            retrofit2.Response.error<Any>(
+                403,
+                okhttp3.ResponseBody.create(null, """{"msg":"need_login","code":103}"""),
+            ),
+        )
+        coEvery { api.rexxarWeixinSearch(any()) } throws http403
+        coEvery { api.rexxarSearch(any()) } throws http403
+        coEvery { api.suggest("神探夏洛克") } returns listOf(
+            com.shieldstream.tv.network.dto.DoubanSuggestDto(id = "3986493", title = "神探夏洛克 第一季", year = "2010", episode = "3"),
+            com.shieldstream.tv.network.dto.DoubanSuggestDto(id = "6522269", title = "神探夏洛克  第二季", year = "2012", episode = "3"),
+            com.shieldstream.tv.network.dto.DoubanSuggestDto(id = "25750923", title = "神探夏洛克 第四季", year = "2017", episode = "3"),
+        )
+        coEvery { api.suggest("神探夏洛克 第三季") } returns emptyList()
+        val html = """
+            <html><head><title>神探夏洛克</title></head><body><script>
+            window.__DATA__ = {"count":15,"error_info":"","items":[
+              {"id":3986493,"title":"神探夏洛克 第一季 Sherlock Season 1\u200e (2010)","cover_url":"https://img3.doubanio.com/view/photo/s_ratio_poster/public/p1.jpg","abstract":"英国 / 剧情 / 悬疑 / 犯罪","rating":{"value":9.5},"labels":[{"text":"剧集"}],"more_url":"is_tv:'1'"},
+              {"id":6522269,"title":"神探夏洛克  第二季 Sherlock Season 2\u200e (2012)","cover_url":"https://img3.doubanio.com/view/photo/s_ratio_poster/public/p2.jpg","abstract":"英国 / 剧情 / 悬疑 / 犯罪","rating":{"value":9.6},"labels":[{"text":"剧集"}],"more_url":"is_tv:'1'"},
+              {"id":10455629,"title":"神探夏洛克 第三季 Sherlock Season 3\u200e (2014)","cover_url":"https://img3.doubanio.com/view/photo/s_ratio_poster/public/p3.jpg","abstract":"英国 / 剧情 / 悬疑 / 犯罪","rating":{"value":9.2},"labels":[{"text":"剧集"}],"more_url":"is_tv:'1'"},
+              {"id":25750923,"title":"神探夏洛克 第四季 Sherlock Season 4\u200e (2017)","cover_url":"https://img3.doubanio.com/view/photo/s_ratio_poster/public/p4.jpg","abstract":"英国 / 剧情 / 悬疑 / 犯罪","rating":{"value":8.7},"labels":[{"text":"剧集"}],"more_url":"is_tv:'1'"}
+            ]};
+            </script></body></html>
+        """.trimIndent()
+        coEvery { api.subjectSearchHtml(match { it.contains("subject_search") }) } returns
+            okhttp3.ResponseBody.create(null, html)
+
+        val catalogApi = newCatalogApi(api)
+        val s1 = com.shieldstream.tv.model.CatalogItem(
+            id = "3986493",
+            imdbId = null,
+            type = com.shieldstream.tv.model.MediaType.TV,
+            title = "神探夏洛克 第一季",
+            overview = "",
+            posterUrl = null,
+            backdropUrl = null,
+            year = 2010,
+            rating = 9.5f,
+        )
+        val works = catalogApi.getSeriesWorks(s1)
+        assertEquals(listOf("3986493", "6522269", "10455629", "25750923"), works.map { it.id })
+        assertEquals(
+            "https://img3.doubanio.com/view/photo/l_ratio_poster/public/p3.jpg",
+            works[2].posterUrl,
+        )
+        // Once wxJob hits 403, rexxarSearch must be cooled down and not hammered.
+        io.mockk.coVerify(exactly = 0) { api.rexxarSearch(any()) }
+    }
+
+    @Test
+    fun `getSeriesWorks throws instead of returning empty when all search endpoints are rate-limited`() = runTest {
+        val api = mockk<DoubanApi>()
+        val http403 = retrofit2.HttpException(
+            retrofit2.Response.error<Any>(
+                403,
+                okhttp3.ResponseBody.create(null, """{"msg":"need_login","code":103}"""),
+            ),
+        )
+        coEvery { api.rexxarWeixinSearch(any()) } throws http403
+        coEvery { api.rexxarSearch(any()) } throws http403
+        coEvery { api.suggest(any()) } returns emptyList()
+        coEvery { api.subjectSearchHtml(any()) } returns
+            okhttp3.ResponseBody.create(
+                null,
+                """<script>window.__DATA__ = {"count":15,"error_info":"搜索访问太频繁。","items":[]};</script>""",
+            )
+
+        val catalogApi = newCatalogApi(api)
+        val item = com.shieldstream.tv.model.CatalogItem(
+            id = "3986493",
+            imdbId = null,
+            type = com.shieldstream.tv.model.MediaType.TV,
+            title = "神探夏洛克 第一季",
+            overview = "",
+            posterUrl = null,
+            backdropUrl = null,
+            year = 2010,
+            rating = 9.5f,
+        )
+        var failed = false
+        try {
+            catalogApi.getSeriesWorks(item)
+        } catch (_: IllegalStateException) {
+            failed = true
+        }
+        assertTrue(failed)
     }
 
     private fun newCatalogApi(api: DoubanApi): DoubanCatalogApi {

@@ -26,9 +26,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -53,6 +55,7 @@ import com.shieldstream.tv.model.Episode
 import com.shieldstream.tv.strings.R as StringsR
 import com.shieldstream.tv.strings.localizedStringResource
 import com.shieldstream.tv.ui.component.DownloadIndicator
+import com.shieldstream.tv.ui.component.LocalModalScrimAlpha
 import com.shieldstream.tv.ui.component.MobileBottomBar
 import com.shieldstream.tv.ui.component.NavRail
 import com.shieldstream.tv.ui.component.RailCollapsedWidth
@@ -205,10 +208,12 @@ fun MainScreen(
 
     val saveable = rememberSaveableStateHolder()
     var heroBackdropUrl by remember { mutableStateOf<String?>(null) }
+    val modalScrimAlpha = remember { mutableFloatStateOf(0f) }
+    CompositionLocalProvider(LocalModalScrimAlpha provides modalScrimAlpha) {
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color(0xFF070709))
+            .background(if (searchOpen) Color.Black else Color(0xFF070709))
             .onBackKey(enabled = true) { handleRootBack() },
     ) {
         // Handle system Back gesture on tablets / phones (gesture nav doesn't fire Key.Back).
@@ -291,6 +296,7 @@ fun MainScreen(
                 expanded = railOpen,
                 backdropUrl = if (searchOpen) null else heroBackdropUrl,
                 matchEmptyCanvas = !searchOpen && heroBackdropUrl == null,
+                modalDimAlpha = modalScrimAlpha.floatValue,
                 onLogoClick = { if (railOpen) closeRailToContent() else openRail() },
                 onSelect = onSelectDestination,
                 selectedRequester = railRequester,
@@ -341,6 +347,7 @@ fun MainScreen(
                 )
             }
         }
+    }
     }
 }
 
