@@ -154,9 +154,12 @@ internal fun Billboard(
  * Edge-extended ambient backdrop across the full list viewport (so the lower rows stay tinted
  * instead of cutting to flat black), paired with the lowered borderless cover artwork on top-right.
  */
+internal fun heroBackdropUrl(item: CatalogItem, lightweight: Boolean, highRes: Boolean): String? =
+    if (lightweight) null else item.posterUrl ?: BackdropUrls.fullScreen(item.backdropUrl, lightweight = false, highRes = highRes)
+
 @Composable
 internal fun HeroBackdrop(item: CatalogItem) {
-    val artworkUrl = item.posterUrl ?: BackdropUrls.fullScreen(item.backdropUrl, lightweight = false, highRes = LocalHighResBackdrops.current)
+    val artworkUrl = heroBackdropUrl(item, lightweight = false, highRes = LocalHighResBackdrops.current)
     HeroBackdropContent(artworkUrl)
 }
 

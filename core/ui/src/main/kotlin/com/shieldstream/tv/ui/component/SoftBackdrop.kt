@@ -9,7 +9,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
@@ -93,18 +96,9 @@ fun FeatheredBackdropStage(
             )
         }
         if (heroUrl != null) {
-            val heroRequest = remember(heroUrl, context) {
-                ImageRequest.Builder(context)
-                    .data(heroUrl)
-                    .size(960, 720)
-                    .crossfade(false)
-                    .build()
-            }
-            AsyncImage(
-                model = heroRequest,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                alignment = BiasAlignment(0f, verticalBias),
+            var settledHeroUrl by remember { mutableStateOf(heroUrl) }
+            val activeHeroUrl = settledHeroUrl
+            Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(top = topPadding, end = endPadding)
@@ -141,7 +135,41 @@ fun FeatheredBackdropStage(
                             blendMode = BlendMode.DstIn,
                         )
                     },
-            )
+            ) {
+                if (activeHeroUrl != null) {
+                    val settledRequest = remember(activeHeroUrl, context) {
+                        ImageRequest.Builder(context)
+                            .data(activeHeroUrl)
+                            .size(960, 720)
+                            .crossfade(false)
+                            .build()
+                    }
+                    AsyncImage(
+                        model = settledRequest,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        alignment = BiasAlignment(0f, verticalBias),
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                if (heroUrl != activeHeroUrl) {
+                    val heroRequest = remember(heroUrl, context) {
+                        ImageRequest.Builder(context)
+                            .data(heroUrl)
+                            .size(960, 720)
+                            .crossfade(false)
+                            .build()
+                    }
+                    AsyncImage(
+                        model = heroRequest,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        alignment = BiasAlignment(0f, verticalBias),
+                        onSuccess = { settledHeroUrl = heroUrl },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
         }
         if (leftScrimAlpha > 0f) {
             Box(
@@ -174,21 +202,51 @@ fun FeatheredBackdropStage(
  * without per-frame GPU blur cost.
  */
 @Composable
-fun AmbientBackdropImage(url: String, modifier: Modifier = Modifier) {
+fun AmbientBackdropImage(
+    url: String,
+    modifier: Modifier = Modifier,
+    onSuccess: (() -> Unit)? = null,
+) {
     val context = LocalContext.current
-    val request = remember(url, context) {
-        ImageRequest.Builder(context)
-            .data(url)
-            .size(AmbientWidth, AmbientHeight)
-            .transformations(AmbientTransformation)
-            .build()
+    var settledUrl by remember { mutableStateOf(url) }
+    val activeUrl = settledUrl
+    Box(modifier) {
+        val settledRequest = remember(activeUrl, context) {
+            ImageRequest.Builder(context)
+                .data(activeUrl)
+                .size(AmbientWidth, AmbientHeight)
+                .transformations(AmbientTransformation)
+                .crossfade(false)
+                .build()
+        }
+        AsyncImage(
+            model = settledRequest,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            onSuccess = if (url == activeUrl && onSuccess != null) { { onSuccess() } } else null,
+            modifier = Modifier.fillMaxSize(),
+        )
+        if (url != activeUrl) {
+            val nextRequest = remember(url, context) {
+                ImageRequest.Builder(context)
+                    .data(url)
+                    .size(AmbientWidth, AmbientHeight)
+                    .transformations(AmbientTransformation)
+                    .crossfade(false)
+                    .build()
+            }
+            AsyncImage(
+                model = nextRequest,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                onSuccess = {
+                    settledUrl = url
+                    onSuccess?.invoke()
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
     }
-    AsyncImage(
-        model = request,
-        contentDescription = null,
-        contentScale = ContentScale.Crop,
-        modifier = modifier,
-    )
 }
 
 private const val AmbientWidth = 480

@@ -66,6 +66,7 @@ fun UnifiedHomeScreen(
     onActiveSectionChange: (RailDestination) -> Unit,
     scrollToSectionRequest: Pair<RailDestination, Int>?,
     onScrollToSectionConsumed: () -> Unit,
+    onHeroBackdropChange: (String?) -> Unit = {},
     viewModel: HomeViewModel = hiltViewModel(key = "home_unified"),
 ) {
     val adaptive = LocalAdaptiveLayout.current
@@ -150,6 +151,7 @@ fun UnifiedHomeScreen(
                     onActiveSectionChange = onActiveSectionChange,
                     scrollToSectionRequest = scrollToSectionRequest,
                     onScrollToSectionConsumed = onScrollToSectionConsumed,
+                    onHeroBackdropChange = onHeroBackdropChange,
                 )
             }
         }

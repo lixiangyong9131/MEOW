@@ -7,6 +7,7 @@ import com.shieldstream.tv.ui.theme.AppColors
 import com.shieldstream.tv.ui.theme.LocalAdaptiveLayout
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -30,6 +31,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -42,12 +44,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -55,6 +62,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -64,6 +72,10 @@ import com.shieldstream.tv.ui.R as UiR
 
 val RailCollapsedWidth: Dp = 64.dp
 private val RailExpandedWidth: Dp = 216.dp
+private val RailCollapsedFeatherStart: Dp = 54.dp
+private val RailCollapsedFeatherEnd: Dp = 136.dp
+private val RailExpandedFeatherStart: Dp = 216.dp
+private val RailExpandedFeatherEnd: Dp = 316.dp
 
 enum class RailDestination(val icon: ImageVector) {
     SEARCH(AppIcons.Search),
@@ -92,39 +104,42 @@ fun NavRail(
     selectedRequester: FocusRequester,
     modifier: Modifier = Modifier,
     expanded: Boolean = true,
+    backdropUrl: String? = null,
+    matchEmptyCanvas: Boolean = false,
     onLogoClick: (() -> Unit)? = null,
     onFocusChange: (Boolean) -> Unit = {},
     @Suppress("UNUSED_PARAMETER") peekExpanded: Boolean = false,
     onRightExit: (() -> Unit)? = null,
 ) {
     var hasFocus by remember { mutableStateOf(false) }
+    val screenWidth = LocalConfiguration.current.screenWidthDp.dp
     val railWidth by animateDpAsState(
         targetValue = if (expanded) RailExpandedWidth else RailCollapsedWidth,
         animationSpec = tween(180),
         label = "railWidth",
     )
-    val railBrush = remember(expanded) {
-        if (expanded) {
-            Brush.horizontalGradient(
-                0f to Color.Black.copy(alpha = 0.28f),
-                0.75f to Color.Black.copy(alpha = 0.14f),
-                1f to Color.Transparent,
-            )
-        } else {
-            Brush.horizontalGradient(
-                0f to Color.Black.copy(alpha = 0.16f),
-                0.68f to Color.Black.copy(alpha = 0.06f),
-                1f to Color.Transparent,
-            )
-        }
-    }
-    val frostSheen = remember(expanded) {
-        Brush.horizontalGradient(
-            0f to Color.White.copy(alpha = if (expanded) 0.10f else 0.08f),
-            0.70f to Color.White.copy(alpha = if (expanded) 0.05f else 0.03f),
-            1f to Color.Transparent,
-        )
-    }
+    val featherStart by animateDpAsState(
+        targetValue = if (expanded) RailExpandedFeatherStart else RailCollapsedFeatherStart,
+        animationSpec = tween(180),
+        label = "railFeatherStart",
+    )
+    val featherEnd by animateDpAsState(
+        targetValue = if (expanded) RailExpandedFeatherEnd else RailCollapsedFeatherEnd,
+        animationSpec = tween(180),
+        label = "railFeatherEnd",
+    )
+    var backdropReady by remember { mutableStateOf(false) }
+    if (backdropUrl == null && backdropReady) backdropReady = false
+    val frostPeakAlpha by animateFloatAsState(
+        targetValue = when {
+            expanded -> 0.10f
+            backdropUrl != null && backdropReady -> 0.08f
+            !matchEmptyCanvas -> 0.08f
+            else -> 0f
+        },
+        animationSpec = tween(180),
+        label = "railFrostPeak",
+    )
     val mainDestinations = remember { RailDestination.entries.filter { it != RailDestination.SETTINGS } }
     val selectedMainIndex = mainDestinations.indexOf(selected)
     val indicatorY by animateDpAsState(
@@ -137,13 +152,6 @@ fun NavRail(
         modifier = modifier
             .fillMaxHeight()
             .width(railWidth)
-            .then(
-                if (expanded) {
-                    Modifier.background(railBrush).background(frostSheen)
-                } else {
-                    Modifier
-                },
-            )
             .focusProperties { canFocus = expanded }
             .onFocusChanged {
                 hasFocus = it.hasFocus
@@ -159,6 +167,76 @@ fun NavRail(
             }
             .focusGroup(),
     ) {
+        // Opaque frosted backdrop aligned to the live desktop wallpaper, feathering outward past the content edge.
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .fillMaxHeight()
+                .wrapContentWidth(align = Alignment.Start, unbounded = true)
+                .width(featherEnd)
+                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                .drawWithContent {
+                    drawContent()
+                    val endPx = size.width
+                    if (endPx > 0f) {
+                        val startFrac = (featherStart.toPx() / endPx).coerceIn(0f, 1f)
+                        drawRect(
+                            brush = railFeatheredBrush(Color.Black, 1f, 1f, startFrac, endPx),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    }
+                },
+        ) {
+            Box(
+                Modifier
+                    .fillMaxHeight()
+                    .width(featherEnd)
+                    .background(if (matchEmptyCanvas && backdropUrl == null) Color(0xFF070709) else Color(0xFF0F1117)),
+            )
+            if (backdropUrl != null) {
+                Box(
+                    Modifier
+                        .fillMaxHeight()
+                        .width(featherEnd)
+                        .clipToBounds(),
+                ) {
+                    AmbientBackdropImage(
+                        url = backdropUrl,
+                        onSuccess = { backdropReady = true },
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .wrapContentWidth(align = Alignment.Start, unbounded = true)
+                            .width(screenWidth),
+                    )
+                }
+                if (backdropReady) {
+                    Box(
+                        Modifier
+                            .fillMaxHeight()
+                            .width(featherEnd)
+                            .background(
+                                Brush.verticalGradient(
+                                    0f to Color.Black.copy(alpha = 0.14f),
+                                    0.52f to Color.Black.copy(alpha = 0.44f),
+                                    1f to Color.Black.copy(alpha = 0.72f),
+                                ),
+                            ),
+                    )
+                }
+            }
+            Box(
+                Modifier
+                    .fillMaxHeight()
+                    .width(featherEnd)
+                    .background(
+                        Brush.horizontalGradient(
+                            0f to Color.White.copy(alpha = frostPeakAlpha),
+                            0.65f to Color.White.copy(alpha = frostPeakAlpha * 0.5f),
+                            1f to Color.Transparent,
+                        ),
+                    ),
+            )
+        }
         Column(
             modifier = Modifier
                 .fillMaxHeight()
@@ -385,4 +463,26 @@ private fun RailItem(
             }
         }
     }
+}
+
+internal fun railFeatheredBrush(
+    color: Color,
+    peakAlpha: Float,
+    edgeAlpha: Float,
+    startFraction: Float,
+    endX: Float,
+): Brush {
+    val start = startFraction.coerceIn(0f, 1f)
+    val span = (1f - start).coerceAtLeast(0.001f)
+    return Brush.horizontalGradient(
+        0f to color.copy(alpha = peakAlpha),
+        start to color.copy(alpha = edgeAlpha),
+        (start + span * 0.18f) to color.copy(alpha = edgeAlpha * 0.68f),
+        (start + span * 0.38f) to color.copy(alpha = edgeAlpha * 0.38f),
+        (start + span * 0.60f) to color.copy(alpha = edgeAlpha * 0.15f),
+        (start + span * 0.82f) to color.copy(alpha = edgeAlpha * 0.04f),
+        1f to Color.Transparent,
+        startX = 0f,
+        endX = endX,
+    )
 }

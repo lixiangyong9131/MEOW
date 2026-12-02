@@ -232,6 +232,7 @@ internal fun RowsBrowser(
     onActiveSectionChange: (RailDestination) -> Unit = {},
     scrollToSectionRequest: Pair<RailDestination, Int>? = null,
     onScrollToSectionConsumed: () -> Unit = {},
+    onHeroBackdropChange: (String?) -> Unit = {},
     myListKeys: Set<String> = emptySet(),
     onQuickPlay: ((CatalogItem) -> Unit)? = null,
     onPlayCached: ((CatalogItem) -> Unit)? = null,
@@ -348,6 +349,13 @@ internal fun RowsBrowser(
             // Debounce rapid D-pad sweeps so holding keys skips intermediate hero image loads.
             delay(220)
             heroState.value = target
+        }
+    }
+    val heroLightweight = LocalLightweightUi.current
+    val heroHighRes = com.shieldstream.tv.ui.theme.LocalHighResBackdrops.current
+    LaunchedEffect(heroState, heroLightweight, heroHighRes) {
+        heroState.collect { hero ->
+            onHeroBackdropChange(heroBackdropUrl(hero, heroLightweight, heroHighRes))
         }
     }
 
@@ -641,7 +649,7 @@ internal fun RowsBrowser(
                 adaptive.isCompactHeight -> 112.dp + statusTop
                 adaptive.useBottomNav -> 156.dp + statusTop
                 adaptive.isTablet -> 178.dp + statusTop
-                else -> 194.dp
+                else -> 228.dp
             }
             val heroEndPadding = when {
                 adaptive.useBottomNav -> 96.dp
@@ -655,13 +663,13 @@ internal fun RowsBrowser(
                     .height(heroBoxHeight)
                     .padding(
                         start = startPadding,
-                        top = (if (adaptive.useBottomNav) 12.dp else 10.dp) + statusTop,
+                        top = (if (adaptive.useBottomNav) 12.dp else if (adaptive.isTv) 44.dp else 14.dp) + statusTop,
                         end = heroEndPadding,
                     ),
             ) {
                 Column(
-                    Modifier.align(if (adaptive.useBottomNav) Alignment.TopStart else Alignment.BottomStart),
-                    verticalArrangement = if (adaptive.useBottomNav) Arrangement.Top else Arrangement.Bottom,
+                    Modifier.align(Alignment.TopStart),
+                    verticalArrangement = Arrangement.Top,
                 ) {
                     header?.let {
                         Text(
@@ -835,19 +843,6 @@ internal fun RowsBrowser(
                     }
                 }
             }
-        }
-        if (!adaptive.useBottomNav) {
-            Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(if (adaptive.isCompactHeight) 56.dp else 150.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Transparent, Color.Black),
-                        ),
-                    ),
-            )
         }
         quickNoticeRes?.let { msgRes ->
             Text(

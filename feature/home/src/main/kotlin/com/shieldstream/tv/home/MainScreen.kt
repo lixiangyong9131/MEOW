@@ -204,10 +204,11 @@ fun MainScreen(
     }
 
     val saveable = rememberSaveableStateHolder()
+    var heroBackdropUrl by remember { mutableStateOf<String?>(null) }
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(Color(0xFF070709))
             .onBackKey(enabled = true) { handleRootBack() },
     ) {
         // Handle system Back gesture on tablets / phones (gesture nav doesn't fire Key.Back).
@@ -253,6 +254,9 @@ fun MainScreen(
                             },
                             scrollToSectionRequest = scrollToSectionRequest,
                             onScrollToSectionConsumed = { scrollToSectionRequest = null },
+                            onHeroBackdropChange = { url ->
+                                if (heroBackdropUrl != url) heroBackdropUrl = url
+                            },
                         )
                     }
                 }
@@ -285,6 +289,8 @@ fun MainScreen(
             NavRail(
                 selected = selectedRail,
                 expanded = railOpen,
+                backdropUrl = if (searchOpen) null else heroBackdropUrl,
+                matchEmptyCanvas = !searchOpen && heroBackdropUrl == null,
                 onLogoClick = { if (railOpen) closeRailToContent() else openRail() },
                 onSelect = onSelectDestination,
                 selectedRequester = railRequester,
