@@ -210,4 +210,92 @@ class HlsAdFilterTest {
             HlsAdFilter.enabled = prevEnabled
         }
     }
+
+    @Test
+    fun `strips cross-directory ad blocks even when main video uses 20-segment discontinuity blocks`() {
+        // Mirrors bfikuncdn/kkzycdn: main movie uses 20-segment (~40s) blocks, ads come from another path.
+        val playlist = buildString {
+            appendLine("#EXTM3U")
+            appendLine("#EXT-X-VERSION:3")
+            appendLine("#EXT-X-PLAYLIST-TYPE:VOD")
+            repeat(4) { blk ->
+                if (blk > 0) appendLine("#EXT-X-DISCONTINUITY")
+                repeat(20) { idx ->
+                    appendLine("#EXTINF:2.0,")
+                    appendLine("https://kkzycdn.com:65/20221011/oSMvZWj9/2000kb/hls/m_${blk}_$idx.ts")
+                }
+            }
+            appendLine("#EXT-X-DISCONTINUITY")
+            listOf(3.0, 3.0, 5.0, 3.0, 3.0, 0.64).forEachIndexed { idx, dur ->
+                appendLine("#EXTINF:$dur,")
+                appendLine("https://kkzycdn.com:65/20261118/l3MGYv0m/10069kb/hls/ad_$idx.ts")
+            }
+            appendLine("#EXT-X-DISCONTINUITY")
+            repeat(20) { idx ->
+                appendLine("#EXTINF:2.0,")
+                appendLine("https://kkzycdn.com:65/20221011/oSMvZWj9/2000kb/hls/m_tail_$idx.ts")
+            }
+            appendLine("#EXT-X-ENDLIST")
+        }
+
+        val res = HlsAdFilter.filter(playlist)
+        assertEquals(6, res.strippedSegments)
+        assertFalse(res.content.contains("20261118/l3MGYv0m"))
+        assertTrue(res.content.contains("m_0_0.ts"))
+        assertTrue(res.content.contains("m_tail_19.ts"))
+    }
+
+    @Test
+    fun `strips fractional-tick ads in multi-discontinuity stream without stripping 5-seg video blocks`() {
+        // Mirrors svip.dyttplay1 / vip.dytt-cinema: 5-seg 25fps blocks plus occasional 25-seg block,
+        // with 29.97/30fps ads spliced in.
+        val playlist = buildString {
+            appendLine("#EXTM3U")
+            appendLine("#EXT-X-VERSION:3")
+            appendLine("#EXT-X-PLAYLIST-TYPE:VOD")
+            // 15 normal 5-seg blocks (75 segments) + one merged 25-seg block + another 25-seg block later
+            repeat(25) { idx ->
+                appendLine("#EXTINF:4.00,")
+                appendLine("main_a_$idx.ts")
+            }
+            repeat(12) { blk ->
+                appendLine("#EXT-X-DISCONTINUITY")
+                repeat(5) { idx ->
+                    appendLine("#EXTINF:4.04,")
+                    appendLine("chunk_${blk}_$idx.ts")
+                }
+            }
+            // Injected 2-block casino ad with 30fps fractional ticks
+            appendLine("#EXT-X-DISCONTINUITY")
+            listOf(5.567, 2.933, 5.7).forEachIndexed { idx, dur ->
+                appendLine("#EXTINF:$dur,")
+                appendLine("ad_part1_$idx.ts")
+            }
+            appendLine("#EXT-X-DISCONTINUITY")
+            listOf(3.333, 1.533).forEachIndexed { idx, dur ->
+                appendLine("#EXTINF:$dur,")
+                appendLine("ad_part2_$idx.ts")
+            }
+            repeat(10) { blk ->
+                appendLine("#EXT-X-DISCONTINUITY")
+                repeat(5) { idx ->
+                    appendLine("#EXTINF:3.96,")
+                    appendLine("tail_${blk}_$idx.ts")
+                }
+            }
+            appendLine("#EXT-X-DISCONTINUITY")
+            repeat(25) { idx ->
+                appendLine("#EXTINF:4.00,")
+                appendLine("main_end_$idx.ts")
+            }
+            appendLine("#EXT-X-ENDLIST")
+        }
+
+        val res = HlsAdFilter.filter(playlist)
+        assertEquals(5, res.strippedSegments)
+        assertFalse(res.content.contains("ad_part1_"))
+        assertFalse(res.content.contains("ad_part2_"))
+        assertTrue(res.content.contains("chunk_0_0.ts"))
+        assertTrue(res.content.contains("tail_9_4.ts"))
+    }
 }

@@ -62,6 +62,9 @@ object HlsAdFilter {
     private const val EDGEROLL_MAX_SECONDS = 42.0
     private const val SHORT_POSTROLL_MAX_SEGMENTS = 6
     private const val SHORT_POSTROLL_MAX_SECONDS = 25.0
+    private const val PREFIX_DOMINANT_MIN_TOTAL_SEGMENTS = 30
+    private const val PREFIX_DOMINANT_MIN_COUNT = 20
+    private const val TICK_DOMINANT_MIN_SEGMENTS = 50
 
     private val AD_URL_REGEX = Regex(
         """(?i)(^|[/?&._-])(adjump|guanggao|advert|adverts|ad_segment|ad_ts|ads_ts)([/?&._-]|$)|/ads?/|/ad_[^/]*\.ts""",
@@ -220,22 +223,60 @@ object HlsAdFilter {
 
         if (!isVod) return result
 
-        // Pass 2: VOD statistical outlier splices where main content blocks are large (>= 25 segs or >= 100s).
-        // Streams like dyttplay (every block is ~5 segs) have largeBlocksCount == 0 and are untouched.
         val nonAdBlocks = blocks.filterIndexed { idx, _ -> idx !in result }
-        val largeBlocks = nonAdBlocks.filter { it.isLargeMainBlock }
-        if (largeBlocks.isEmpty()) return result
-
-        val firstLargeIdx = blocks.indexOfFirst { it.index !in result && it.isLargeMainBlock }
-        val lastLargeIdx = blocks.indexOfLast { it.index !in result && it.isLargeMainBlock }
-        val mainPrefixes = largeBlocks.flatMap { it.segments }
+        val totalNonAdSegs = nonAdBlocks.sumOf { it.segments.size }
+        val prefixCounts = nonAdBlocks.flatMap { it.segments }
             .mapNotNull(::uriPathKey)
             .groupingBy { it }
             .eachCount()
-        val dominantPrefix = mainPrefixes.maxByOrNull { it.value }?.key
-        val mainLooksFixedQuarterTick = largeBlocks.flatMap { it.segments }
-            .take(40)
-            .let { segs -> segs.size >= 10 && segs.count { isCleanVideoTick(it.durationSeconds) } >= (segs.size * 7) / 10 }
+        val dominantPrefixEntry = prefixCounts.maxByOrNull { it.value }
+        val dominantPrefix = dominantPrefixEntry?.key
+        val hasDominantPrefix = dominantPrefixEntry != null &&
+            totalNonAdSegs >= PREFIX_DOMINANT_MIN_TOTAL_SEGMENTS &&
+            dominantPrefixEntry.value >= PREFIX_DOMINANT_MIN_COUNT &&
+            dominantPrefixEntry.value * 10 >= totalNonAdSegs * 7
+
+        // Pass 2A: short discontinuity blocks whose full directory path differs from the dominant stream directory
+        // (catches CMS streams like bfikuncdn whose main video is capped at 20-segment blocks).
+        if (hasDominantPrefix) {
+            blocks.forEachIndexed { idx, block ->
+                if (idx !in result && block.segments.isNotEmpty() &&
+                    block.segments.size <= MIDROLL_MAX_SEGMENTS &&
+                    block.totalDuration <= MIDROLL_MAX_SECONDS &&
+                    prefixDiffers(block, dominantPrefix)
+                ) {
+                    result += idx
+                }
+            }
+        }
+
+        // Pass 2B: short discontinuity blocks whose segment durations use a mismatched frame-rate tick
+        // (e.g. 29.97/30fps .333/.667/.567/.933 ads spliced into 25fps 0.04s multi-discontinuity encodes like dyttplay).
+        val cleanTickCount = nonAdBlocks.sumOf { b -> b.segments.count { isCleanVideoTick(it.durationSeconds) } }
+        val mainLooksFixedQuarterTick = totalNonAdSegs >= TICK_DOMINANT_MIN_SEGMENTS &&
+            cleanTickCount * 20 >= totalNonAdSegs * 17
+        if (mainLooksFixedQuarterTick) {
+            blocks.forEachIndexed { idx, block ->
+                if (idx !in result && block.segments.isNotEmpty() &&
+                    block.segments.size <= MIDROLL_MAX_SEGMENTS &&
+                    block.totalDuration <= MIDROLL_MAX_SECONDS &&
+                    blockHasNonQuarterTicks(block)
+                ) {
+                    result += idx
+                }
+            }
+        }
+
+        // Pass 2C: VOD statistical outlier splices ONLY when large blocks (>= 25 segs or >= 100s) genuinely own >= 70%
+        // of remaining segments (prevents multi-discontinuity 5-seg encodes that happen to have 1-2 25-seg blocks from losing real content).
+        val remainingNonAd = blocks.filterIndexed { idx, _ -> idx !in result }
+        val remainingSegs = remainingNonAd.sumOf { it.segments.size }
+        val largeBlocks = remainingNonAd.filter { it.isLargeMainBlock }
+        val largeSegs = largeBlocks.sumOf { it.segments.size }
+        if (largeBlocks.isEmpty() || largeSegs * 10 < remainingSegs * 7) return result
+
+        val firstLargeIdx = blocks.indexOfFirst { it.index !in result && it.isLargeMainBlock }
+        val lastLargeIdx = blocks.indexOfLast { it.index !in result && it.isLargeMainBlock }
 
         blocks.forEachIndexed { idx, block ->
             if (idx in result || block.segments.isEmpty() || block.isLargeMainBlock) return@forEachIndexed
@@ -306,7 +347,7 @@ object HlsAdFilter {
     }
 
     private fun blockHasNonQuarterTicks(block: DiscontinuityBlock): Boolean {
-        return block.segments.count { !isCleanVideoTick(it.durationSeconds) } > block.segments.size / 2
+        return block.segments.count { !isCleanVideoTick(it.durationSeconds) } * 2 >= block.segments.size
     }
 }
 
