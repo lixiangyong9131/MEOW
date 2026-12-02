@@ -111,6 +111,38 @@ class CmsStreams @Inject constructor(
             .writeTimeout(3500, java.util.concurrent.TimeUnit.MILLISECONDS)
             .callTimeout(5500, java.util.concurrent.TimeUnit.MILLISECONDS)
             .build()
+
+        internal data class TypeFlags(
+            val isTrailer: Boolean,
+            val isMicroDrama: Boolean,
+            val isAnime: Boolean,
+            val isTv: Boolean,
+            val isMovie: Boolean,
+        ) {
+            val isNoise: Boolean get() = isTrailer || isMicroDrama
+        }
+
+        internal fun classifyType(typeName: String, title: String = ""): TypeFlags {
+            val isTrailer = typeName.contains("预告") || typeName.contains("花絮") ||
+                typeName.contains("解说") || typeName.contains("资讯") ||
+                typeName.contains("足球") || typeName.contains("体育") || typeName.contains("篮球") ||
+                title.contains("预告")
+            val isMicroDrama = typeName.contains("短剧") || typeName.contains("漫剧") || typeName.contains("反转")
+            val isAnime = !isTrailer && !isMicroDrama && (
+                typeName.contains("动漫") || typeName.contains("动画") ||
+                    typeName.contains("番剧") || typeName.contains("少儿")
+                )
+            val isTv = !isTrailer && !isMicroDrama && (
+                (typeName.contains("剧") && !typeName.contains("片")) ||
+                    typeName.contains("连续") ||
+                    typeName.contains("综艺") || isAnime
+                )
+            val isMovie = !isTrailer && !isMicroDrama && (
+                typeName.contains("电影") ||
+                    (typeName.contains("片") && !typeName.contains("纪录") && (!isTv || typeName.contains("动画片")))
+                )
+            return TypeFlags(isTrailer, isMicroDrama, isAnime, isTv, isMovie)
+        }
     }
 
     /** Debug self-test: logs whether CMS search can reach a source and parse results. */
@@ -135,6 +167,7 @@ class CmsStreams @Inject constructor(
         val type: String,
         val remarks: String,
         val posterUrl: String? = null,
+        val year: Int? = null,
     )
 
     /** Cached CMS title metadata (description + episodes + raw detail per site) to avoid duplicate lookups across Details/Play. */
@@ -263,6 +296,7 @@ class CmsStreams @Inject constructor(
                     type = str(r, "type_name"),
                     remarks = str(r, "vod_remarks"),
                     posterUrl = str(r, "vod_pic").trim().takeIf { it.startsWith("http") },
+                    year = YEAR_4_REGEX.find(str(r, "vod_year"))?.value?.toIntOrNull(),
                 )
             }.filter { it.title.isNotBlank() }
         }
@@ -282,7 +316,10 @@ class CmsStreams @Inject constructor(
                 for (h in hits) out.putIfAbsent("${h.title}|${h.type}", h)
                 if (hits.size >= PAGE_CONTINUATION_THRESHOLD) nextBases += base
             }
-            val hasExact = out.values.any { clean(it.title).equals(clean(trimmed), ignoreCase = true) }
+            val hasExact = out.values.any { hit ->
+                !classifyType(hit.type, hit.title).isNoise &&
+                    clean(hit.title).equals(clean(trimmed), ignoreCase = true)
+            }
             if (hasExact) break
             activeBases = nextBases
         }
@@ -374,7 +411,7 @@ class CmsStreams @Inject constructor(
             for (q in queries) {
                 val encoded = URLEncoder.encode(q, "UTF-8")
                 val accumulated = mutableListOf<JsonObject>()
-                for (page in 1..MAX_SEARCH_PAGES) {
+                for (page in 1..MAX_DETAIL_SEARCH_PAGES) {
                     val url = if (page == 1) "$base?ac=vod&wd=$encoded" else "$base?ac=vod&wd=$encoded&pg=$page"
                     val resp = getForSite(base, url)
                     if (resp !is SiteResponse.Ok) {
@@ -386,14 +423,14 @@ class CmsStreams @Inject constructor(
                     val topMatches = pickTopMatches(accumulated, rawTitle, hint, limit = DETAIL_CANDIDATE_LIMIT)
                     val firstMatch = topMatches.firstOrNull()
                     val matchedYear = firstMatch?.let {
-                        Regex("(19\\d{2}|20\\d{2})").find(str(it, "vod_year"))?.value?.toIntOrNull()
+                        YEAR_4_REGEX.find(str(it, "vod_year"))?.value?.toIntOrNull()
                     }
                     val yearSatisfied = hint.year == null || matchedYear == hint.year
-                    if (firstMatch != null && yearSatisfied) {
+                    if (firstMatch != null && (yearSatisfied || (matchedYear == null && page >= MAX_SEARCH_PAGES))) {
                         candidates = topMatches
                         break
                     }
-                    if (rows.size < PAGE_CONTINUATION_THRESHOLD || page == MAX_SEARCH_PAGES) {
+                    if (rows.size < PAGE_CONTINUATION_THRESHOLD || page == MAX_DETAIL_SEARCH_PAGES) {
                         candidates = topMatches
                         break
                     }
@@ -455,12 +492,12 @@ class CmsStreams @Inject constructor(
         val lock = Mutex()
         val bySite = arrayOfNulls<List<StreamSource>>(active.size)
         withContext(Dispatchers.IO) {
-            withTimeoutOrNull(8_500L) {
+            withTimeoutOrNull(11_500L) {
                 active.mapIndexed { idx, cmsSource ->
                     val label = cmsSource.name
                     val base = cmsSource.url
                     launch {
-                        val probed = withTimeoutOrNull(7_000L) {
+                        val probed = withTimeoutOrNull(10_000L) {
                             runCatching { searchAndBuild(base, rawTitle, episode, label, hint) }.getOrDefault(emptyList())
                         }
                         val sources = probed.orEmpty()
@@ -550,9 +587,12 @@ class CmsStreams @Inject constructor(
                 }
             }
             // Modified build: pick the URL for the selected episode (第NN集), not always the first.
+            // If a single unnumbered label ("正片"/"HD") is played as episode 1, fall back to it.
             val chosenUrl = if (episodeNumber != null) {
                 entries.firstOrNull { (name, _) ->
-                    Regex("\\d+").find(name)?.value?.toIntOrNull() == episodeNumber
+                    EPISODE_DIGIT_REGEX.find(name)?.value?.toIntOrNull() == episodeNumber
+                }?.second ?: entries.singleOrNull()?.takeIf { (name, _) ->
+                    episodeNumber == 1 && !EPISODE_DIGIT_REGEX.containsMatchIn(name)
                 }?.second
             } else {
                 entries.firstOrNull()?.second
@@ -693,23 +733,12 @@ class CmsStreams @Inject constructor(
 
             // Disambiguate same-title remakes / animated adaptations using year & category metadata.
             val typeName = str(row, "type_name")
-            val candIsTrailer = typeName.contains("预告") || typeName.contains("花絮") ||
-                typeName.contains("解说") || typeName.contains("资讯") ||
-                vodName.contains("预告")
-            val candIsMicroDrama = typeName.contains("短剧") || typeName.contains("漫剧")
-            val candIsAnime = !candIsTrailer && !candIsMicroDrama && (
-                typeName.contains("动漫") || typeName.contains("动画") ||
-                    typeName.contains("番剧") || typeName.contains("少儿")
-                )
-            val candIsTv = !candIsTrailer && !candIsMicroDrama && (
-                (typeName.contains("剧") && !typeName.contains("片")) ||
-                    typeName.contains("连续") ||
-                    typeName.contains("综艺") || candIsAnime
-                )
-            val candIsMovie = !candIsTrailer && (
-                typeName.contains("电影") ||
-                    (typeName.contains("片") && !typeName.contains("纪录") && !candIsTv)
-                )
+            val flags = classifyType(typeName, vodName)
+            val candIsTrailer = flags.isTrailer
+            val candIsMicroDrama = flags.isMicroDrama
+            val candIsAnime = flags.isAnime
+            val candIsTv = flags.isTv
+            val candIsMovie = flags.isMovie
             val hasLiveActionMarker = vodName.contains("真人版") || vodName.contains("剧版")
             val hasAnimeMarker = vodName.contains("动漫") || vodName.contains("动画")
 
@@ -866,5 +895,8 @@ class CmsStreams @Inject constructor(
 }
 
 private const val MAX_SEARCH_PAGES = 3
+private const val MAX_DETAIL_SEARCH_PAGES = 6
 private const val PAGE_CONTINUATION_THRESHOLD = 15
 private const val DETAIL_CANDIDATE_LIMIT = 4
+private val YEAR_4_REGEX = Regex("(19\\d{2}|20\\d{2})")
+private val EPISODE_DIGIT_REGEX = Regex("\\d+")

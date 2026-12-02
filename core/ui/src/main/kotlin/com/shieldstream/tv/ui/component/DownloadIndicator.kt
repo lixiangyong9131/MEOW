@@ -47,14 +47,35 @@ data class DownloadIndicatorState(
 fun downloadIndicatorState(downloads: List<Download>, preparing: String? = null): DownloadIndicatorState? {
     if (downloads.isEmpty() && preparing == null) return null
     val active = downloads.filter { it.isActive }
-    val running = active.firstOrNull { it.status == DownloadStatus.RUNNING }
+    val totalPercent = if (active.isEmpty()) {
+        null
+    } else {
+        val activeItemKeys = active.mapTo(HashSet()) { it.itemId to it.type }
+        val minActiveCreatedAt = active.minOf { it.createdAt }
+        val batchCutoff = if (minActiveCreatedAt > BATCH_LOOKBACK_MS) minActiveCreatedAt - BATCH_LOOKBACK_MS else 0L
+        val recentDone = downloads.filter { d ->
+            d.isDone &&
+                (d.itemId to d.type) in activeItemKeys &&
+                (minActiveCreatedAt <= 0L || d.createdAt >= batchCutoff)
+        }
+        val hasRunning = active.any { it.status == DownloadStatus.RUNNING }
+        if (!hasRunning && recentDone.isEmpty()) {
+            null
+        } else {
+            val tracked = active + recentDone
+            val avg = tracked.sumOf { if (it.isDone) 1.0 else it.progress.toDouble() } / tracked.size
+            (avg * 100).toInt().coerceIn(0, 99)
+        }
+    }
     return DownloadIndicatorState(
         active = active.size,
-        percent = running?.let { (it.progress * 100).toInt() },
+        percent = totalPercent,
         preparing = preparing,
         done = downloads.count { it.isDone },
     )
 }
+
+private const val BATCH_LOOKBACK_MS = 30 * 60 * 1000L
 
 /** Hay algo moviéndose (no solo descargas ya terminadas). */
 val DownloadIndicatorState.busy: Boolean get() = active > 0 || preparing != null
@@ -95,7 +116,7 @@ fun DownloadIndicator(state: DownloadIndicatorState, onClick: (() -> Unit)?, mod
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(20.dp)
+                    .size(22.dp)
                     .clip(RoundedCornerShape(50))
                     .background(
                         when {
@@ -105,7 +126,14 @@ fun DownloadIndicator(state: DownloadIndicatorState, onClick: (() -> Unit)?, mod
                         },
                     ),
             ) {
-                Icon(LineIcons.Download, contentDescription = null, tint = iconTint, modifier = Modifier.size(13.dp))
+                if (state.busy) {
+                    AnimatedCachingCloudIcon(
+                        modifier = Modifier.size(15.dp),
+                        cloudColor = if (focused) Color.Black else Color.White.copy(alpha = 0.92f),
+                    )
+                } else {
+                    Icon(AppIcons.CloudDone, contentDescription = null, tint = iconTint, modifier = Modifier.size(15.dp))
+                }
             }
             Spacer(Modifier.width(6.dp))
             val text = buildString {

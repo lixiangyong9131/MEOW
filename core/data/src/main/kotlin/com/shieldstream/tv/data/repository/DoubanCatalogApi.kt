@@ -3,12 +3,16 @@ package com.shieldstream.tv.data.repository
 import com.shieldstream.tv.network.api.DoubanApi
 import com.shieldstream.tv.network.api.TmdbApi
 import com.shieldstream.tv.network.dto.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
@@ -54,6 +58,8 @@ class DoubanCatalogApi @Inject constructor(
     private val feedCache = ConcurrentHashMap<String, CachedFeed>()
     private val feedCooldownUntil = ConcurrentHashMap<String, Long>()
     private val feedLocks = ConcurrentHashMap<String, Mutex>()
+    /** Caps parallel m.douban.com feed bursts (e.g. cold unified Home) to avoid triggering anti-bot throttling. */
+    private val rexxarSemaphore = Semaphore(4)
     private data class CachedSearch(val at: Long, val value: TmdbSearchResponse)
     private val searchCache = ConcurrentHashMap<String, CachedSearch>()
     private val searchLocks = ConcurrentHashMap<String, Mutex>()
@@ -159,7 +165,10 @@ class DoubanCatalogApi @Inject constructor(
         if (rexxar.isNotEmpty()) {
             TmdbPaginated(page = page, results = rexxar.map { it.toTvDto() })
         } else {
-            val fallbackTag = explicitTags?.takeIf { it.isNotBlank() } ?: when (country.uppercase()) {
+            val isAnimation = genres.split(',', '|').any { g -> g.trim().let { it == "16" || it == "10762" } }
+            val fallbackTag = explicitTags?.takeIf { it.isNotBlank() } ?: if (isAnimation) {
+                if (country.equals("JP", ignoreCase = true)) "日本动画" else "动画"
+            } else when (country.uppercase()) {
                 "CN" -> "国产剧"
                 "US" -> "美剧"
                 "KR" -> "韩剧"
@@ -355,6 +364,7 @@ class DoubanCatalogApi @Inject constructor(
             "18" -> "经典"
             "878" -> "科幻片"
             "80" -> "犯罪片"
+            "16", "10762" -> "动画"
             "99", "9648" -> "悬疑片"
             else -> "热门"
         }
@@ -441,6 +451,7 @@ class DoubanCatalogApi @Inject constructor(
                             img = t.bestCoverUrl(),
                             url = "",
                             id = t.id,
+                            type = entry.targetType,
                             episode = if (entry.targetType == "tv") "1" else "",
                             year = t.year,
                             genres = t.subtitleGenres(),
@@ -460,11 +471,13 @@ class DoubanCatalogApi @Inject constructor(
                 } else if (
                     (existing.genres.isEmpty() && s.genres.isNotEmpty()) ||
                     (existing.img.isBlank() && s.img.isNotBlank()) ||
-                    (existing.rating <= 0.0 && s.rating > 0.0)
+                    (existing.rating <= 0.0 && s.rating > 0.0) ||
+                    (existing.type.isBlank() && s.type.isNotBlank())
                 ) {
                     put(
                         key,
                         existing.copy(
+                            type = existing.type.ifBlank { s.type },
                             img = existing.img.ifBlank { s.img },
                             genres = existing.genres.ifEmpty { s.genres },
                             rating = if (existing.rating > 0.0) existing.rating else s.rating,
@@ -524,13 +537,52 @@ class DoubanCatalogApi @Inject constructor(
                 (a.startsWith(b, ignoreCase = true) || b.startsWith(a, ignoreCase = true))
         }
 
+        fun DoubanSuggestDto.isTvSubject(): Boolean =
+            episode.isNotBlank() || type.equals("tv", ignoreCase = true)
+
+        fun bestMatchingHit(sug: DoubanSuggestDto): com.shieldstream.tv.data.repository.streams.CmsStreams.Hit? {
+            val sugIsTv = sug.isTvSubject()
+            val sugYear = YEAR_ANY_REGEX.find(sug.year)?.value?.toIntOrNull()
+            val sugIsAnime = sug.genres.any {
+                it.contains("动画") || it.contains("动漫") || it.equals("Animation", ignoreCase = true)
+            }
+            var best: com.shieldstream.tv.data.repository.streams.CmsStreams.Hit? = null
+            var bestScore = Int.MIN_VALUE
+            for (hit in hits) {
+                if (!matches(hit.title, sug.title)) continue
+                val flags = com.shieldstream.tv.data.repository.streams.CmsStreams.classifyType(hit.type, hit.title)
+                if (flags.isNoise) continue
+                if (!sugIsTv && flags.isTv && !flags.isMovie) continue
+                if (sugIsTv && flags.isMovie && !flags.isTv) continue
+                var score = 0
+                if (sugYear != null && hit.year != null) {
+                    val diff = kotlin.math.abs(hit.year - sugYear)
+                    val continuousAnimeOlder = sugIsTv && sugIsAnime && hit.year < sugYear
+                    if (diff >= 3 && !continuousAnimeOlder) continue
+                    score += when {
+                        diff == 0 -> 30
+                        diff == 1 -> 15
+                        else -> 0
+                    }
+                }
+                if (sugIsTv && flags.isTv) score += 10
+                if (!sugIsTv && flags.isMovie) score += 10
+                if (hit.posterUrl != null) score += 2
+                if (score > bestScore) {
+                    bestScore = score
+                    best = hit
+                }
+            }
+            return best
+        }
+
         fun DoubanSuggestDto.toSearchResultDto(matchedHit: com.shieldstream.tv.data.repository.streams.CmsStreams.Hit? = null): TmdbSearchResultDto? {
             val sugTitle = title
             val did = id.ifBlank { url.extractDoubanId() }
             if (did.isBlank()) return null
-            val isTv = episode.isNotBlank() ||
-                matchedHit?.type?.let { it.contains("剧") || it.contains("动漫") || it.contains("动画") } == true
-            val sugYear = year.ifBlank { null }
+            // Preserve Douban's movie/tv classification; never let a same-title CMS series flip a Douban movie to TV.
+            val isTv = isTvSubject()
+            val sugYear = YEAR_ANY_REGEX.find(year)?.value ?: year.ifBlank { null }
             val mergedGenres = buildList {
                 addAll(genres)
                 matchedHit?.type?.takeIf { it.isNotBlank() && it !in genres }?.let { add(it) }
@@ -555,7 +607,7 @@ class DoubanCatalogApi @Inject constructor(
         val matchedSuggestions = ArrayList<Pair<DoubanSuggestDto, com.shieldstream.tv.data.repository.streams.CmsStreams.Hit>>()
         val unmatchedSuggestions = ArrayList<DoubanSuggestDto>()
         for (sug in suggestions) {
-            val hit = hits.firstOrNull { matches(it.title, sug.title) }
+            val hit = bestMatchingHit(sug)
             if (hit != null) matchedSuggestions += sug to hit else unmatchedSuggestions += sug
         }
         // 1. Prefer Douban suggestions that also matched CMS hits (verified playable + poster).
@@ -565,7 +617,10 @@ class DoubanCatalogApi @Inject constructor(
         // 3. CMS-only hits: isolate under negative virtual IDs so vod_id never collides with Douban IDs.
         for (hit in hits) {
             if (suggestions.any { matches(hit.title, it.title) }) continue
-            val isTv = hit.type.contains("剧") || hit.type.contains("动漫") || hit.type.contains("动画") || hit.type.contains("综艺")
+            val flags = com.shieldstream.tv.data.repository.streams.CmsStreams.classifyType(hit.type, hit.title)
+            if (flags.isTrailer) continue
+            val isTv = flags.isTv || flags.isMicroDrama ||
+                hit.type.contains("剧") || hit.type.contains("动漫") || hit.type.contains("动画") || hit.type.contains("综艺")
             val virtualId = cmsVirtualId(hit.title, hit.type)
             val hitGenres = listOf(hit.type).filter { it.isNotBlank() }
             cmsOnlyMeta[virtualId] = CmsOnlyMeta(
@@ -645,18 +700,7 @@ class DoubanCatalogApi @Inject constructor(
                 genres = meta.genres.map { TmdbGenreDto(name = it) },
             )
         }
-        val (abstractDto, initialRexxar) = coroutineScope {
-            val absJob = async { safeAbstract(id.toString()) }
-            val rexJob = async {
-                if (full || System.currentTimeMillis() < abstractCooldownUntil) rexxarDetail("movie", id) else (null to null)
-            }
-            absJob.await() to rexJob.await()
-        }
-        val rexxar = if (abstractDto?.subject == null && initialRexxar.first == null) {
-            rexxarDetail("movie", id)
-        } else {
-            initialRexxar
-        }
+        val (abstractDto, rexxar) = fetchDetailPair("movie", id, full)
         val s = abstractDto?.subject
         val rxSubject = rexxar.first
         val rawTitle = s?.title ?: rxSubject?.title.orEmpty()
@@ -738,18 +782,7 @@ class DoubanCatalogApi @Inject constructor(
                 number_of_seasons = if (epsCount > 0) 1 else 0,
             )
         }
-        val (abstractDto, initialRexxar) = coroutineScope {
-            val absJob = async { safeAbstract(id.toString()) }
-            val rexJob = async {
-                if (full || System.currentTimeMillis() < abstractCooldownUntil) rexxarDetail("tv", id) else (null to null)
-            }
-            absJob.await() to rexJob.await()
-        }
-        val rexxar = if (abstractDto?.subject == null && initialRexxar.first == null) {
-            rexxarDetail("tv", id)
-        } else {
-            initialRexxar
-        }
+        val (abstractDto, rexxar) = fetchDetailPair("tv", id, full)
         val s = abstractDto?.subject
         val rxSubject = rexxar.first
         val rawTitle = s?.title ?: rxSubject?.title.orEmpty()
@@ -859,18 +892,34 @@ class DoubanCatalogApi @Inject constructor(
             val ts = System.currentTimeMillis()
             feedCache[cacheKey]?.takeIf { ts - it.at < ABSTRACT_CACHE_MS }?.let { return@withLock it.items }
             feedCooldownUntil[cacheKey]?.takeIf { ts < it }?.let { return@withLock emptyList() }
-            val result = runCatching { loader() }
-            val items = result.getOrElse { e ->
-                warn("rexxar feed $cacheKey failed: ${e.message}")
-                feedCooldownUntil[cacheKey] = ts + RATE_LIMIT_COOLDOWN_MS
-                emptyList()
-            }
+            val items = runCatchingRexxarFeed(cacheKey, loader)
             if (items.isNotEmpty()) {
                 feedCooldownUntil.remove(cacheKey)
-                feedCache[cacheKey] = CachedFeed(ts, items)
+                feedCache[cacheKey] = CachedFeed(System.currentTimeMillis(), items)
             }
             items
         }
+    }
+
+    private suspend fun runCatchingRexxarFeed(
+        cacheKey: String,
+        loader: suspend () -> List<DoubanRexxarCollectionItemDto>,
+    ): List<DoubanRexxarCollectionItemDto> = rexxarSemaphore.withPermit {
+        for (attempt in 0..1) {
+            try {
+                return@withPermit loader()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (attempt == 0) {
+                    delay(350)
+                } else {
+                    warn("rexxar feed $cacheKey failed: ${e.message}")
+                    feedCooldownUntil[cacheKey] = System.currentTimeMillis() + RATE_LIMIT_COOLDOWN_MS
+                }
+            }
+        }
+        emptyList()
     }
 
     private fun interleave(
@@ -928,6 +977,25 @@ class DoubanCatalogApi @Inject constructor(
             return TmdbImages.poster(img)
         }
         return coverCache[id] ?: coverPrefs.getString(id.toString(), null)
+    }
+
+    private suspend fun fetchDetailPair(
+        mediaType: String,
+        id: Int,
+        full: Boolean,
+    ): Pair<DoubanAbstractDto?, Pair<DoubanRexxarSubjectDto?, DoubanRexxarStatsDto?>> = coroutineScope {
+        val absJob = async { safeAbstract(id.toString()) }
+        val rexJob = async {
+            if (full || System.currentTimeMillis() < abstractCooldownUntil) rexxarDetail(mediaType, id) else (null to null)
+        }
+        val abstractDto = absJob.await()
+        val initialRexxar = rexJob.await()
+        val rexxar = if (abstractDto?.subject == null && initialRexxar.first == null) {
+            rexxarDetail(mediaType, id)
+        } else {
+            initialRexxar
+        }
+        abstractDto to rexxar
     }
 
     private data class RexxarBundle(val at: Long, val subject: DoubanRexxarSubjectDto?, val stats: DoubanRexxarStatsDto?)
@@ -1305,7 +1373,7 @@ class DoubanCatalogApi @Inject constructor(
         return TmdbMovieDto(
             id = numericId,
             title = cleanTitle(title),
-            overview = description.ifBlank { cardSubtitle },
+            overview = bestOverview(),
             poster_path = cover.ifBlank { null },
             backdrop_path = cover.ifBlank { null },
             release_date = releaseYearString(),
@@ -1323,7 +1391,7 @@ class DoubanCatalogApi @Inject constructor(
         return TmdbTvDto(
             id = numericId,
             name = clean,
-            overview = description.ifBlank { cardSubtitle },
+            overview = bestOverview(),
             poster_path = cover.ifBlank { null },
             backdrop_path = cover.ifBlank { null },
             first_air_date = releaseYearString(),
@@ -1345,7 +1413,7 @@ class DoubanCatalogApi @Inject constructor(
             media_type = kind,
             title = if (kind == "movie") clean else null,
             name = if (kind == "tv") clean else null,
-            overview = description.ifBlank { cardSubtitle },
+            overview = bestOverview(),
             poster_path = cover.ifBlank { null },
             backdrop_path = cover.ifBlank { null },
             release_date = if (kind == "movie") yearStr else null,

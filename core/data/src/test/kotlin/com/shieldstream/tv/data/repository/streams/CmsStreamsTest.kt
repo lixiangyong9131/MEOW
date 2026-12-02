@@ -267,4 +267,72 @@ class CmsStreamsTest {
         assertEquals("8987", verified?.get("vod_id")?.jsonPrimitive?.content)
         assertNull(cms.verifyDetailMatch(listOf(wrongActorSameTitle, wrongYearDetail), listOf(wrongActorSameTitle, wrongYearDetail), hint))
     }
+
+    @Test
+    fun `pickPlayUrls falls back to single unnumbered label for episode 1 only`() {
+        val singleMovieStyle = buildJsonObject {
+            put("vod_play_from", "ikm3u8")
+            put("vod_play_url", "正片\$https://cdn.example/kungfu.m3u8")
+        }
+        assertEquals(
+            listOf("ikm3u8" to "https://cdn.example/kungfu.m3u8"),
+            cms.pickPlayUrls(singleMovieStyle, episodeNumber = 1),
+        )
+        assertTrue(cms.pickPlayUrls(singleMovieStyle, episodeNumber = 2).isEmpty())
+
+        val numberedShow = buildJsonObject {
+            put("vod_play_from", "ikm3u8")
+            put("vod_play_url", "第01集\$https://cdn.example/ep1.m3u8")
+        }
+        assertTrue(cms.pickPlayUrls(numberedShow, episodeNumber = 2).isEmpty())
+    }
+
+    @Test
+    fun `fetchDetailForTitle probes past page 3 when earlier pages only hold noise`() = runBlocking {
+        val server = ServerSocket(0)
+        val port = server.localPort
+        val worker = Thread {
+            runCatching {
+                while (!server.isClosed) {
+                    val sock = server.accept()
+                    val reader = sock.getInputStream().bufferedReader()
+                    val requestLine = reader.readLine().orEmpty()
+                    while (reader.readLine()?.isNotEmpty() == true) {
+                        // drain headers
+                    }
+                    val body = when {
+                        requestLine.contains("ac=detail") -> {
+                            """{"list":[{"vod_id":48902,"vod_name":"功夫","type_name":"动作片","vod_year":"2004","vod_actor":"周星驰","vod_play_from":"bfm3u8","vod_play_url":"正片${'$'}https://cdn.example/2004.m3u8"}]}"""
+                        }
+                        requestLine.contains("pg=5") -> {
+                            """{"list":[{"vod_id":48902,"vod_name":"功夫","type_name":"动作片","vod_year":"2004"}]}"""
+                        }
+                        else -> {
+                            val items = (1..15).joinToString(",") { i ->
+                                """{"vod_id":${9000 + i},"vod_name":"功夫足球第${i}部","type_name":"短剧","vod_year":"2026"}"""
+                            }
+                            """{"list":[$items]}"""
+                        }
+                    }
+                    val bytes = body.toByteArray()
+                    val header = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
+                    sock.getOutputStream().write(header.toByteArray() + bytes)
+                    sock.close()
+                }
+            }
+        }
+        worker.isDaemon = true
+        worker.start()
+        try {
+            val base = "http://127.0.0.1:$port/api.php/provide/vod"
+            val detail = cms.fetchDetailForTitle(
+                base,
+                "功夫",
+                CmsStreams.MatchHint(year = 2004, isTv = false, isAnime = false),
+            )
+            assertEquals("48902", detail?.get("vod_id")?.jsonPrimitive?.content)
+        } finally {
+            server.close()
+        }
+    }
 }

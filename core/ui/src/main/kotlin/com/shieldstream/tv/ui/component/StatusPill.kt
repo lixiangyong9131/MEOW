@@ -149,7 +149,11 @@ fun CacheStatusPill(
 }
 
 @Composable
-private fun AnimatedCachingCloudIcon(modifier: Modifier = Modifier) {
+internal fun AnimatedCachingCloudIcon(
+    modifier: Modifier = Modifier,
+    cloudColor: Color = Color.White.copy(alpha = 0.92f),
+    arrowColor: Color? = null,
+) {
     val transition = rememberInfiniteTransition(label = "cachingCloud")
     val phase by transition.animateFloat(
         initialValue = 0f,
@@ -191,12 +195,12 @@ private fun AnimatedCachingCloudIcon(modifier: Modifier = Modifier) {
             close()
         }
     }
-    val accent = AppColors.Accent
+    val accent = arrowColor ?: AppColors.Accent
     Canvas(modifier) {
         val sx = size.width / 24f
         val sy = size.height / 24f
         scale(sx, sy, pivot = androidx.compose.ui.geometry.Offset.Zero) {
-            drawPath(cloudPath, color = Color.White.copy(alpha = 0.92f))
+            drawPath(cloudPath, color = cloudColor)
             translate(top = arrowOffsetY) {
                 drawPath(arrowPath, color = accent.copy(alpha = arrowAlpha))
             }

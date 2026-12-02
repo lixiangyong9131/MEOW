@@ -57,6 +57,7 @@ data class DoubanSuggestDto(
     val img: String = "",
     val url: String = "",
     val id: String = "",
+    val type: String = "",
     val episode: String = "",
     val year: String = "",
     val genres: List<String> = emptyList(),
@@ -98,6 +99,7 @@ data class DoubanRexxarCollectionItemDto(
     val type: String = "",
     val year: String = "",
     val description: String = "",
+    val comment: JsonElement? = null,
     @SerialName("card_subtitle") val cardSubtitle: String = "",
     val pic: DoubanRexxarPicDto? = null,
     val cover: JsonElement? = null,
@@ -113,6 +115,16 @@ data class DoubanRexxarCollectionItemDto(
             is JsonPrimitive -> c.contentOrNull.orEmpty()
             else -> ""
         }
+    }
+
+    /** Chart feeds store synopses as a `comment` string; recommend feeds nest text under `comment.comment`. */
+    fun bestOverview(): String {
+        val commentText = when (val c = comment) {
+            is JsonObject -> c["comment"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            is JsonPrimitive -> if (c.isString) c.content else ""
+            else -> ""
+        }
+        return description.ifBlank { commentText }.ifBlank { cardSubtitle }
     }
 
     /** Douban Rexxar card_subtitle follows "YYYY / 地区 / 类型1 类型2 ... / 主创". */

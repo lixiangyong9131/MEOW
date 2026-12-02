@@ -482,6 +482,111 @@ class DoubanCatalogApiTest {
         assertEquals(listOf("Latest Fallback"), latest.map { it.title })
     }
 
+    @Test
+    fun `search preserves Douban movie type despite same-title CMS series and skips noise hits`() = runTest {
+        val api = mockk<DoubanApi>()
+        coEvery { api.suggest("功夫") } returns listOf(
+            com.shieldstream.tv.network.dto.DoubanSuggestDto(
+                id = "1291543",
+                title = "功夫",
+                type = "movie",
+                img = "https://img3.doubanio.com/kungfu2004.jpg",
+                episode = "",
+                year = "2004",
+            ),
+            com.shieldstream.tv.network.dto.DoubanSuggestDto(
+                id = "3732699",
+                title = "神话",
+                type = "movie",
+                img = "https://img3.doubanio.com/myth_tv.jpg",
+                episode = "50",
+                year = "2010",
+            ),
+        )
+        coEvery { api.rexxarSearch(any()) } returns com.shieldstream.tv.network.dto.DoubanRexxarSearchResponseDto()
+        val cms = mockk<CmsStreams> {
+            every { rememberCredits(any(), any(), any()) } returns Unit
+            coEvery { searchTitles("功夫") } returns listOf(
+                CmsStreams.Hit(title = "石家庄功夫VS南通", id = "1", type = "足球", remarks = "正赛"),
+                CmsStreams.Hit(title = "功夫", id = "17577", type = "欧美剧", remarks = "更新至13集"),
+                CmsStreams.Hit(title = "功夫", id = "8892", type = "喜剧片", remarks = "HD国语"),
+                CmsStreams.Hit(title = "神话", id = "200", type = "动作片", remarks = "HD"),
+                CmsStreams.Hit(title = "神话", id = "201", type = "国产剧", remarks = "全50集", year = 2010),
+            )
+        }
+        val prefsEditor = mockk<SharedPreferences.Editor>(relaxed = true) {
+            every { putString(any(), any()) } returns this
+        }
+        val prefs = mockk<SharedPreferences>(relaxed = true) {
+            every { getString(any(), any()) } returns null
+            every { edit() } returns prefsEditor
+        }
+        val context = mockk<Context> {
+            every { getSharedPreferences(any(), any()) } returns prefs
+        }
+        val catalogApi = DoubanCatalogApi(api, cms, context)
+
+        val results = catalogApi.search("douban", "功夫").results
+
+        val kungFu = results.first { it.id == 1291543 }
+        assertEquals("movie", kungFu.media_type)
+        assertEquals("2004", kungFu.release_date)
+        assertTrue("喜剧片" in kungFu.genres)
+        assertTrue("欧美剧" !in kungFu.genres)
+
+        val mythTv = results.first { it.id == 3732699 }
+        assertEquals("tv", mythTv.media_type)
+        assertTrue("国产剧" in mythTv.genres)
+        assertTrue("动作片" !in mythTv.genres)
+
+        assertTrue(results.none { it.title == "石家庄功夫VS南通" || it.name == "石家庄功夫VS南通" })
+    }
+
+    @Test
+    fun `variety query routes to tv_variety_show collection, maps comment to overview, and retries transient failures`() = runTest {
+        val api = mockk<DoubanApi>()
+        var attempts = 0
+        coEvery {
+            api.rexxarCollection(match { it.contains("tv_variety_show") })
+        } answers {
+            attempts++
+            if (attempts == 1) throw java.io.IOException("transient timeout")
+            DoubanRexxarCollectionResponseDto(
+                subjectCollectionItems = listOf(
+                    DoubanRexxarCollectionItemDto(
+                        id = "37100984",
+                        title = "后会友期",
+                        type = "tv",
+                        year = "2026",
+                        comment = kotlinx.serialization.json.JsonPrimitive("几个好友的户外旅行真人秀"),
+                        pic = DoubanRexxarPicDto(large = "https://img3.doubanio.com/variety.jpg"),
+                    ),
+                ),
+            )
+        }
+        val catalogApi = newCatalogApi(api)
+        val variety = catalogApi.discoverTvQuery(
+            "douban",
+            mapOf("douban_collection" to "tv_variety_show", "douban_tags" to "综艺", "page" to "1"),
+        ).results
+        assertEquals(2, attempts)
+        assertEquals(listOf("后会友期"), variety.map { it.name })
+        assertEquals(listOf("几个好友的户外旅行真人秀"), variety.map { it.overview })
+    }
+
+    @Test
+    fun `rexxar item deserializes both string comment and nested object comment`() {
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        val chartItem = json.decodeFromString<DoubanRexxarCollectionItemDto>(
+            """{"id":"1","title":"综艺A","comment":"榜单字符串简介"}""",
+        )
+        val recommendItem = json.decodeFromString<DoubanRexxarCollectionItemDto>(
+            """{"id":"2","title":"国漫B","comment":{"comment":"推荐对象短评","id":"99"}}""",
+        )
+        assertEquals("榜单字符串简介", chartItem.bestOverview())
+        assertEquals("推荐对象短评", recommendItem.bestOverview())
+    }
+
     private fun newCatalogApi(api: DoubanApi): DoubanCatalogApi {
         val cms = mockk<CmsStreams>()
         every { cms.rememberCredits(any(), any(), any()) } returns Unit

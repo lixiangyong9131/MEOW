@@ -94,6 +94,7 @@ class CatalogRepositoryImpl @Inject constructor(
         baseKey: String,
         readDisk: (HomeDiskCache, String) -> HomeDiskCache.Entry<T>?,
         writeDisk: (HomeDiskCache, String, T) -> Unit,
+        shouldPersist: (T) -> Boolean = { true },
         load: suspend () -> T,
     ): T {
         // Los títulos y sinopsis dependen del idioma de la app.
@@ -103,14 +104,14 @@ class CatalogRepositoryImpl @Inject constructor(
             val hit = homeCache[cacheKey]
             if (hit != null && now - hit.at < HOME_CACHE_MS) return@withLock hit.value as T
             if (hit != null && now - hit.at < HOME_STALE_MS && !mustReload(hit.at, now)) {
-                refreshInBackground(cacheKey, writeDisk, load)
+                refreshInBackground(cacheKey, writeDisk, shouldPersist, load)
                 return@withLock hit.value as T
             }
             val disk = diskCache?.takeIf { hit == null }?.let { cache -> withContext(Dispatchers.IO) { readDisk(cache, cacheKey) } }
                 ?.takeIf { it.value.isNotEmpty() }
             if (disk != null && now - disk.savedAt < HOME_STALE_MS && !mustReload(disk.savedAt, now)) {
                 homeCache[cacheKey] = Cached(disk.savedAt, disk.value)
-                if (now - disk.savedAt >= HOME_CACHE_MS) refreshInBackground(cacheKey, writeDisk, load)
+                if (now - disk.savedAt >= HOME_CACHE_MS) refreshInBackground(cacheKey, writeDisk, shouldPersist, load)
                 return@withLock disk.value
             }
             val fresh = try {
@@ -122,7 +123,7 @@ class CatalogRepositoryImpl @Inject constructor(
                 if (fallback != null && fallback.isNotEmpty()) return@withLock fallback
                 throw e
             }
-            if (fresh.isNotEmpty()) {
+            if (fresh.isNotEmpty() && (diskCache == null || shouldPersist(fresh))) {
                 homeCache[cacheKey] = Cached(System.currentTimeMillis(), fresh)
                 diskCache?.let { cache -> withContext(Dispatchers.IO) { writeDisk(cache, cacheKey, fresh) } }
             }
@@ -133,13 +134,14 @@ class CatalogRepositoryImpl @Inject constructor(
     private fun <T : List<*>> refreshInBackground(
         cacheKey: String,
         writeDisk: (HomeDiskCache, String, T) -> Unit,
+        shouldPersist: (T) -> Boolean,
         load: suspend () -> T,
     ) {
         if (!refreshing.add(cacheKey)) return
         refreshScope.launch {
             try {
                 val fresh = load()
-                if (fresh.isNotEmpty()) {
+                if (fresh.isNotEmpty() && (diskCache == null || shouldPersist(fresh))) {
                     homeCache[cacheKey] = Cached(System.currentTimeMillis(), fresh)
                     diskCache?.let { writeDisk(it, cacheKey, fresh) }
                 }
@@ -167,8 +169,12 @@ class CatalogRepositoryImpl @Inject constructor(
     }
 
     private suspend fun cachedRows(baseKey: String, filter: HomeFilter? = null, load: suspend () -> List<CatalogRow>): List<CatalogRow> =
-        cachedHome(baseKey, { c, k -> c.readRows(k) }, { c, k, v -> c.writeRows(k, v) }, load)
+        cachedHome(baseKey, { c, k -> c.readRows(k) }, { c, k, v -> c.writeRows(k, v) }, ::hasMetadataOverview, load)
             .also { rememberRowItems(it, filter) }
+
+    /** Avoid persisting degraded fallback-only rows (`j/search_subjects` returns blank overviews). */
+    private fun hasMetadataOverview(rows: List<CatalogRow>): Boolean =
+        rows.any { row -> row.items.any { it.overview.isNotBlank() } }
 
     override fun isAnime(id: String): Boolean = animeIds?.contains(id) == true
 
@@ -256,7 +262,13 @@ class CatalogRepositoryImpl @Inject constructor(
     }
 
     private suspend fun cachedFeatured(baseKey: String, load: suspend () -> List<FeaturedItem>): List<FeaturedItem> =
-        cachedHome(baseKey, { c, k -> c.readFeatured(k) }, { c, k, v -> c.writeFeatured(k, v) }, load)
+        cachedHome(
+            baseKey = baseKey,
+            readDisk = { c, k -> c.readFeatured(k) },
+            writeDisk = { c, k, v -> c.writeFeatured(k, v) },
+            shouldPersist = { list -> list.any { it.item.overview.isNotBlank() } },
+            load = load,
+        )
             .also { list -> list.forEach { itemCache.putIfAbsent("${it.item.type.name}_${it.item.id}", it.item) } }
 
     override suspend fun getFeatured(filter: HomeFilter): List<FeaturedItem> =
@@ -284,7 +296,7 @@ class CatalogRepositoryImpl @Inject constructor(
         // Modified build: always one page per row for a fast first load (extra pages are fetched on scroll).
         val pages = 1
         return if (kids) cachedRows("home_kids_v3_${filter.name}_p$pages", filter) { loadHome(kidsRowsFor(filter, pages), pages) }
-        else cachedRows("home_v3_${filter.name}_p$pages", filter) { loadHome(rowsFor(filter), pages) }
+        else cachedRows("home_v6_${filter.name}_p$pages", filter) { loadHome(rowsFor(filter), pages) }
     }
 
     private suspend fun loadHome(specs: List<RowSpec>, pages: Int): List<CatalogRow> = coroutineScope {
@@ -331,6 +343,7 @@ class CatalogRepositoryImpl @Inject constructor(
         HomeFilter.TV -> listOf(
             RowSpec("t_top10", texts.get(StringsR.string.data_top_10_tv_shows_week), RowStyle.TOP10) { page -> tmdb.trendingTv(key, page = page).results.map { it.toCatalogItem() } },
             RowSpec("t_domestic", texts.get(StringsR.string.data_tv_domestic)) { page -> tmdb.discoverTvQuery(key, mapOf("with_origin_country" to "CN", "page" to page.toString())).results.map { it.toCatalogItem() } },
+            RowSpec("t_variety", texts.get(StringsR.string.data_tv_variety)) { page -> tmdb.discoverTvQuery(key, mapOf("douban_collection" to "tv_variety_show", "douban_tags" to "综艺", "page" to page.toString())).results.map { it.toCatalogItem() } },
             RowSpec("t_american", texts.get(StringsR.string.data_tv_american)) { page -> tmdb.discoverTvQuery(key, mapOf("with_origin_country" to "US", "page" to page.toString())).results.map { it.toCatalogItem() } },
             RowSpec("t_korean", texts.get(StringsR.string.data_tv_korean)) { page -> tmdb.discoverTvQuery(key, mapOf("with_origin_country" to "KR", "page" to page.toString())).results.map { it.toCatalogItem() } },
             RowSpec("t_japanese", texts.get(StringsR.string.data_tv_japanese)) { page -> tmdb.discoverTvQuery(key, mapOf("with_origin_country" to "JP", "page" to page.toString())).results.map { it.toCatalogItem() } },

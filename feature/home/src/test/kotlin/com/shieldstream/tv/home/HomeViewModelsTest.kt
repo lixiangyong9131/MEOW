@@ -857,6 +857,50 @@ class HomeViewModelsTest {
         assertEquals(listOf("mov-1"), updatedRow.items.map { it.id })
     }
 
+    @Test
+    fun `unified feed promotes Top 10 movies and TV into HOME for new users without duplicating below`() = runTest {
+        val movieTop = item("mv-top", MediaType.MOVIE, "Top Movie")
+        val tvTop = item("tv-top", MediaType.TV, "Top TV")
+        val tvDrama = item("tv-cn", MediaType.TV, "CN Drama")
+        val movieNow = item("mv-now", MediaType.MOVIE, "Now Playing")
+        val animeTop = item("an-top", MediaType.TV, "Top Anime")
+        val catalog = mockk<CatalogRepository> {
+            coEvery { getHome(HomeFilter.TV, any()) } returns listOf(
+                CatalogRow("t_top10", "Top 10 TV", listOf(tvTop), style = RowStyle.TOP10),
+                CatalogRow("t_domestic", "Domestic TV", listOf(tvDrama)),
+            )
+            coEvery { getHome(HomeFilter.MOVIES, any()) } returns listOf(
+                CatalogRow("m_top10", "Top 10 Movies", listOf(movieTop), style = RowStyle.TOP10),
+                CatalogRow("m_now", "Now Playing", listOf(movieNow)),
+            )
+            coEvery { getHome(HomeFilter.ANIME, any()) } returns listOf(
+                CatalogRow("a_top10", "Top 10 Anime", listOf(animeTop), style = RowStyle.TOP10),
+            )
+            coEvery { getFeatured(any()) } returns emptyList()
+            every { isAnime(any()) } returns false
+        }
+        val vm = homeViewModel(
+            catalog = catalog,
+            trakt = mockk(relaxed = true),
+            active = profileFlow(traktUser = null),
+        )
+
+        vm.loadUnified()
+        advanceUntilIdle()
+
+        val state = vm.unifiedState.value as UnifiedHomeUiState.Content
+        assertEquals(
+            listOf(
+                com.shieldstream.tv.ui.component.RailDestination.HOME to "m_top10",
+                com.shieldstream.tv.ui.component.RailDestination.HOME to "t_top10",
+                com.shieldstream.tv.ui.component.RailDestination.TV to "t_domestic",
+                com.shieldstream.tv.ui.component.RailDestination.MOVIES to "m_now",
+                com.shieldstream.tv.ui.component.RailDestination.ANIME to "a_top10",
+            ),
+            state.sections.map { it.section to it.row.id },
+        )
+    }
+
     private fun MyListViewModel.content() = uiState.value as MyListUiState.Content
 
     private fun HomeViewModel.rowIds() = (uiState.value as HomeUiState.Content).rows.map { it.id }

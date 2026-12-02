@@ -14,8 +14,12 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.ScrollableDefaults
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -70,7 +74,11 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,16 +96,22 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -131,7 +145,6 @@ import com.shieldstream.tv.ui.component.shouldLoop
 import com.shieldstream.tv.ui.component.tvClickable
 import com.shieldstream.tv.ui.theme.LocalAdaptiveLayout
 import com.shieldstream.tv.ui.theme.LocalLightweightUi
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -626,7 +639,7 @@ internal fun RowsBrowser(
             )
             val heroBoxHeight = when {
                 adaptive.isCompactHeight -> 112.dp + statusTop
-                adaptive.useBottomNav -> 140.dp + statusTop
+                adaptive.useBottomNav -> 156.dp + statusTop
                 adaptive.isTablet -> 178.dp + statusTop
                 else -> 194.dp
             }
@@ -736,6 +749,7 @@ internal fun RowsBrowser(
                                 row = row,
                                 storageKey = storageKey,
                                 initialSlot = initialSlot,
+                                verticalListState = listState,
                                 onRegisterHandle = { handle ->
                                     if (handle != null) {
                                         rowHandles[storageKey] = handle
@@ -1113,6 +1127,7 @@ private fun CatalogRowView(
     storageKey: String,
     initialSlot: Int,
     onRegisterHandle: (RowFocusHandle?) -> Unit,
+    verticalListState: LazyListState? = null,
     sectionLabel: String? = null,
     startPadding: Dp = ContentStart,
     loops: Boolean = false,
@@ -1171,6 +1186,7 @@ private fun CatalogRowView(
                 )
             }
         }
+        val showMoreArrow = LocalAdaptiveLayout.current.isPhone && onViewMore != null && row.items.isNotEmpty()
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
@@ -1179,7 +1195,18 @@ private fun CatalogRowView(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .then(
+                        if (showMoreArrow) {
+                            Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .tvClickable(onClick = onViewMore!!)
+                                .padding(vertical = 2.dp)
+                        } else {
+                            Modifier
+                        },
+                    ),
             ) {
                 Text(
                     text = row.title,
@@ -1187,8 +1214,17 @@ private fun CatalogRowView(
                     color = Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.alignByBaseline(),
+                    modifier = Modifier.weight(1f, fill = false),
                 )
+                if (showMoreArrow) {
+                    Spacer(Modifier.width(2.dp))
+                    Icon(
+                        imageVector = LineIcons.ChevronRight,
+                        contentDescription = localizedStringResource(StringsR.string.home_view_more),
+                        tint = Color.White.copy(alpha = 0.72f),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
                 if (row.style == RowStyle.CONTINUE || row.style == RowStyle.UP_NEXT || row.style == RowStyle.MY_LIST || row.style == RowStyle.CACHED) {
                     Spacer(Modifier.width(10.dp))
                     val hintRes = if (LocalAdaptiveLayout.current.isTv) {
@@ -1202,22 +1238,8 @@ private fun CatalogRowView(
                         color = Color.White.copy(alpha = 0.45f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.alignByBaseline(),
                     )
                 }
-            }
-            if (LocalAdaptiveLayout.current.isPhone && onViewMore != null && row.items.isNotEmpty()) {
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "${localizedStringResource(StringsR.string.home_view_more)} ›",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = Color.White.copy(alpha = 0.78f),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(Color.White.copy(alpha = 0.10f))
-                        .tvClickable(onClick = onViewMore)
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                )
             }
         }
         val expandable = onLoadMore != null && row.style == RowStyle.POSTER
@@ -1485,10 +1507,17 @@ private fun CatalogRowView(
                             .focusTarget(),
                     )
                     val isPhone = LocalAdaptiveLayout.current.isPhone
+                    val useBiasTouchScroll = isPhone && isTouchMode
                     LazyRow(
                         state = rowState,
+                        userScrollEnabled = !useBiasTouchScroll,
                         contentPadding = PaddingValues(horizontal = startPadding, vertical = 14.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.touchHorizontalRowScroll(
+                            rowState = rowState,
+                            verticalListState = verticalListState,
+                            enabled = useBiasTouchScroll,
+                        ),
                     ) {
                     if (loops) {
                         loopingItems(row.items) { virtual, index, item ->
@@ -1918,6 +1947,127 @@ private fun neighbourKey(rows: List<CatalogRow>, row: CatalogRow, virtual: Int, 
     }
     val index = minOf(virtual % row.items.size, newSize - 1)
     return keyOf(row, if (loops && shouldLoop(newSize)) firstVirtualIndex(newSize) + index else index)
+}
+
+/**
+ * Mobile touch helper for horizontal [LazyRow]s inside a vertical [LazyColumn]:
+ * - Stops an active horizontal fling synchronously on touch-down so an immediate vertical swipe
+ *   is never blocked waiting for the row to settle.
+ * - Requires a clear horizontal gesture bias (`dx > dy * 1.25`) before locking horizontal drag,
+ *   yielding diagonal/vertical thumb swipes cleanly to the parent [LazyColumn].
+ */
+@Composable
+private fun Modifier.touchHorizontalRowScroll(
+    rowState: LazyListState,
+    verticalListState: LazyListState?,
+    enabled: Boolean,
+): Modifier {
+    if (!enabled) return this
+    val scope = rememberCoroutineScope()
+    val flingBehavior = ScrollableDefaults.flingBehavior()
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    return pointerInput(rowState, verticalListState, flingBehavior, isRtl) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            if (down.type != PointerType.Touch) return@awaitEachGesture
+            val wasRowFlinging = rowState.isScrollInProgress
+            if (wasRowFlinging) {
+                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    rowState.scroll(MutatePriority.UserInput) {}
+                }
+            }
+            val downPos = down.position
+            val touchSlop = viewConfiguration.touchSlop
+            var activePointerId = down.id
+            var decidedHorizontal = false
+            var lastPos = downPos
+            val velocityTracker = VelocityTracker()
+            velocityTracker.addPosition(down.uptimeMillis, down.position)
+
+            while (true) {
+                val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                val change = event.changes.firstOrNull { it.id == activePointerId }
+                    ?: event.changes.firstOrNull { it.pressed }
+                if (change == null || !change.pressed) {
+                    if (wasRowFlinging && change != null) {
+                        change.consume()
+                    }
+                    break
+                }
+                activePointerId = change.id
+                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                if (verticalListState?.isScrollInProgress == true) {
+                    break
+                }
+                val totalDx = change.position.x - downPos.x
+                val totalDy = change.position.y - downPos.y
+                val absDx = abs(totalDx)
+                val absDy = abs(totalDy)
+                if (absDy > touchSlop && absDy >= absDx * 0.85f) {
+                    break
+                }
+                if (absDx > touchSlop && absDx > absDy * 1.25f) {
+                    decidedHorizontal = true
+                    change.consume()
+                    lastPos = change.position
+                    break
+                }
+            }
+
+            if (!decidedHorizontal) return@awaitEachGesture
+
+            val deltas = Channel<Float>(Channel.UNLIMITED)
+            val releaseVelocity = CompletableDeferred<Float>()
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                rowState.scroll(MutatePriority.UserInput) {
+                    for (delta in deltas) {
+                        scrollBy(if (isRtl) delta else -delta)
+                    }
+                    val vx = releaseVelocity.await()
+                    if (abs(vx) > 0f) {
+                        with(flingBehavior) {
+                            performFling(if (isRtl) vx else -vx)
+                        }
+                    }
+                }
+            }
+            try {
+                deltas.trySend(lastPos.x - downPos.x)
+                while (true) {
+                    val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == activePointerId }
+                    if (change == null) {
+                        val fallback = event.changes.firstOrNull { it.pressed } ?: break
+                        activePointerId = fallback.id
+                        lastPos = fallback.position
+                        continue
+                    }
+                    if (!change.pressed) {
+                        val next = event.changes.firstOrNull { it.pressed }
+                        change.consume()
+                        if (next != null) {
+                            activePointerId = next.id
+                            lastPos = next.position
+                            continue
+                        }
+                        break
+                    }
+                    velocityTracker.addPosition(change.uptimeMillis, change.position)
+                    val dx = change.position.x - lastPos.x
+                    lastPos = change.position
+                    change.consume()
+                    if (dx != 0f) deltas.trySend(dx)
+                }
+                val maxVel = viewConfiguration.maximumFlingVelocity
+                val vx = velocityTracker.calculateVelocity(Velocity(maxVel, maxVel)).x
+                deltas.close()
+                releaseVelocity.complete(vx)
+            } finally {
+                deltas.close()
+                releaseVelocity.complete(0f)
+            }
+        }
+    }
 }
 
 @Composable

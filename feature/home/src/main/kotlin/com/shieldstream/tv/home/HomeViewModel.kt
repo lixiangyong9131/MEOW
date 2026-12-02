@@ -323,13 +323,31 @@ class HomeViewModel @Inject constructor(
                 add(SectionedRow(RailDestination.HOME, null, uniqueRow(row.withItemLimit(maxItems))))
             }
             if (catalog != null) {
-                fun appendSection(section: RailDestination, filter: HomeFilter) {
-                    catalog[filter].orEmpty().forEach { baseRow ->
-                        val more = extras[filter to baseRow.id]
-                        val limited = baseRow.withItemLimit(maxItems)
-                        val merged = if (more.isNullOrEmpty()) limited else limited.copy(items = (limited.items + more).distinctBy { it.key })
-                        add(SectionedRow(section, filter, uniqueRow(merged)))
+                fun isPromotedTop10(filter: HomeFilter, row: CatalogRow): Boolean =
+                    row.style == RowStyle.TOP10 && (filter == HomeFilter.MOVIES || filter == HomeFilter.TV)
+
+                // Give new users (with empty Continue/Cached/MyList) real curated content under HOME:
+                // Weekly Top 10 Movies + Weekly Top 10 TV, without duplicating them in MOVIES/TV below.
+                catalog[HomeFilter.MOVIES].orEmpty()
+                    .filter { isPromotedTop10(HomeFilter.MOVIES, it) }
+                    .forEach { topMovieRow ->
+                        add(SectionedRow(RailDestination.HOME, HomeFilter.MOVIES, uniqueRow(topMovieRow.withItemLimit(maxItems))))
                     }
+                catalog[HomeFilter.TV].orEmpty()
+                    .filter { isPromotedTop10(HomeFilter.TV, it) }
+                    .forEach { topTvRow ->
+                        add(SectionedRow(RailDestination.HOME, HomeFilter.TV, uniqueRow(topTvRow.withItemLimit(maxItems))))
+                    }
+
+                fun appendSection(section: RailDestination, filter: HomeFilter) {
+                    catalog[filter].orEmpty()
+                        .filterNot { isPromotedTop10(filter, it) }
+                        .forEach { baseRow ->
+                            val more = extras[filter to baseRow.id]
+                            val limited = baseRow.withItemLimit(maxItems)
+                            val merged = if (more.isNullOrEmpty()) limited else limited.copy(items = (limited.items + more).distinctBy { it.key })
+                            add(SectionedRow(section, filter, uniqueRow(merged)))
+                        }
                 }
                 appendSection(RailDestination.TV, HomeFilter.TV)
                 appendSection(RailDestination.MOVIES, HomeFilter.MOVIES)
@@ -853,16 +871,12 @@ class HomeViewModel @Inject constructor(
 
             val collected = linkedMapOf<HomeFilter, List<CatalogRow>>()
             val tvResult = tvJob.await()
-            val tvRows = tvResult.getOrNull().orEmpty()
-            if (tvRows.isNotEmpty()) {
-                collected[HomeFilter.TV] = tvRows
-                _unifiedCatalog.value = collected.toMap()
-            }
-
             val moviesResult = moviesJob.await()
+            val tvRows = tvResult.getOrNull().orEmpty()
             val moviesRows = moviesResult.getOrNull().orEmpty()
-            if (moviesRows.isNotEmpty()) {
-                collected[HomeFilter.MOVIES] = moviesRows
+            if (tvRows.isNotEmpty()) collected[HomeFilter.TV] = tvRows
+            if (moviesRows.isNotEmpty()) collected[HomeFilter.MOVIES] = moviesRows
+            if (collected.isNotEmpty()) {
                 _unifiedCatalog.value = collected.toMap()
             }
 

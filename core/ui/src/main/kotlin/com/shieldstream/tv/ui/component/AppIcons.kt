@@ -181,6 +181,7 @@ object LineIcons {
     )
     val Close = line("line_close", "M6,6L18,18M18,6L6,18")
     val ArrowBack = line("line_arrow_back", "M19,12H5M12,5L5,12L12,19")
+    val ChevronRight = line("line_chevron_right", "M9,6L15,12L9,18")
     val Sun = line("line_sun", "M12,7A5,5 0,1 1,7,12A5,5 0,0 1,12,7ZM12,2V4M12,20V22M4.93,4.93L6.34,6.34M17.66,17.66L19.07,19.07M2,12H4M20,12H22M4.93,19.07L6.34,17.66M17.66,6.34L19.07,4.93")
     val Volume = line("line_volume", "M11,5L6,9H2V15H6L11,19V5ZM15.54,8.46C17.4,10.3 17.4,13.7 15.54,15.54M18.36,5.64C21.8,9.1 21.8,14.9 18.36,18.36")
     val Delete = line("line_delete", "M4,7H20M9,7V4H15V7M6,7L7,21H17L18,7M10,11V17M14,11V17")
