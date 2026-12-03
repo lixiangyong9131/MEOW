@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -52,6 +53,7 @@ import com.shieldstream.tv.ui.component.AppIcons
 import com.shieldstream.tv.ui.component.LineIcons
 import com.shieldstream.tv.ui.component.SourceMediaBadges
 import com.shieldstream.tv.ui.component.tvClickable
+import com.shieldstream.tv.ui.theme.LocalAdaptiveLayout
 import java.util.Locale
 
 // Ficha → lista de fuentes: estado de los buscadores, filtros y cada fuente.
@@ -118,7 +120,10 @@ internal fun SourcesPanel(
     onToggleSpanishOnly: () -> Unit,
     onMarkBroken: (StreamSource) -> Unit,
     autoPick: StreamSource? = null,
+    onDismiss: () -> Unit = {},
+    sheetModifier: Modifier = Modifier,
 ) {
+    val adaptive = LocalAdaptiveLayout.current
     val firstRequester = remember { FocusRequester() }
     val sourceRequester = remember { FocusRequester() }
     val allSources = (state.sources as? SourcesState.Ready)?.sources.orEmpty().filter { !it.isMarkedBroken(state.brokenSources) }
@@ -130,9 +135,11 @@ internal fun SourcesPanel(
             wasBrokenMenuOpen = true
         } else if (wasBrokenMenuOpen) {
             wasBrokenMenuOpen = false
-            withFrameNanos { }
-            val restored = lastSourceId != null && runCatching { sourceRequester.requestFocus() }.getOrDefault(false)
-            if (!restored) runCatching { firstRequester.requestFocus() }
+            if (adaptive.isTv) {
+                withFrameNanos { }
+                val restored = lastSourceId != null && runCatching { sourceRequester.requestFocus() }.getOrDefault(false)
+                if (!restored) runCatching { firstRequester.requestFocus() }
+            }
         }
     }
     var showAll by remember { mutableStateOf(false) }
@@ -166,112 +173,122 @@ internal fun SourcesPanel(
         if (!autoOpened) groups.firstOrNull { it.second.isNotEmpty() }?.let { open = setOf(it.first); autoOpened = true }
     }
     LaunchedEffect(sources.isNotEmpty()) {
-        if (sources.isNotEmpty()) {
+        if (adaptive.isTv && sources.isNotEmpty()) {
             withFrameNanos { }
             runCatching { firstRequester.requestFocus() }
         }
     }
 
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.65f))) {
-        Row(
-            Modifier
-                .align(Alignment.CenterEnd)
-                .fillMaxHeight()
-                .width(520.dp)
-                .background(Color(0xFA101012)),
-        ) {
-            Box(Modifier.width(1.dp).fillMaxHeight().background(Color.White.copy(alpha = 0.10f)))
-            Column(
-                Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .padding(top = 32.dp, start = 24.dp, end = 24.dp),
-            ) {
-            // Modified build: no Spanish-only chip in the header (user does not want it).
+    val panelTitle = localizedStringResource(StringsR.string.details_choose_a_source)
+    val panelSubtitle = state.selectedEpisode?.takeIf { state.isSeries }?.let { "${it.localizedCode()} · ${it.title}" }
+    val panelBody: @Composable () -> Unit = {
+        if (state.sources is SourcesState.Ready) {
+            if (!adaptive.isPhone) Spacer(Modifier.height(8.dp))
             Text(
-                text = localizedStringResource(StringsR.string.details_choose_a_source),
-                color = Color.White,
-                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                text = localizedStringResource(StringsR.string.details_hold_ok_to_mark_source_broken),
+                color = Grey.copy(alpha = 0.7f),
+                style = MaterialTheme.typography.bodySmall,
             )
-            state.selectedEpisode?.takeIf { state.isSeries }?.let {
-                Text("${it.localizedCode()} · ${it.title}", color = Grey, style = MaterialTheme.typography.bodyMedium)
-            }
-            if (state.sources is SourcesState.Ready) {
-                Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = localizedStringResource(StringsR.string.details_hold_ok_to_mark_source_broken),
-                    color = Grey.copy(alpha = 0.7f),
-                    style = MaterialTheme.typography.bodySmall,
+                    text = localizedStringResource(
+                        StringsR.string.details_sources_filtered_count,
+                        sources.count { !spanishOnly || it.advertisesSpanishAudio },
+                        allSources.size,
+                    ),
+                    color = Grey,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
                 )
-                Spacer(Modifier.height(6.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = localizedStringResource(
-                            StringsR.string.details_sources_filtered_count,
-                            sources.count { !spanishOnly || it.advertisesSpanishAudio },
-                            allSources.size,
-                        ),
-                        color = Grey,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (!state.sourceExclusions.isEmpty) {
-                        ShowAllChip(showAll = showAll, onClick = { showAll = !showAll })
-                    }
+                if (!state.sourceExclusions.isEmpty) {
+                    ShowAllChip(showAll = showAll, onClick = { showAll = !showAll })
                 }
             }
-            Spacer(Modifier.height(16.dp))
-            when (val s = state.sources) {
-                SourcesState.Idle -> Text(localizedStringResource(StringsR.string.details_pick_an_episode_first), color = Grey)
-                SourcesState.Loading -> Text(localizedStringResource(StringsR.string.details_finding_sources), color = Grey)
-                is SourcesState.Error -> Text(s.message, color = Grey)
-                is SourcesState.Ready -> if (groups.all { it.second.isEmpty() } && s.pending.isEmpty()) {
-                    Text(
-                        when {
-                            spanishOnly -> localizedStringResource(StringsR.string.details_no_spanish_sources_available_for_this_profile)
-                            !showAll && allSources.isNotEmpty() && sources.isEmpty() ->
-                                localizedStringResource(StringsR.string.details_no_sources_match_exclusions)
-                            else -> localizedStringResource(StringsR.string.details_no_sources)
-                        },
-                        color = Grey,
-                    )
-                } else {
-                    LazyColumn(
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        contentPadding = PaddingValues(bottom = 32.dp),
-                    ) {
-                        val pick = autoPick?.takeIf { p -> sources.any { it.id == p.id } }
-                        if (pick != null) {
-                            item(key = "auto") {
-                                Column {
-                                    Text(
-                                        localizedStringResource(StringsR.string.details_plays_on_play),
-                                        color = AppColors.Accent,
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                        modifier = Modifier.padding(start = 4.dp, bottom = 4.dp),
-                                    )
-                                    SourceRow(
-                                        source = pick,
-                                        blocked = isBlocked(pick),
-                                        onClick = { onPick(pick) },
-                                        onLongClick = {
-                                            lastSourceId = pick.id
-                                            brokenCandidate = pick
-                                        },
-                                        modifier = Modifier
-                                            .focusRequester(firstRequester)
-                                            .then(if (pick.id == lastSourceId) Modifier.focusRequester(sourceRequester) else Modifier),
-                                    )
-                                    Spacer(Modifier.height(10.dp))
-                                }
+        }
+        Spacer(Modifier.height(if (adaptive.isPhone) 10.dp else 16.dp))
+        when (val s = state.sources) {
+            SourcesState.Idle -> Text(localizedStringResource(StringsR.string.details_pick_an_episode_first), color = Grey)
+            SourcesState.Loading -> Text(localizedStringResource(StringsR.string.details_finding_sources), color = Grey)
+            is SourcesState.Error -> Text(s.message, color = Grey)
+            is SourcesState.Ready -> if (groups.all { it.second.isEmpty() } && s.pending.isEmpty()) {
+                Text(
+                    when {
+                        spanishOnly -> localizedStringResource(StringsR.string.details_no_spanish_sources_available_for_this_profile)
+                        !showAll && allSources.isNotEmpty() && sources.isEmpty() ->
+                            localizedStringResource(StringsR.string.details_no_sources_match_exclusions)
+                        else -> localizedStringResource(StringsR.string.details_no_sources)
+                    },
+                    color = Grey,
+                )
+            } else {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    contentPadding = PaddingValues(bottom = if (adaptive.isPhone) 8.dp else 32.dp),
+                    modifier = if (adaptive.isPhone) {
+                        Modifier.fillMaxWidth().heightIn(max = (adaptive.screenHeightDp * 0.56f).dp)
+                    } else {
+                        Modifier
+                    },
+                ) {
+                    val pick = autoPick?.takeIf { p -> sources.any { it.id == p.id } }
+                    if (pick != null) {
+                        item(key = "auto") {
+                            Column {
+                                Text(
+                                    localizedStringResource(StringsR.string.details_plays_on_play),
+                                    color = AppColors.Accent,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    modifier = Modifier.padding(start = 4.dp, bottom = 4.dp),
+                                )
+                                SourceRow(
+                                    source = pick,
+                                    blocked = isBlocked(pick),
+                                    onClick = { onPick(pick) },
+                                    onLongClick = {
+                                        lastSourceId = pick.id
+                                        brokenCandidate = pick
+                                    },
+                                    modifier = Modifier
+                                        .focusRequester(firstRequester)
+                                        .then(if (pick.id == lastSourceId) Modifier.focusRequester(sourceRequester) else Modifier),
+                                )
+                                Spacer(Modifier.height(10.dp))
                             }
                         }
-                        groups.forEachIndexed { index, (name, list) ->
-                            if (name.isEmpty()) {
-                                // CMS: flat rows, no header / no expand-collapse.
+                    }
+                    groups.forEachIndexed { index, (name, list) ->
+                        if (name.isEmpty()) {
+                            // CMS: flat rows, no header / no expand-collapse.
+                            items(list, key = { it.id }) { source ->
+                                var rowMod: Modifier = if (index == 0 && pick == null) Modifier.focusRequester(firstRequester) else Modifier
+                                if (source.id == lastSourceId) rowMod = rowMod.focusRequester(sourceRequester)
+                                SourceRow(
+                                    source = source,
+                                    blocked = isBlocked(source),
+                                    onClick = { onPick(source) },
+                                    onLongClick = {
+                                        lastSourceId = source.id
+                                        brokenCandidate = source
+                                    },
+                                    modifier = rowMod,
+                                )
+                            }
+                        } else {
+                            item(key = "h:$name") {
+                                ProviderHeader(
+                                    name = name,
+                                    count = list.size,
+                                    cached = list.count { it.isCached },
+                                    expanded = name in open,
+                                    note = unavailable[name].takeIf { list.isEmpty() }
+                                        ?: localizedStringResource(StringsR.string.details_none_in_spanish).takeIf { list.isEmpty() && spanishOnly },
+                                    onClick = { if (list.isNotEmpty()) open = if (name in open) open - name else open + name },
+                                    modifier = if (index == 0 && pick == null) Modifier.focusRequester(firstRequester) else Modifier,
+                                )
+                            }
+                            if (name in open) {
                                 items(list, key = { it.id }) { source ->
-                                    var rowMod: Modifier = if (index == 0 && pick == null) Modifier.focusRequester(firstRequester) else Modifier
-                                    if (source.id == lastSourceId) rowMod = rowMod.focusRequester(sourceRequester)
                                     SourceRow(
                                         source = source,
                                         blocked = isBlocked(source),
@@ -280,35 +297,8 @@ internal fun SourcesPanel(
                                             lastSourceId = source.id
                                             brokenCandidate = source
                                         },
-                                        modifier = rowMod,
+                                        modifier = if (source.id == lastSourceId) Modifier.focusRequester(sourceRequester) else Modifier,
                                     )
-                                }
-                            } else {
-                                item(key = "h:$name") {
-                                    ProviderHeader(
-                                        name = name,
-                                        count = list.size,
-                                        cached = list.count { it.isCached },
-                                        expanded = name in open,
-                                        note = unavailable[name].takeIf { list.isEmpty() }
-                                            ?: localizedStringResource(StringsR.string.details_none_in_spanish).takeIf { list.isEmpty() && spanishOnly },
-                                        onClick = { if (list.isNotEmpty()) open = if (name in open) open - name else open + name },
-                                        modifier = if (index == 0 && pick == null) Modifier.focusRequester(firstRequester) else Modifier,
-                                    )
-                                }
-                                if (name in open) {
-                                    items(list, key = { it.id }) { source ->
-                                        SourceRow(
-                                            source = source,
-                                            blocked = isBlocked(source),
-                                            onClick = { onPick(source) },
-                                            onLongClick = {
-                                                lastSourceId = source.id
-                                                brokenCandidate = source
-                                            },
-                                            modifier = if (source.id == lastSourceId) Modifier.focusRequester(sourceRequester) else Modifier,
-                                        )
-                                    }
                                 }
                             }
                         }
@@ -316,6 +306,47 @@ internal fun SourcesPanel(
                 }
             }
         }
+    }
+
+    if (adaptive.isPhone) {
+        MobileBottomSheet(
+            title = panelTitle,
+            subtitle = panelSubtitle,
+            onDismiss = onDismiss,
+            sheetModifier = sheetModifier,
+        ) {
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.08f)))
+            Spacer(Modifier.height(8.dp))
+            panelBody()
+        }
+    } else {
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.65f))) {
+            Row(
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .width(520.dp)
+                    .background(Color(0xFA101012)),
+            ) {
+                Box(Modifier.width(1.dp).fillMaxHeight().background(Color.White.copy(alpha = 0.10f)))
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .padding(top = 32.dp, start = 24.dp, end = 24.dp),
+                ) {
+                    // Modified build: no Spanish-only chip in the header (user does not want it).
+                    Text(
+                        text = panelTitle,
+                        color = Color.White,
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                    )
+                    panelSubtitle?.let {
+                        Text(it, color = Grey, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    panelBody()
+                }
+            }
         }
     }
     brokenCandidate?.let { source ->

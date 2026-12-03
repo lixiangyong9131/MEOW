@@ -144,11 +144,15 @@ fun DownloadIndicator(state: DownloadIndicatorState, onClick: (() -> Unit)?, mod
             ) {
                 if (state.busy) {
                     AnimatedCachingCloudIcon(
-                        modifier = Modifier.size(15.dp),
-                        cloudColor = if (focused) Color.Black else Color.White.copy(alpha = 0.92f),
+                        modifier = Modifier.size(16.dp),
+                        cloudColor = if (focused) Color.Black else Color.White.copy(alpha = 0.94f),
                     )
                 } else {
-                    Icon(AppIcons.CloudDone, contentDescription = null, tint = iconTint, modifier = Modifier.size(15.dp))
+                    CloudDoneCheckIcon(
+                        modifier = Modifier.size(16.dp),
+                        cloudColor = iconTint,
+                        checkColor = if (focused) Color.White else Color(0xFF46D369),
+                    )
                 }
             }
             Spacer(Modifier.width(6.dp))

@@ -27,7 +27,8 @@
     <string name="downloads_play">立即播放</string>
     <string name="downloads_cancel">取消</string>
     <string name="downloads_download_episode">缓存本集</string>
-    <string name="downloads_empty">还没有离线缓存的视频，可在电影或剧集详情页点击「离线缓存」。</string>
+    <string name="downloads_empty_title">暂无离线缓存</string>
+    <string name="downloads_empty">在影视详情页点击「缓存」或选择剧集，即可保存到本地离线观看</string>
     <string name="downloads_storage">缓存存储位置</string>
     <string name="downloads_storage_hint">选择本地离线缓存保存位置。</string>
     <string name="downloads_storage_free">剩余 %1$s / 共 %2$s</string>
@@ -74,4 +75,8 @@
     <string name="downloads_picker_start_empty">请先点选剧集</string>
     <string name="downloads_picker_manage">已缓存管理 (%1$d)</string>
     <string name="downloads_show_clear_all">清除本剧全部</string>
+    <string name="downloads_cellular_title">当前为移动流量模式</string>
+    <string name="downloads_cellular_message">当前未连接 Wi-Fi，继续操作将消耗移动数据流量，确定开始缓存吗？</string>
+    <string name="downloads_cellular_wifi_only_message">当前未连接 Wi-Fi，且已开启「仅在 Wi-Fi 下缓存」，加入队列后需连上 Wi-Fi 才会自动开始下载（可在「设置 → 播放」关闭该限制）。确定加入吗？</string>
+    <string name="downloads_cellular_confirm">确定缓存</string>
 </resources>

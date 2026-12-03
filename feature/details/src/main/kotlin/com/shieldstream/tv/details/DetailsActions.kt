@@ -646,105 +646,11 @@ internal fun EpisodeCachePickerDialog(
 
     val sheetContainer: @Composable (@Composable ColumnScope.() -> Unit) -> Unit = { body ->
         if (adaptive.showTouchControls) {
-            BackHandler(onBack = onDismiss)
-            val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-            val scope = rememberCoroutineScope()
-            val dragOffsetY = remember { Animatable(0f) }
-            var sheetHeightPx by remember { mutableStateOf(0f) }
-            val dismissThresholdPx = with(LocalDensity.current) { 72.dp.toPx() }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.65f))
-                    .pointerInput(Unit) { detectTapGestures { onDismiss() } },
-                contentAlignment = Alignment.BottomCenter,
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .onSizeChanged { sheetHeightPx = it.height.toFloat() }
-                        .offset { IntOffset(0, dragOffsetY.value.roundToInt()) }
-                        .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
-                        .background(Color(0xFF121216))
-                        .border(
-                            1.dp,
-                            Color.White.copy(alpha = 0.10f),
-                            RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-                        )
-                        .pointerInput(Unit) { detectTapGestures { } }
-                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp + navBottom),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .pointerInput(dismissThresholdPx) {
-                                detectVerticalDragGestures(
-                                    onDragEnd = {
-                                        if (dragOffsetY.value > dismissThresholdPx) {
-                                            scope.launch {
-                                                val target = sheetHeightPx.coerceAtLeast(1800f)
-                                                dragOffsetY.animateTo(target, tween(150, easing = FastOutLinearInEasing))
-                                                onDismiss()
-                                            }
-                                        } else {
-                                            scope.launch { dragOffsetY.animateTo(0f, tween(150)) }
-                                        }
-                                    },
-                                    onDragCancel = {
-                                        scope.launch { dragOffsetY.animateTo(0f, tween(150)) }
-                                    },
-                                    onVerticalDrag = { change, dragAmount ->
-                                        change.consume()
-                                        val next = (dragOffsetY.value + dragAmount).coerceAtLeast(0f)
-                                        scope.launch { dragOffsetY.snapTo(next) }
-                                    },
-                                )
-                            },
-                    ) {
-                        Box(
-                            Modifier
-                                .padding(top = 10.dp, bottom = 6.dp)
-                                .width(38.dp)
-                                .height(4.dp)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(Color.White.copy(alpha = 0.28f))
-                                .align(Alignment.CenterHorizontally),
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 4.dp, bottom = 10.dp),
-                        ) {
-                            Text(
-                                text = sheetTitle,
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.10f))
-                                    .tvClickable(onClick = onDismiss),
-                            ) {
-                                Icon(
-                                    LineIcons.Close,
-                                    contentDescription = localizedStringResource(StringsR.string.downloads_close_menu),
-                                    tint = Color.White,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                        }
-                    }
-                    body()
-                }
-            }
+            MobileBottomSheet(
+                title = sheetTitle,
+                onDismiss = onDismiss,
+                content = body,
+            )
         } else {
             BottomActionDialog(
                 title = sheetTitle,
@@ -1270,6 +1176,127 @@ internal fun DetailsCacheMenuDialog(
     )
 }
 
+/** Touch bottom sheet with swipe-down handle, header close button, and navigation-bar padding. */
+@Composable
+internal fun MobileBottomSheet(
+    title: String,
+    onDismiss: () -> Unit,
+    subtitle: String? = null,
+    sheetModifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    BackHandler(onBack = onDismiss)
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val scope = rememberCoroutineScope()
+    val dragOffsetY = remember { Animatable(0f) }
+    var sheetHeightPx by remember { mutableStateOf(0f) }
+    val dismissThresholdPx = with(LocalDensity.current) { 72.dp.toPx() }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.65f))
+            .pointerInput(Unit) { detectTapGestures { onDismiss() } },
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Column(
+            modifier = sheetModifier
+                .fillMaxWidth()
+                .onSizeChanged { sheetHeightPx = it.height.toFloat() }
+                .offset { IntOffset(0, dragOffsetY.value.roundToInt()) }
+                .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                .background(Color(0xFF121216))
+                .border(
+                    1.dp,
+                    Color.White.copy(alpha = 0.10f),
+                    RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                )
+                .pointerInput(Unit) { detectTapGestures { } }
+                .padding(start = 16.dp, end = 16.dp, bottom = 16.dp + navBottom),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerInput(dismissThresholdPx) {
+                        detectVerticalDragGestures(
+                            onDragEnd = {
+                                if (dragOffsetY.value > dismissThresholdPx) {
+                                    scope.launch {
+                                        val target = sheetHeightPx.coerceAtLeast(1800f)
+                                        dragOffsetY.animateTo(target, tween(150, easing = FastOutLinearInEasing))
+                                        onDismiss()
+                                    }
+                                } else {
+                                    scope.launch { dragOffsetY.animateTo(0f, tween(150)) }
+                                }
+                            },
+                            onDragCancel = {
+                                scope.launch { dragOffsetY.animateTo(0f, tween(150)) }
+                            },
+                            onVerticalDrag = { change, dragAmount ->
+                                change.consume()
+                                val next = (dragOffsetY.value + dragAmount).coerceAtLeast(0f)
+                                scope.launch { dragOffsetY.snapTo(next) }
+                            },
+                        )
+                    },
+            ) {
+                Box(
+                    Modifier
+                        .padding(top = 10.dp, bottom = 6.dp)
+                        .width(38.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(Color.White.copy(alpha = 0.28f))
+                        .align(Alignment.CenterHorizontally),
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp, bottom = 10.dp),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (!subtitle.isNullOrBlank()) {
+                            Text(
+                                text = subtitle,
+                                color = Color.White.copy(alpha = 0.62f),
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(top = 2.dp),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.10f))
+                            .tvClickable(onClick = onDismiss),
+                    ) {
+                        Icon(
+                            LineIcons.Close,
+                            contentDescription = localizedStringResource(StringsR.string.downloads_close_menu),
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            }
+            content()
+        }
+    }
+}
+
 @Composable
 internal fun SeriesWorksPanel(
     currentTitle: String,
@@ -1278,18 +1305,17 @@ internal fun SeriesWorksPanel(
     onSelect: (CatalogItem) -> Unit,
     onRetry: () -> Unit,
     onDismiss: () -> Unit,
+    sheetModifier: Modifier = Modifier,
 ) {
+    val adaptive = LocalAdaptiveLayout.current
     val works = (seriesState as? SeriesWorksState.Ready)?.items.orEmpty()
+    val panelTitle = localizedStringResource(StringsR.string.details_series_works_title)
     val subtitle = if (works.isNotEmpty()) {
         localizedStringResource(StringsR.string.details_series_works_subtitle, currentTitle, works.size)
     } else {
         currentTitle
     }
-    MoreSidePanel(
-        title = localizedStringResource(StringsR.string.details_series_works_title),
-        subtitle = subtitle,
-        onBack = onDismiss,
-    ) {
+    val body: @Composable ColumnScope.() -> Unit = {
         val requester = remember { FocusRequester() }
         when (seriesState) {
             SeriesWorksState.Idle, SeriesWorksState.Loading -> {
@@ -1313,7 +1339,9 @@ internal fun SeriesWorksPanel(
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
                 )
-                LaunchedEffect(Unit) { requester.requestFocusWithRetry() }
+                if (adaptive.isTv) {
+                    LaunchedEffect(Unit) { requester.requestFocusWithRetry() }
+                }
                 MoreRow(
                     text = localizedStringResource(StringsR.string.details_series_works_retry),
                     icon = AppIcons.List,
@@ -1330,7 +1358,9 @@ internal fun SeriesWorksPanel(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 16.dp),
                     )
                 } else {
-                    LaunchedEffect(works.size) { requester.requestFocusWithRetry() }
+                    if (adaptive.isTv) {
+                        LaunchedEffect(works.size) { requester.requestFocusWithRetry() }
+                    }
                     works.forEachIndexed { idx, work ->
                         SeriesWorkRow(
                             item = work,
@@ -1342,6 +1372,32 @@ internal fun SeriesWorksPanel(
                 }
             }
         }
+    }
+    if (adaptive.isPhone) {
+        MobileBottomSheet(
+            title = panelTitle,
+            subtitle = subtitle,
+            onDismiss = onDismiss,
+            sheetModifier = sheetModifier,
+        ) {
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.08f)))
+            Spacer(Modifier.height(6.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = (adaptive.screenHeightDp * 0.62f).dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                body()
+            }
+        }
+    } else {
+        MoreSidePanel(
+            title = panelTitle,
+            subtitle = subtitle,
+            onBack = onDismiss,
+            content = body,
+        )
     }
 }
 

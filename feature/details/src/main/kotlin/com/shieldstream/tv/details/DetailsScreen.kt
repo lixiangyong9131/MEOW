@@ -14,7 +14,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -99,7 +101,11 @@ import com.shieldstream.tv.model.HdrType
 import com.shieldstream.tv.model.WatchProgress
 import com.shieldstream.tv.ui.component.AmbientBackdropImage
 import com.shieldstream.tv.ui.component.FeatheredBackdropStage
+import com.shieldstream.tv.ui.component.AnimatedCachingCloudIcon
 import com.shieldstream.tv.ui.component.AppIcons
+import com.shieldstream.tv.ui.component.CellularCacheConfirmDialog
+import com.shieldstream.tv.ui.component.CloudDoneCheckIcon
+import com.shieldstream.tv.ui.component.isWifiOrUnmeteredConnected
 import com.shieldstream.tv.ui.component.LineIcons
 import com.shieldstream.tv.ui.component.ProvideMinimalScroll
 import com.shieldstream.tv.ui.component.TouchBackButton
@@ -190,6 +196,15 @@ private fun DetailsContent(
     val downloadList by viewModel.downloadList.collectAsStateWithLifecycle()
     val plannerProgress by viewModel.plannerProgress.collectAsStateWithLifecycle()
     val skipConfig by viewModel.skipConfig.collectAsStateWithLifecycle()
+    val wifiOnlyDownloads by viewModel.wifiOnlyDownloads.collectAsStateWithLifecycle()
+    var pendingCellularCache by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val runWithCellularCheck: (() -> Unit) -> Unit = { action ->
+        if (context.isWifiOrUnmeteredConnected()) {
+            action()
+        } else {
+            pendingCellularCache = action
+        }
+    }
     // El episodio sobre el que se estaba (enfocado), no solo el último abierto: "Más" actúa sobre ese.
     var focusedEpisode by remember { mutableStateOf<Episode?>(null) }
     val menuState = remember(state, focusedEpisode) {
@@ -209,14 +224,17 @@ private fun DetailsContent(
     var openDownloadsDirectly by remember { mutableStateOf(false) }
     var cacheMenuOpen by rememberSaveable { mutableStateOf(false) }
     var seriesOpen by remember { mutableStateOf(false) }
+    var castOpen by remember { mutableStateOf(false) }
     var restoreFocusToSeries by remember { mutableStateOf(false) }
     var skipDialogOpen by remember { mutableStateOf(false) }
     var ratingTarget by remember { mutableStateOf<TraktRatingTarget?>(null) }
     var episodeMenu by remember { mutableStateOf<Episode?>(null) }
-    BackHandler(enabled = skipDialogOpen || actionsOpen || cacheMenuOpen || seriesOpen || episodeMenu != null || !panelOpen) {
+    BackHandler(enabled = skipDialogOpen || actionsOpen || cacheMenuOpen || seriesOpen || castOpen || pendingCellularCache != null || episodeMenu != null || !panelOpen) {
         when {
+            pendingCellularCache != null -> pendingCellularCache = null
             skipDialogOpen -> skipDialogOpen = false
             cacheMenuOpen -> cacheMenuOpen = false
+            castOpen -> castOpen = false
             ratingTarget != null -> ratingTarget = null
             episodeMenu != null -> episodeMenu = null
             seriesOpen -> seriesOpen = false
@@ -305,13 +323,13 @@ private fun DetailsContent(
     } else {
         {
             if (!state.isSeries && (currentDownload == null || currentDownload.status == com.shieldstream.tv.model.DownloadStatus.FAILED)) {
-                viewModel.download()
+                runWithCellularCheck { viewModel.download() }
             } else {
                 cacheMenuOpen = true
             }
         }
     }
-    val interactive = !panelOpen && !actionsOpen && !cacheMenuOpen && !seriesOpen && episodeMenu == null
+    val interactive = !panelOpen && !actionsOpen && !cacheMenuOpen && !seriesOpen && !castOpen && pendingCellularCache == null && episodeMenu == null
 
     Box(Modifier.fillMaxSize().onBackKey(enabled = panelOpen && !actionsOpen && !seriesOpen) { panelOpen = false }) {
         val artworkUrl = item.posterUrl ?: item.backdropUrl
@@ -381,6 +399,8 @@ private fun DetailsContent(
                         skipConfig = skipConfig,
                         interactive = interactive,
                         isLocallyCached = isLocallyCached,
+                        currentDownload = currentDownload,
+                        showCachedCount = showCachedCount,
                         cacheLabel = cacheLabel,
                         cacheIcon = cacheIcon,
                         onCacheClick = handleCacheClick,
@@ -401,6 +421,8 @@ private fun DetailsContent(
                             null
                         },
                         onTrailer = state.details.trailerKey?.let { first -> { onOpenTrailer(state.details.trailerKeys.ifEmpty { listOf(first) }) } },
+                        onCastToTv = if (!adaptive.isTv) { { castOpen = true } } else null,
+                        onOpenSourcesPanel = { panelOpen = true },
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Spacer(Modifier.height(16.dp))
@@ -426,6 +448,8 @@ private fun DetailsContent(
                         skipConfig = skipConfig,
                         interactive = interactive,
                         isLocallyCached = isLocallyCached,
+                        currentDownload = currentDownload,
+                        showCachedCount = showCachedCount,
                         cacheLabel = cacheLabel,
                         cacheIcon = cacheIcon,
                         onCacheClick = handleCacheClick,
@@ -446,6 +470,8 @@ private fun DetailsContent(
                             null
                         },
                         onTrailer = state.details.trailerKey?.let { first -> { onOpenTrailer(state.details.trailerKeys.ifEmpty { listOf(first) }) } },
+                        onCastToTv = if (!adaptive.isTv) { { castOpen = true } } else null,
+                        onOpenSourcesPanel = { panelOpen = true },
                         // Al volver a los botones desde abajo, la página sube del todo: si no, la sinopsis quedaba cortada.
                         modifier = Modifier
                             .weight(1f)
@@ -490,7 +516,7 @@ private fun DetailsContent(
         }
         }
 
-        if (adaptive.showTouchControls && !panelOpen && !actionsOpen && !cacheMenuOpen && !seriesOpen && episodeMenu == null) {
+        if (adaptive.showTouchControls && !panelOpen && !actionsOpen && !cacheMenuOpen && !seriesOpen && !castOpen && pendingCellularCache == null && episodeMenu == null) {
             TouchBackButton(
                 onClick = onBack,
                 modifier = Modifier
@@ -518,8 +544,8 @@ private fun DetailsContent(
         Box(Modifier.fillMaxSize().zIndex(10f)) {
             AnimatedVisibility(
                 visible = detailsSourcesVisible(panelOpen, actionsOpen || seriesOpen),
-                enter = fadeIn() + slideInHorizontally { it / 3 },
-                exit = fadeOut() + slideOutHorizontally { it / 3 },
+                enter = if (adaptive.isPhone) fadeIn(tween(180)) else fadeIn() + slideInHorizontally { it / 3 },
+                exit = if (adaptive.isPhone) fadeOut(tween(160)) else fadeOut() + slideOutHorizontally { it / 3 },
             ) {
                 SourcesPanel(
                     state = state,
@@ -533,12 +559,21 @@ private fun DetailsContent(
                     autoPick = remember(state.sources, state.selectedEpisode, state.sourceExclusions, state.brokenSources, state.spanishOnly) {
                         viewModel.autoPlaySource()
                     },
+                    onDismiss = { panelOpen = false },
+                    sheetModifier = if (adaptive.isPhone) {
+                        Modifier.animateEnterExit(
+                            enter = slideInVertically(tween(220)) { it },
+                            exit = slideOutVertically(tween(180)) { it },
+                        )
+                    } else {
+                        Modifier
+                    },
                 )
             }
             AnimatedVisibility(
                 visible = seriesOpen && !actionsOpen,
-                enter = fadeIn() + slideInHorizontally { it / 3 },
-                exit = fadeOut() + slideOutHorizontally { it / 3 },
+                enter = if (adaptive.isPhone) fadeIn(tween(180)) else fadeIn() + slideInHorizontally { it / 3 },
+                exit = if (adaptive.isPhone) fadeOut(tween(160)) else fadeOut() + slideOutHorizontally { it / 3 },
             ) {
                 SeriesWorksPanel(
                     currentTitle = item.title,
@@ -550,6 +585,30 @@ private fun DetailsContent(
                     },
                     onRetry = { viewModel.loadSeriesWorks(force = true) },
                     onDismiss = { seriesOpen = false },
+                    sheetModifier = if (adaptive.isPhone) {
+                        Modifier.animateEnterExit(
+                            enter = slideInVertically(tween(220)) { it },
+                            exit = slideOutVertically(tween(180)) { it },
+                        )
+                    } else {
+                        Modifier
+                    },
+                )
+            }
+            AnimatedVisibility(
+                visible = castOpen && !actionsOpen && !seriesOpen,
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(160)),
+            ) {
+                LanCastSheet(
+                    item = item,
+                    season = state.selectedEpisode?.season,
+                    episode = state.selectedEpisode?.number,
+                    onDismiss = { castOpen = false },
+                    sheetModifier = Modifier.animateEnterExit(
+                        enter = slideInVertically(tween(220)) { it },
+                        exit = slideOutVertically(tween(180)) { it },
+                    ),
                 )
             }
             if (actionsOpen) {
@@ -608,7 +667,7 @@ private fun DetailsContent(
                         onDownload = { episodes, quality ->
                             actionsOpen = false
                             openDownloadsDirectly = false
-                            viewModel.download(episodes, quality)
+                            runWithCellularCheck { viewModel.download(episodes, quality) }
                         },
                         onDownloadAction = { d ->
                             actionsOpen = false
@@ -616,7 +675,7 @@ private fun DetailsContent(
                             when {
                                 d.isDone -> viewModel.deleteDownload(d.id)
                                 d.isActive -> viewModel.pauseDownload(d.id)
-                                else -> viewModel.resumeDownload(d.id)
+                                else -> runWithCellularCheck { viewModel.resumeDownload(d.id) }
                             }
                         },
                         onDismiss = {
@@ -636,7 +695,7 @@ private fun DetailsContent(
                         onSelectSeason = { season -> viewModel.selectSeason(season) },
                         onStartCache = { episodes, quality ->
                             cacheMenuOpen = false
-                            viewModel.download(episodes, quality)
+                            runWithCellularCheck { viewModel.download(episodes, quality) }
                         },
                         onOpenManager = {
                             onOpenDownloads()
@@ -654,7 +713,7 @@ private fun DetailsContent(
                         },
                         onDownloadCurrent = {
                             cacheMenuOpen = false
-                            viewModel.download()
+                            runWithCellularCheck { viewModel.download() }
                         },
                         onPauseCurrent = { id ->
                             cacheMenuOpen = false
@@ -662,7 +721,7 @@ private fun DetailsContent(
                         },
                         onResumeCurrent = { id ->
                             cacheMenuOpen = false
-                            viewModel.resumeDownload(id)
+                            runWithCellularCheck { viewModel.resumeDownload(id) }
                         },
                         onDeleteCurrent = { id ->
                             cacheMenuOpen = false
@@ -700,8 +759,8 @@ private fun DetailsContent(
                             episodeDownload?.isDone == true -> viewModel.deleteDownload(episodeDownload.id)
                             episodeDownload?.isActive == true -> viewModel.pauseDownload(episodeDownload.id)
                             episodeDownload != null && episodeDownload.status != com.shieldstream.tv.model.DownloadStatus.FAILED ->
-                                viewModel.resumeDownload(episodeDownload.id)
-                            else -> viewModel.download(listOf(episode))
+                                runWithCellularCheck { viewModel.resumeDownload(episodeDownload.id) }
+                            else -> runWithCellularCheck { viewModel.download(listOf(episode)) }
                         }
                     },
                     onCancelOrDeleteDownload = episodeDownload?.let { d ->
@@ -730,6 +789,16 @@ private fun DetailsContent(
                 outroSec = skipConfig.outroSec,
                 onConfig = viewModel::saveSkipConfig,
                 onDismiss = { skipDialogOpen = false },
+            )
+        }
+        pendingCellularCache?.let { confirmedAction ->
+            CellularCacheConfirmDialog(
+                wifiOnlyEnabled = wifiOnlyDownloads,
+                onConfirm = {
+                    pendingCellularCache = null
+                    confirmedAction()
+                },
+                onDismiss = { pendingCellularCache = null },
             )
         }
         state.message?.let { msg ->
@@ -767,6 +836,8 @@ private fun InfoBlock(
     skipConfig: com.shieldstream.tv.domain.ManualSkipRepository.Config,
     interactive: Boolean,
     isLocallyCached: Boolean = false,
+    currentDownload: com.shieldstream.tv.model.Download? = null,
+    showCachedCount: Int = 0,
     cacheLabel: String? = null,
     cacheIcon: androidx.compose.ui.graphics.vector.ImageVector = LineIcons.Download,
     onCacheClick: (() -> Unit)? = null,
@@ -778,6 +849,8 @@ private fun InfoBlock(
     @Suppress("UNUSED_PARAMETER") onOpenActions: () -> Unit,
     onOpenSeriesWorks: (() -> Unit)?,
     onTrailer: (() -> Unit)?,
+    onCastToTv: (() -> Unit)? = null,
+    onOpenSourcesPanel: () -> Unit = {},
     onPlaySource: (com.shieldstream.tv.model.StreamSource) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -983,57 +1056,113 @@ private fun InfoBlock(
         val hasSeriesWorks = onOpenSeriesWorks != null
         val hasTrailer = onTrailer != null
         if (adaptive.isPhone) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                TvButton(
-                    text = playLabel,
-                    icon = AppIcons.Play,
-                    loading = state.pendingPlay || (sourcesLoading && !isLocallyCached),
-                    emphasis = TvButtonEmphasis.Primary,
-                    onClick = onPlay,
-                    enabled = interactive,
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .focusRequester(playRequester),
-                )
-                if (hasCacheButton) {
-                    PhoneActionIconButton(
-                        icon = AppIcons.CloudDownload,
-                        label = localizedStringResource(StringsR.string.details_cache_short),
-                        contentDescription = cacheLabel!!,
-                        enabled = interactive,
-                        onClick = onCacheClick!!,
-                    )
+            Column(Modifier.fillMaxWidth()) {
+                val playLoading = state.pendingPlay || (sourcesLoading && !isLocallyCached)
+                val primaryShape = RoundedCornerShape(10.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier
+                            .weight(if (hasCacheButton) 1.25f else 1f)
+                            .height(46.dp)
+                            .clip(primaryShape)
+                            .background(if (interactive) Color.White else Color.White.copy(alpha = 0.45f))
+                            .focusRequester(playRequester)
+                            .tvClickable(enabled = interactive, onClick = onPlay)
+                            .padding(horizontal = 14.dp),
+                    ) {
+                        if (playLoading) {
+                            CircularProgressIndicator(
+                                color = Color.Black,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = AppIcons.Play,
+                                contentDescription = null,
+                                tint = Color.Black,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        Spacer(Modifier.width(7.dp))
+                        Text(
+                            text = playLabel,
+                            color = Color.Black,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (hasCacheButton) {
+                        PhonePrimaryCacheButton(
+                            label = cacheLabel!!,
+                            currentDownload = currentDownload,
+                            isLocallyCached = isLocallyCached,
+                            showCachedCount = showCachedCount,
+                            isSeries = state.isSeries,
+                            enabled = interactive,
+                            onClick = onCacheClick!!,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp),
+                        )
+                    }
                 }
-                PhoneActionIconButton(
-                    icon = if (state.inMyList) AppIcons.Heart else AppIcons.HeartAdd,
-                    label = localizedStringResource(StringsR.string.details_list_short),
-                    contentDescription = localizedStringResource(
-                        if (state.inMyList) StringsR.string.details_in_my_list else StringsR.string.details_my_list,
-                    ),
-                    activeTint = if (state.inMyList) AppColors.Accent else null,
-                    enabled = interactive,
-                    onClick = onToggleMyList,
-                )
-                if (onOpenSeriesWorks != null) {
-                    PhoneActionIconButton(
-                        icon = AppIcons.List,
-                        contentDescription = localizedStringResource(StringsR.string.details_series_works),
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    if (onCastToTv != null) {
+                        PhoneQuickActionTile(
+                            icon = AppIcons.Tv,
+                            label = localizedStringResource(StringsR.string.details_cast_short),
+                            contentDescription = localizedStringResource(StringsR.string.details_cast_to_tv),
+                            enabled = interactive,
+                            onClick = onCastToTv,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    PhoneQuickActionTile(
+                        icon = if (state.inMyList) AppIcons.Heart else AppIcons.HeartAdd,
+                        label = localizedStringResource(StringsR.string.details_list_short),
+                        contentDescription = localizedStringResource(
+                            if (state.inMyList) StringsR.string.details_in_my_list else StringsR.string.details_my_list,
+                        ),
+                        tint = if (state.inMyList) AppColors.Accent else Color.White,
                         enabled = interactive,
-                        onClick = onOpenSeriesWorks,
-                        modifier = Modifier.focusRequester(seriesRequester),
+                        onClick = onToggleMyList,
+                        modifier = Modifier.weight(1f),
                     )
-                }
-                if (onTrailer != null) {
-                    PhoneActionIconButton(
-                        icon = AppIcons.Movie,
-                        contentDescription = localizedStringResource(StringsR.string.details_trailer),
-                        enabled = interactive,
-                        onClick = onTrailer,
-                    )
+                    if (onOpenSeriesWorks != null) {
+                        PhoneQuickActionTile(
+                            icon = AppIcons.List,
+                            label = localizedStringResource(StringsR.string.details_series_short),
+                            contentDescription = localizedStringResource(StringsR.string.details_series_works),
+                            enabled = interactive,
+                            onClick = onOpenSeriesWorks,
+                            modifier = Modifier
+                                .weight(1f)
+                                .focusRequester(seriesRequester),
+                        )
+                    }
+                    if (onTrailer != null) {
+                        PhoneQuickActionTile(
+                            icon = AppIcons.Movie,
+                            label = localizedStringResource(StringsR.string.details_trailer_short),
+                            contentDescription = localizedStringResource(StringsR.string.details_trailer),
+                            enabled = interactive,
+                            onClick = onTrailer,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
         } else {
@@ -1087,7 +1216,15 @@ private fun InfoBlock(
                         icon = AppIcons.Movie,
                         onClick = onTrailer,
                         enabled = interactive,
-                        modifier = if (adaptive.isTv) Modifier.horizontalRowBoundary(stopLeft = false, stopRight = true) else Modifier,
+                        modifier = if (adaptive.isTv) Modifier.horizontalRowBoundary(stopLeft = false, stopRight = onCastToTv == null) else Modifier,
+                    )
+                }
+                if (onCastToTv != null) {
+                    TvButton(
+                        text = localizedStringResource(StringsR.string.details_cast_to_tv),
+                        icon = AppIcons.Tv,
+                        onClick = onCastToTv,
+                        enabled = interactive,
                     )
                 }
             }
@@ -1098,18 +1235,45 @@ private fun InfoBlock(
             (sourcesReady != null && !state.probingDone && probedSources.isEmpty() && eligibleCount > 0)
         Column(Modifier.fillMaxWidth().heightIn(min = 96.dp)) {
             Spacer(Modifier.height(14.dp))
-            Text(
-                text = when {
-                    probedSources.isNotEmpty() ->
-                        localizedStringResource(StringsR.string.details_probed_sources_ready) +
-                            if (!state.probingDone) localizedStringResource(StringsR.string.details_probed_sources_checking_suffix) else ""
-                    isLocallyCached -> localizedStringResource(StringsR.string.downloads_local_ready)
-                    probingInFlight -> localizedStringResource(StringsR.string.details_probing_sources)
-                    else -> localizedStringResource(StringsR.string.details_no_sources)
-                },
-                color = Grey,
-                style = MaterialTheme.typography.labelMedium,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = when {
+                        probedSources.isNotEmpty() ->
+                            localizedStringResource(StringsR.string.details_probed_sources_ready) +
+                                if (!state.probingDone) localizedStringResource(StringsR.string.details_probed_sources_checking_suffix) else ""
+                        isLocallyCached -> localizedStringResource(StringsR.string.downloads_local_ready)
+                        probingInFlight -> localizedStringResource(StringsR.string.details_probing_sources)
+                        else -> localizedStringResource(StringsR.string.details_no_sources)
+                    },
+                    color = Grey,
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                val totalReadySources = sourcesReady?.sources?.size ?: 0
+                if (!adaptive.isPhone && (totalReadySources > 0 || eligibleCount > 0)) {
+                    val count = if (eligibleCount > 0) eligibleCount else totalReadySources
+                    Text(
+                        text = if (count > 0) {
+                            localizedStringResource(StringsR.string.details_all_sources_count, count)
+                        } else {
+                            localizedStringResource(StringsR.string.details_all_sources)
+                        },
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        modifier = Modifier
+                            .padding(start = 8.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = 0.14f))
+                            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(50))
+                            .tvClickable(enabled = interactive, onClick = onOpenSourcesPanel)
+                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                    )
+                }
+            }
             Spacer(Modifier.height(8.dp))
             when {
                 probedSources.isNotEmpty() -> {
@@ -1562,60 +1726,140 @@ internal fun WatchBar(fraction: Float, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun PhoneActionIconButton(
+private fun PhonePrimaryCacheButton(
+    label: String,
+    currentDownload: com.shieldstream.tv.model.Download?,
+    isLocallyCached: Boolean,
+    showCachedCount: Int,
+    isSeries: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isActive = currentDownload?.isActive == true
+    val isCached = isLocallyCached || (isSeries && showCachedCount > 0 && currentDownload == null)
+    val isPaused = currentDownload?.status == com.shieldstream.tv.model.DownloadStatus.PAUSED
+    val shape = RoundedCornerShape(10.dp)
+    val bgColor = when {
+        !enabled -> Color.White.copy(alpha = 0.08f)
+        isActive -> Color(0xFF28181B)
+        isCached -> Color(0xFF172C21)
+        isPaused -> Color(0xFF282419)
+        else -> Color(0xFF26262A)
+    }
+    val borderColor = when {
+        !enabled -> Color.White.copy(alpha = 0.08f)
+        isActive -> AppColors.Accent.copy(alpha = 0.72f)
+        isCached -> Green.copy(alpha = 0.65f)
+        isPaused -> Color(0xFFF5B83D).copy(alpha = 0.60f)
+        else -> Color.White.copy(alpha = 0.14f)
+    }
+    val textColor = when {
+        !enabled -> Color.White.copy(alpha = 0.35f)
+        isCached -> Color(0xFFE7FFF0)
+        else -> Color.White
+    }
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(bgColor)
+            .border(1.dp, borderColor, shape)
+            .tvClickable(enabled = enabled, onClick = onClick),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp),
+        ) {
+            when {
+                isActive -> AnimatedCachingCloudIcon(
+                    modifier = Modifier.size(20.dp),
+                    cloudColor = if (enabled) Color.White else Color.White.copy(alpha = 0.35f),
+                )
+                isCached -> CloudDoneCheckIcon(
+                    modifier = Modifier.size(20.dp),
+                    cloudColor = if (enabled) Color.White else Color.White.copy(alpha = 0.35f),
+                    checkColor = if (enabled) Green else Green.copy(alpha = 0.45f),
+                )
+                isPaused -> Icon(
+                    imageVector = AppIcons.CloudDownload,
+                    contentDescription = label,
+                    tint = if (enabled) Color(0xFFF5B83D) else Color.White.copy(alpha = 0.35f),
+                    modifier = Modifier.size(20.dp),
+                )
+                else -> Icon(
+                    imageVector = AppIcons.CloudDownload,
+                    contentDescription = label,
+                    tint = if (enabled) Color.White else Color.White.copy(alpha = 0.35f),
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Spacer(Modifier.width(7.dp))
+            Text(
+                text = label,
+                color = textColor,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (isActive && currentDownload != null) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .background(Color.White.copy(alpha = 0.14f)),
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(currentDownload.progress.coerceIn(0.05f, 1f))
+                        .background(AppColors.Accent),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhoneQuickActionTile(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
     contentDescription: String,
     enabled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    label: String? = null,
-    active: Boolean = false,
-    activeTint: Color? = null,
+    tint: Color = Color.White,
 ) {
-    val fg = when {
-        !enabled -> Color.White.copy(alpha = 0.35f)
-        activeTint != null -> activeTint
-        active -> Color.Black
-        else -> Color.White
-    }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
+    val contentTint = if (enabled) tint else Color.White.copy(alpha = 0.35f)
+    val labelTint = if (enabled) Color.White.copy(alpha = 0.84f) else Color.White.copy(alpha = 0.35f)
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
         modifier = modifier
-            .height(40.dp)
-            .then(if (label == null) Modifier.width(40.dp) else Modifier)
-            .clip(androidx.compose.foundation.shape.CircleShape)
-            .background(
-                when {
-                    !enabled -> Color.White.copy(alpha = 0.06f)
-                    active -> Color.White
-                    else -> Color.White.copy(alpha = 0.14f)
-                },
-            )
-            .border(
-                1.dp,
-                if (active) Color.Transparent else Color.White.copy(alpha = 0.16f),
-                androidx.compose.foundation.shape.CircleShape,
-            )
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color.White.copy(alpha = 0.06f))
             .tvClickable(enabled = enabled, onClick = onClick)
-            .then(if (label != null) Modifier.padding(horizontal = 12.dp) else Modifier),
+            .padding(vertical = 8.dp, horizontal = 4.dp),
     ) {
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = fg,
-            modifier = Modifier.size(18.dp),
+            tint = contentTint,
+            modifier = Modifier.size(20.dp),
         )
-        if (!label.isNullOrBlank()) {
-            Spacer(Modifier.width(5.dp))
-            Text(
-                text = label,
-                color = if (!enabled) Color.White.copy(alpha = 0.35f) else if (active) Color.Black else Color.White,
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                maxLines = 1,
-                softWrap = false,
-            )
-        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = label,
+            color = labelTint,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

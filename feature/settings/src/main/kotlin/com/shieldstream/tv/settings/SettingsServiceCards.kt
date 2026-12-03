@@ -73,7 +73,7 @@ internal fun ServiceCard(ui: ServiceUi, onClick: () -> Unit, modifier: Modifier 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             localizedStringResource(ui.service.titleResource),
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                            style = settingsCardTitleStyle(),
                             color = Color.White,
                         )
                         Spacer(Modifier.width(10.dp))
@@ -87,7 +87,7 @@ internal fun ServiceCard(ui: ServiceUi, onClick: () -> Unit, modifier: Modifier 
                             color = SettingsMuted,
                         )
                     }
-                    Text(localizedStringResource(ui.service.usedForResource), style = MaterialTheme.typography.bodyMedium, color = SettingsMuted)
+                    Text(localizedStringResource(ui.service.usedForResource), style = settingsCardSubtitleStyle(), color = SettingsMuted)
                     Spacer(Modifier.height(6.dp))
                     Text(
                         ui.maskedKey ?: localizedStringResource(StringsR.string.settings_no_key),
@@ -163,12 +163,12 @@ internal fun PhoneConfigCard(onClick: () -> Unit) {
             Column(Modifier.weight(1f)) {
                 Text(
                     localizedStringResource(StringsR.string.settings_configure_from_phone),
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    style = settingsCardTitleStyle(),
                     color = Color.White,
                 )
                 Text(
                     localizedStringResource(StringsR.string.settings_phone_config_card_body),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = settingsCardSubtitleStyle(),
                     color = SettingsMuted,
                 )
             }
@@ -188,12 +188,12 @@ internal fun SetupGuideCard(onClick: () -> Unit) {
             Column(Modifier.weight(1f)) {
                 Text(
                     localizedStringResource(StringsR.string.settings_setup_guide),
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    style = settingsCardTitleStyle(),
                     color = Color.White,
                 )
                 Text(
                     localizedStringResource(StringsR.string.settings_repeat_the_first_run_setup_step_by),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = settingsCardSubtitleStyle(),
                     color = SettingsMuted,
                 )
             }
@@ -226,12 +226,12 @@ internal fun DebridSelectorCard(active: DebridService, onChange: (DebridService)
             Column(Modifier.weight(1f)) {
                 Text(
                     localizedStringResource(StringsR.string.settings_service_in_use),
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    style = settingsCardTitleStyle(),
                     color = Color.White,
                 )
                 Text(
                     if (active.viaTorrentio) localizedStringResource(StringsR.string.settings_sources_and_links_through_torrentio) else localizedStringResource(StringsR.string.settings_direct_connection_to_real_debrid),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = settingsCardSubtitleStyle(),
                     color = SettingsMuted,
                 )
             }
@@ -322,7 +322,7 @@ internal fun KeyEditorDialog(
                                 localizedStringResource(editor.service.whereToGetResource),
                             )
                         },
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = settingsCardSubtitleStyle(),
                         color = SettingsMuted,
                     )
                 }

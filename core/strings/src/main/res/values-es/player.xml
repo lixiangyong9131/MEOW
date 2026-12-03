@@ -121,4 +121,10 @@
     <string name="player_pip">PiP</string>
     <string name="player_fullscreen">Pantalla completa</string>
     <string name="player_exit_fullscreen">Salir de pantalla completa</string>
+    <string name="player_next_source">Otra fuente</string>
+    <string name="player_source_badge">Fuente %1$d/%2$d · %3$s</string>
+    <string name="player_switched_source_manual">Fuente %1$d/%2$d · %3$s</string>
+    <string name="player_portrait_sources_count">Fuentes (%1$d)</string>
+    <string name="player_portrait_season_chip">T%1$d</string>
+    <string name="player_portrait_no_episodes">Sin episodios disponibles</string>
 </resources>

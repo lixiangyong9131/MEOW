@@ -2,6 +2,7 @@ package com.shieldstream.tv.data.repository
 
 import com.shieldstream.tv.model.CatalogItem
 import com.shieldstream.tv.model.MediaType
+import com.shieldstream.tv.model.PythonBytesDecoder
 import com.shieldstream.tv.network.dto.TmdbImageDto
 import com.shieldstream.tv.network.dto.TmdbImagesDto
 import com.shieldstream.tv.network.dto.TmdbMovieDto
@@ -45,26 +46,26 @@ internal fun TmdbMovieDto.toCatalogItem() = CatalogItem(
     id = id.toString(),
     imdbId = null,
     type = MediaType.MOVIE,
-    title = title,
-    overview = overview,
+    title = PythonBytesDecoder.decode(title),
+    overview = PythonBytesDecoder.decode(overview),
     posterUrl = poster_path?.let(TmdbImages::poster),
     backdropUrl = backdrop_path?.let(TmdbImages::backdrop),
     year = release_date?.take(4)?.toIntOrNull(),
     rating = vote_average.toFloat(),
-    genres = genres,
+    genres = genres.map(PythonBytesDecoder::decode),
 )
 
 internal fun TmdbTvDto.toCatalogItem() = CatalogItem(
     id = id.toString(),
     imdbId = null,
     type = MediaType.TV,
-    title = name,
-    overview = overview,
+    title = PythonBytesDecoder.decode(name),
+    overview = PythonBytesDecoder.decode(overview),
     posterUrl = poster_path?.let(TmdbImages::poster),
     backdropUrl = backdrop_path?.let(TmdbImages::backdrop),
     year = first_air_date?.take(4)?.toIntOrNull(),
     rating = vote_average.toFloat(),
-    genres = genres,
+    genres = genres.map(PythonBytesDecoder::decode),
 )
 
 internal fun TmdbSearchResultDto.toCatalogItemOrNull(): CatalogItem? {
@@ -77,12 +78,12 @@ internal fun TmdbSearchResultDto.toCatalogItemOrNull(): CatalogItem? {
         id = id.toString(),
         imdbId = null,
         type = type,
-        title = title ?: name ?: "",
-        overview = overview,
+        title = PythonBytesDecoder.decode(title ?: name ?: ""),
+        overview = PythonBytesDecoder.decode(overview),
         posterUrl = poster_path?.let(TmdbImages::poster),
         backdropUrl = backdrop_path?.let(TmdbImages::backdrop),
         year = (release_date ?: first_air_date)?.take(4)?.toIntOrNull(),
         rating = vote_average.toFloat(),
-        genres = genres,
+        genres = genres.map(PythonBytesDecoder::decode),
     )
 }

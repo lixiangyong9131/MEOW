@@ -372,7 +372,7 @@ fun UpdateCard(
         Column(Modifier.weight(1f)) {
             Text(
                 text = localizedStringResource(StringsR.string.update_button_title),
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
                 color = Color.White,
             )
             Spacer(Modifier.height(2.dp))

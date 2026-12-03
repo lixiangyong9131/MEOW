@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.shieldstream.tv.domain.ApiKeysRepository
 import com.shieldstream.tv.domain.KeyCheck
 import com.shieldstream.tv.domain.SettingsRepository
+import com.shieldstream.tv.domain.mapConcurrent
 import com.shieldstream.tv.model.CmsSource
 import com.shieldstream.tv.model.CmsSources
 import com.shieldstream.tv.strings.R as StringsR
@@ -32,6 +33,7 @@ data class CmsSourceTestStatus(
     val checking: Boolean = false,
     val detail: String? = null,
     val error: Boolean = false,
+    val latencyMs: Long? = null,
 )
 
 @HiltViewModel
@@ -50,6 +52,9 @@ class CmsSourcesViewModel @Inject constructor(
 
     private val _testStatus = MutableStateFlow<Map<String, CmsSourceTestStatus>>(emptyMap())
     val testStatus: StateFlow<Map<String, CmsSourceTestStatus>> = _testStatus.asStateFlow()
+
+    private val _testingAll = MutableStateFlow(false)
+    val testingAll: StateFlow<Boolean> = _testingAll.asStateFlow()
 
     fun openEditor(id: String? = null) {
         if (id == null) {
@@ -163,17 +168,65 @@ class CmsSourcesViewModel @Inject constructor(
         if (_testStatus.value[id]?.checking == true) return
         viewModelScope.launch {
             val source = latestSources().firstOrNull { it.id == id } ?: return@launch
-            _testStatus.value += id to CmsSourceTestStatus(checking = true)
-            when (val result = apiKeys.checkCmsSource(source.url)) {
-                is KeyCheck.Valid -> _testStatus.value += id to CmsSourceTestStatus(
-                    detail = result.detail ?: texts.get(StringsR.string.settings_connected),
-                    error = false,
-                )
-                is KeyCheck.Invalid -> _testStatus.value += id to CmsSourceTestStatus(
-                    detail = result.message,
-                    error = true,
-                )
+            probeSource(source)
+        }
+    }
+
+    fun testAll() {
+        if (_testingAll.value) return
+        _testingAll.value = true
+        viewModelScope.launch {
+            try {
+                val current = latestSources()
+                _testStatus.value += current.associate { it.id to CmsSourceTestStatus(checking = true) }
+                current.mapConcurrent(concurrency = 4) { source ->
+                    probeSource(source)
+                }
+            } finally {
+                _testingAll.value = false
             }
+        }
+    }
+
+    fun sortByLatency() {
+        viewModelScope.launch {
+            val statuses = _testStatus.value
+            val current = latestSources()
+            val sorted = current.sortedWith(
+                compareBy<CmsSource>(
+                    { src ->
+                        val st = statuses[src.id]
+                        when {
+                            st != null && !st.error && st.latencyMs != null -> 0
+                            st == null -> 1
+                            else -> 2
+                        }
+                    },
+                    { src -> statuses[src.id]?.latencyMs ?: Long.MAX_VALUE },
+                ),
+            )
+            if (sorted != current) {
+                settings.setCmsSources(sorted)
+            }
+        }
+    }
+
+    private suspend fun probeSource(source: CmsSource) {
+        _testStatus.value += source.id to CmsSourceTestStatus(checking = true)
+        val startNs = System.nanoTime()
+        val result = apiKeys.checkCmsSource(source.url)
+        val latencyMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
+        _testStatus.value += source.id to when (result) {
+            is KeyCheck.Valid -> CmsSourceTestStatus(
+                detail = "${latencyMs} ms · ${result.detail ?: texts.get(StringsR.string.settings_connected)}",
+                error = false,
+                latencyMs = latencyMs,
+            )
+            is KeyCheck.Invalid -> CmsSourceTestStatus(
+                detail = result.message,
+                error = true,
+                latencyMs = null,
+            )
         }
     }
 

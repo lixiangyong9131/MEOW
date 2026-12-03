@@ -57,12 +57,12 @@ internal fun AutoNextCard(viewModel: SettingsViewModel = hiltViewModel()) {
             Column(Modifier.weight(1f)) {
                 Text(
                     localizedStringResource(StringsR.string.settings_autoplay_next_episode),
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    style = settingsCardTitleStyle(),
                     color = Color.White,
                 )
                 Text(
                     localizedStringResource(StringsR.string.settings_shows_during_the_credits_next_episode_appears),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = settingsCardSubtitleStyle(),
                     color = SettingsMuted,
                 )
             }
@@ -75,6 +75,74 @@ internal fun AutoNextCard(viewModel: SettingsViewModel = hiltViewModel()) {
                 SegmentOption(localizedStringResource(StringsR.string.settings_on), selected = enabled)
                 SegmentOption(localizedStringResource(StringsR.string.settings_off_9847b4), selected = !enabled)
             }
+        }
+    }
+}
+
+@Composable
+internal fun WifiOnlyDownloadsCard(viewModel: SettingsViewModel = hiltViewModel()) {
+    val enabled by viewModel.wifiOnlyDownloads.collectAsStateWithLifecycle()
+    FocusCard(
+        onClick = { viewModel.setWifiOnlyDownloads(!enabled) },
+        modifier = Modifier.onPreviewKeyEvent { event ->
+            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            when (event.key) {
+                Key.DirectionLeft -> { viewModel.setWifiOnlyDownloads(true); true }
+                Key.DirectionRight -> { viewModel.setWifiOnlyDownloads(false); true }
+                else -> false
+            }
+        },
+    ) { _ ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    localizedStringResource(StringsR.string.settings_wifi_only_downloads),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+                    color = Color.White,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    localizedStringResource(StringsR.string.settings_wifi_only_downloads_detail),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SettingsMuted,
+                )
+            }
+            Spacer(Modifier.width(16.dp))
+            Row(
+                Modifier
+                    .background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(50))
+                    .padding(4.dp),
+            ) {
+                SegmentOption(localizedStringResource(StringsR.string.settings_on), selected = enabled)
+                SegmentOption(localizedStringResource(StringsR.string.settings_off_9847b4), selected = !enabled)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun OfflineDownloadsCard(onClick: () -> Unit) {
+    FocusCard(onClick = onClick) { _ ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    localizedStringResource(StringsR.string.settings_offline_downloads),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+                    color = Color.White,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    localizedStringResource(StringsR.string.settings_offline_downloads_detail),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SettingsMuted,
+                )
+            }
+            Spacer(Modifier.width(16.dp))
+            Text(
+                text = localizedStringResource(StringsR.string.settings_offline_downloads_open),
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = Color.White,
+            )
         }
     }
 }
@@ -97,12 +165,12 @@ internal fun SmartAdFilterCard(viewModel: SettingsViewModel = hiltViewModel()) {
             Column(Modifier.weight(1f)) {
                 Text(
                     localizedStringResource(StringsR.string.settings_smart_ad_filter),
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    style = settingsCardTitleStyle(),
                     color = Color.White,
                 )
                 Text(
                     localizedStringResource(StringsR.string.settings_smart_ad_filter_detail),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = settingsCardSubtitleStyle(),
                     color = SettingsMuted,
                 )
             }
@@ -137,12 +205,12 @@ internal fun SwitchPickedSourceCard(viewModel: SettingsViewModel = hiltViewModel
             Column(Modifier.weight(1f)) {
                 Text(
                     localizedStringResource(StringsR.string.settings_switch_picked_source),
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    style = settingsCardTitleStyle(),
                     color = Color.White,
                 )
                 Text(
                     localizedStringResource(StringsR.string.settings_switch_picked_source_detail),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = settingsCardSubtitleStyle(),
                     color = SettingsMuted,
                 )
             }
@@ -177,12 +245,12 @@ internal fun TracksPanelStyleCard(viewModel: SettingsViewModel = hiltViewModel()
             Column(Modifier.weight(1f)) {
                 Text(
                     localizedStringResource(StringsR.string.settings_tracks_panel),
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    style = settingsCardTitleStyle(),
                     color = Color.White,
                 )
                 Text(
                     localizedStringResource(StringsR.string.settings_tracks_panel_hint),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = settingsCardSubtitleStyle(),
                     color = SettingsMuted,
                 )
             }
@@ -217,12 +285,12 @@ internal fun AutoSkipIntroCard(viewModel: SettingsViewModel = hiltViewModel()) {
             Column(Modifier.weight(1f)) {
                 Text(
                     localizedStringResource(StringsR.string.settings_auto_skip_intro),
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    style = settingsCardTitleStyle(),
                     color = Color.White,
                 )
                 Text(
                     localizedStringResource(StringsR.string.settings_auto_skip_intro_hint),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = settingsCardSubtitleStyle(),
                     color = SettingsMuted,
                 )
             }
@@ -256,12 +324,12 @@ internal fun MatchContentFrameRateCard(enabled: Boolean, onChange: (Boolean) -> 
             Column(Modifier.weight(1f)) {
                 Text(
                     localizedStringResource(StringsR.string.settings_match_content_frame_rate),
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    style = settingsCardTitleStyle(),
                     color = Color.White,
                 )
                 Text(
                     localizedStringResource(StringsR.string.settings_match_content_frame_rate_explanation),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = settingsCardSubtitleStyle(),
                     color = SettingsMuted,
                 )
             }
@@ -295,12 +363,12 @@ internal fun ExperimentalSyncCard(enabled: Boolean, onChange: (Boolean) -> Unit)
             Column(Modifier.weight(1f)) {
                 Text(
                     localizedStringResource(StringsR.string.settings_experimental_subtitle_sync),
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    style = settingsCardTitleStyle(),
                     color = Color.White,
                 )
                 Text(
                     localizedStringResource(StringsR.string.settings_sync_demux_explanation),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = settingsCardSubtitleStyle(),
                     color = SettingsMuted,
                 )
             }
@@ -333,7 +401,7 @@ internal fun DeviceOptimizationCard(
             Column(Modifier.weight(1f)) {
                 Text(
                     localizedStringResource(StringsR.string.settings_device_optimization),
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    style = settingsCardTitleStyle(),
                     color = Color.White,
                 )
                 Text(
@@ -387,7 +455,7 @@ internal fun SeekModeCard(thumbnails: Boolean, enabled: Boolean, onChange: (Bool
             Column(Modifier.weight(1f)) {
                 Text(
                     localizedStringResource(StringsR.string.settings_seeking_in_the_player),
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    style = settingsCardTitleStyle(),
                     color = Color.White,
                 )
                 Text(
@@ -436,7 +504,7 @@ internal fun BufferCard(seconds: Int, enabled: Boolean, onChange: (Int) -> Unit)
             Column(Modifier.weight(1f)) {
                 Text(
                     localizedStringResource(StringsR.string.settings_player_buffer),
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    style = settingsCardTitleStyle(),
                     color = Color.White,
                 )
                 Text(

@@ -77,6 +77,7 @@ fun UnifiedHomeScreen(
     LaunchedEffect(Unit) { viewModel.loadUnified() }
     val state by viewModel.unifiedState.collectAsStateWithLifecycle()
     val myListKeys by viewModel.myListKeys.collectAsStateWithLifecycle()
+    val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
 
     when (val s = state) {
         UnifiedHomeUiState.Loading -> HomeSkeleton(modifier = Modifier.fillMaxSize())
@@ -152,6 +153,8 @@ fun UnifiedHomeScreen(
                     scrollToSectionRequest = scrollToSectionRequest,
                     onScrollToSectionConsumed = onScrollToSectionConsumed,
                     onHeroBackdropChange = onHeroBackdropChange,
+                    isRefreshing = isRefreshing,
+                    onRefresh = if (adaptive.useBottomNav) viewModel::refreshUnified else null,
                 )
             }
         }

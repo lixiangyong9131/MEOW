@@ -86,6 +86,7 @@ fun MainScreen(
 ) {
     var activeSection by rememberSaveable { mutableStateOf(RailDestination.HOME) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
+    var overlayPage by rememberSaveable { mutableStateOf<RailDestination?>(null) }
     var railOpen by rememberSaveable { mutableStateOf(false) }
     var exitPromptVisible by remember { mutableStateOf(false) }
     var backToTopTick by remember { mutableStateOf(0) }
@@ -101,7 +102,7 @@ fun MainScreen(
 
     val adaptive = LocalAdaptiveLayout.current
     val useBottomNav = adaptive.useBottomNav
-    val selectedRail = if (searchOpen) RailDestination.SEARCH else activeSection
+    val selectedRail = overlayPage ?: if (searchOpen) RailDestination.SEARCH else activeSection
 
     val onSelectDestination: (RailDestination) -> Unit = { dest ->
         exitPromptVisible = false
@@ -111,6 +112,7 @@ fun MainScreen(
                 onOpenSettings()
             }
             RailDestination.SEARCH -> {
+                overlayPage = null
                 searchOpen = true
                 railOpen = false
                 if (!useBottomNav) {
@@ -120,12 +122,20 @@ fun MainScreen(
                     }
                 }
             }
+            RailDestination.MY_LIST,
+            RailDestination.EPISODES,
+            -> {
+                searchOpen = false
+                overlayPage = dest
+                railOpen = false
+            }
             RailDestination.HOME,
             RailDestination.TV,
             RailDestination.MOVIES,
             RailDestination.ANIME,
             -> {
                 searchOpen = false
+                overlayPage = null
                 railOpen = false
                 activeSection = dest
                 scrollJumpTick++
@@ -173,9 +183,9 @@ fun MainScreen(
         when (
             resolveMainBackOutcome(
                 categoryOpen = false,
-                searchOpen = searchOpen,
+                searchOpen = searchOpen || overlayPage != null,
                 topBarFocused = railOpen,
-                onHomeSection = activeSection == RailDestination.HOME,
+                onHomeSection = activeSection == RailDestination.HOME && overlayPage == null,
                 exitArmed = exitPromptVisible,
                 useBottomNav = useBottomNav,
             )
@@ -183,6 +193,7 @@ fun MainScreen(
             MainBackOutcome.CLOSE_CATEGORY -> Unit
             MainBackOutcome.CLOSE_SEARCH -> {
                 searchOpen = false
+                overlayPage = null
                 railOpen = false
                 exitPromptVisible = false
                 scope.launch { feedRequester.requestFocusWithRetry() }
@@ -223,7 +234,7 @@ fun MainScreen(
                 Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .then(if (searchOpen && !useBottomNav) Modifier.padding(start = RailCollapsedWidth) else Modifier)
+                    .then(if ((searchOpen || overlayPage != null) && !useBottomNav) Modifier.padding(start = RailCollapsedWidth) else Modifier)
                     .focusProperties { canFocus = !railOpen },
             ) {
                 if (searchOpen) {
@@ -234,6 +245,14 @@ fun MainScreen(
                             initialFocusRequester = searchRequester,
                             onOpenRail = if (useBottomNav) null else openRail,
                         )
+                    }
+                } else if (overlayPage == RailDestination.MY_LIST) {
+                    saveable.SaveableStateProvider("tab_my_list") {
+                        MyListScreen(onItemClick = onOpenItem)
+                    }
+                } else if (overlayPage == RailDestination.EPISODES) {
+                    saveable.SaveableStateProvider("tab_episodes") {
+                        EpisodeCenterScreen(onOpenEpisode = onOpenNewEpisode)
                     }
                 } else {
                     saveable.SaveableStateProvider("unified_feed") {

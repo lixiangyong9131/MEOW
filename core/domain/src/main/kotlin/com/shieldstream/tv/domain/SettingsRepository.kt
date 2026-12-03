@@ -130,6 +130,16 @@ interface SettingsRepository {
     val cmsSources: Flow<List<CmsSource>> get() = kotlinx.coroutines.flow.flowOf(CmsSources.DEFAULT_SOURCES)
     suspend fun setCmsSources(sources: List<CmsSource>) {}
 
+    /** Restrict background offline downloads to unmetered (Wi-Fi) networks when enabled. */
+    val wifiOnlyDownloads: Flow<Boolean> get() = kotlinx.coroutines.flow.flowOf(false)
+    val wifiOnlyDownloadsEnabled: Boolean get() = false
+    suspend fun setWifiOnlyDownloads(enabled: Boolean) {}
+
+    /** Enable local-network cast and sync receiver on TV devices. */
+    val lanReceiverEnabled: Flow<Boolean> get() = kotlinx.coroutines.flow.flowOf(true)
+    val lanReceiverDefaultEnabled: Boolean get() = true
+    suspend fun setLanReceiverEnabled(enabled: Boolean) {}
+
     companion object {
         const val DEFAULT_HOME_ROW_ITEM_LIMIT = 20
         const val MIN_HOME_ROW_ITEM_LIMIT = 10

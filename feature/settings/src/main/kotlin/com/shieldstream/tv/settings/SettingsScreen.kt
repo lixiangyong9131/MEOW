@@ -117,6 +117,7 @@ fun SettingsScreen(
     onOpenAddons: () -> Unit = {},
     onOpenCmsSources: () -> Unit = {},
     onOpenRequests: () -> Unit = {},
+    onOpenDownloads: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -154,6 +155,7 @@ fun SettingsScreen(
                     onOpenSetup = onOpenSetup,
                     onOpenPhoneConfig = onOpenPhoneConfig,
                     onOpenCmsSources = onOpenCmsSources,
+                    onOpenDownloads = onOpenDownloads,
                     cmsEnabledCount = cmsSources.count { it.enabled },
                     cmsTotalCount = cmsSources.size,
                     onOpenRequests = onOpenRequests,
@@ -198,6 +200,7 @@ private fun NetflixSettingsLayout(
     onOpenSetup: () -> Unit,
     onOpenPhoneConfig: () -> Unit,
     onOpenCmsSources: () -> Unit,
+    onOpenDownloads: () -> Unit,
     cmsEnabledCount: Int,
     cmsTotalCount: Int,
     onOpenRequests: () -> Unit,
@@ -330,6 +333,12 @@ private fun NetflixSettingsLayout(
                         )
                     }
                     if (!adaptive.isTv) {
+                        item(key = "wifi_only_downloads") {
+                            WifiOnlyDownloadsCard()
+                        }
+                        item(key = "offline_downloads_entry") {
+                            OfflineDownloadsCard(onClick = onOpenDownloads)
+                        }
                         item(key = "download_storage") {
                             DownloadStorageCard()
                         }
@@ -339,6 +348,9 @@ private fun NetflixSettingsLayout(
                 SettingsSectionTab.SYSTEM -> {
                     item(key = "update") {
                         UpdateCard(modifier = Modifier.focusRequester(contentFirstRequester))
+                    }
+                    item(key = "lan_sync") {
+                        LanSyncCard()
                     }
                     item(key = "clear_cache") {
                         ClearCacheCard()

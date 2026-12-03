@@ -76,6 +76,8 @@ class DetailsViewModel @Inject constructor(
     /** Descargas (para enseñar el estado en la ficha y reproducir lo descargado). */
     val downloadList: StateFlow<List<com.shieldstream.tv.model.Download>> = downloads.downloads
     val plannerProgress: StateFlow<PlannerProgress?> = planner.progress
+    val wifiOnlyDownloads: StateFlow<Boolean> = settings.wifiOnlyDownloads
+        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
 
     init {
         viewModelScope.launch { planner.messages.collect { msg -> updateContent { it.copy(message = msg) } } }

@@ -122,4 +122,10 @@
     <string name="player_pip">画中画</string>
     <string name="player_fullscreen">全屏</string>
     <string name="player_exit_fullscreen">退出全屏</string>
+    <string name="player_next_source">下一源</string>
+    <string name="player_source_badge">线路 %1$d/%2$d · %3$s</string>
+    <string name="player_switched_source_manual">已切换线路 %1$d/%2$d · %3$s</string>
+    <string name="player_portrait_sources_count">切换线路 (%1$d)</string>
+    <string name="player_portrait_season_chip">第 %1$d 季</string>
+    <string name="player_portrait_no_episodes">暂无可选剧集</string>
 </resources>

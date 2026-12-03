@@ -224,6 +224,8 @@ class HomeViewModel @Inject constructor(
     private var unifiedJob: Job? = null
     private val _unifiedCatalog = MutableStateFlow<Map<HomeFilter, List<CatalogRow>>?>(null)
     private val _unifiedError = MutableStateFlow<String?>(null)
+    private val _isRefreshing = MutableStateFlow(false)
+    val isRefreshing: StateFlow<Boolean> = _isRefreshing
     private val includeCachedFlow = MutableStateFlow(false)
 
     private val cachedRows: StateFlow<List<CatalogRow>> = combine(
@@ -847,11 +849,21 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    fun refreshUnified() {
+        if (_isRefreshing.value) return
+        _isRefreshing.value = true
+        catalogRepository.forceRefreshHome()
+        loadUnified(force = true, silent = true)
+    }
+
     fun loadUnified(force: Boolean = false, silent: Boolean = false) {
         unifiedMode = true
         filterFlow.value = HomeFilter.ALL
         val limit = rowItemLimit.value
-        if (!force && loadedLimit == limit && _unifiedCatalog.value != null) return
+        if (!force && loadedLimit == limit && _unifiedCatalog.value != null) {
+            _isRefreshing.value = false
+            return
+        }
         if (force) {
             extraRowItems.value = emptyMap()
             rowNextPage.clear()
@@ -861,41 +873,45 @@ class HomeViewModel @Inject constructor(
         unifiedJob?.cancel()
         loadedLimit = limit
         unifiedJob = viewModelScope.launch {
-            if (!(silent && _unifiedCatalog.value != null)) {
-                _unifiedCatalog.value = null
-            }
-            _unifiedError.value = null
-            val tvJob = async { runCatching { catalogRepository.getHome(HomeFilter.TV, limit) } }
-            val moviesJob = async { runCatching { catalogRepository.getHome(HomeFilter.MOVIES, limit) } }
-            val animeJob = async { runCatching { catalogRepository.getHome(HomeFilter.ANIME, limit) } }
-
-            val collected = linkedMapOf<HomeFilter, List<CatalogRow>>()
-            val tvResult = tvJob.await()
-            val moviesResult = moviesJob.await()
-            val tvRows = tvResult.getOrNull().orEmpty()
-            val moviesRows = moviesResult.getOrNull().orEmpty()
-            if (tvRows.isNotEmpty()) collected[HomeFilter.TV] = tvRows
-            if (moviesRows.isNotEmpty()) collected[HomeFilter.MOVIES] = moviesRows
-            if (collected.isNotEmpty()) {
-                _unifiedCatalog.value = collected.toMap()
-            }
-
-            val animeResult = animeJob.await()
-            val animeRows = animeResult.getOrNull().orEmpty()
-            if (animeRows.isNotEmpty()) {
-                collected[HomeFilter.ANIME] = animeRows
-                _unifiedCatalog.value = collected.toMap()
-            }
-
-            if (collected.isEmpty()) {
-                val firstError = tvResult.exceptionOrNull()
-                    ?: moviesResult.exceptionOrNull()
-                    ?: animeResult.exceptionOrNull()
+            try {
                 if (!(silent && _unifiedCatalog.value != null)) {
-                    _unifiedCatalog.value = emptyMap()
-                    _unifiedError.value = firstError?.message
-                        ?: texts.get(StringsR.string.home_couldn_t_load_the_catalog_check_your)
+                    _unifiedCatalog.value = null
                 }
+                _unifiedError.value = null
+                val tvJob = async { runCatching { catalogRepository.getHome(HomeFilter.TV, limit) } }
+                val moviesJob = async { runCatching { catalogRepository.getHome(HomeFilter.MOVIES, limit) } }
+                val animeJob = async { runCatching { catalogRepository.getHome(HomeFilter.ANIME, limit) } }
+
+                val collected = linkedMapOf<HomeFilter, List<CatalogRow>>()
+                val tvResult = tvJob.await()
+                val moviesResult = moviesJob.await()
+                val tvRows = tvResult.getOrNull().orEmpty()
+                val moviesRows = moviesResult.getOrNull().orEmpty()
+                if (tvRows.isNotEmpty()) collected[HomeFilter.TV] = tvRows
+                if (moviesRows.isNotEmpty()) collected[HomeFilter.MOVIES] = moviesRows
+                if (collected.isNotEmpty()) {
+                    _unifiedCatalog.value = collected.toMap()
+                }
+
+                val animeResult = animeJob.await()
+                val animeRows = animeResult.getOrNull().orEmpty()
+                if (animeRows.isNotEmpty()) {
+                    collected[HomeFilter.ANIME] = animeRows
+                    _unifiedCatalog.value = collected.toMap()
+                }
+
+                if (collected.isEmpty()) {
+                    val firstError = tvResult.exceptionOrNull()
+                        ?: moviesResult.exceptionOrNull()
+                        ?: animeResult.exceptionOrNull()
+                    if (!(silent && _unifiedCatalog.value != null)) {
+                        _unifiedCatalog.value = emptyMap()
+                        _unifiedError.value = firstError?.message
+                            ?: texts.get(StringsR.string.home_couldn_t_load_the_catalog_check_your)
+                    }
+                }
+            } finally {
+                _isRefreshing.value = false
             }
         }
     }

@@ -71,6 +71,36 @@ fun AppNavHost(
 ) {
     val navController = rememberNavController()
     val watchNextNavigation: WatchNextNavigationViewModel = hiltViewModel()
+    val lanReceiver: LanReceiverViewModel = hiltViewModel()
+    val isTvLayout = com.shieldstream.tv.ui.theme.LocalAdaptiveLayout.current.isTv
+    val lanReceiverEnabled by lanReceiver.receiverEnabled.collectAsState()
+    LaunchedEffect(isTvLayout, lanReceiverEnabled) {
+        if (isTvLayout && lanReceiverEnabled) {
+            val deviceName = android.os.Build.MODEL?.takeIf { it.isNotBlank() } ?: "MEOW TV"
+            lanReceiver.startReceiver(deviceName, BuildConfig.VERSION_NAME)
+        } else {
+            lanReceiver.stopReceiver()
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { lanReceiver.stopReceiver() }
+    }
+    LaunchedEffect(lanReceiver) {
+        lanReceiver.incomingCasts.collect { cast ->
+            val target = if (cast.season != null && cast.episode != null) {
+                EpisodeTarget(season = cast.season!!, number = cast.episode!!)
+            } else {
+                null
+            }
+            if (navController.currentDestination?.route in WATCH_NEXT_INTERRUPT_ROUTES ||
+                navController.currentDestination?.route == "details"
+            ) {
+                navController.popBackStack("main", inclusive = false)
+            }
+            holder.selectItem(cast.item, target, playImmediately = cast.playImmediately)
+            navController.navigate("details") { launchSingleTop = true }
+        }
+    }
     // Al abrir en frío, la intro de Bambi (mientras se precarga el Inicio) va ENCIMA de "¿Quién está viendo?", que ya
     // está debajo: al terminar, la película avanza y el fotograma siguiente es esa pantalla (reveal 0→1, IntroReveal).
     // Modified build: skip setup wizard / profile picker / cold intro; land on Home directly.
@@ -355,6 +385,7 @@ fun AppNavHost(
                 onOpenAddons = { navController.navigate("addons") },
                 onOpenCmsSources = { navController.navigate("cms_sources") },
                 onOpenRequests = { navController.navigate("requests") },
+                onOpenDownloads = { navController.navigate("downloads") },
             )
         }
         composable("addons") { entry ->

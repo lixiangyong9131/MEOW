@@ -109,7 +109,7 @@ class DownloadPlanner @Inject constructor(
                 val skipped = AtomicInteger(0)
                 val doneCount = AtomicInteger(0)
                 val noSpaceHit = AtomicBoolean(false)
-                var lastProblem: String? = null
+                val lastProblem = AtomicReference<String?>(null)
                 val concurrency = Semaphore(PLAN_CONCURRENCY)
                 _progress.value = PlannerProgress(item.title, 0, targets.size)
 
@@ -144,7 +144,7 @@ class DownloadPlanner @Inject constructor(
                                     return@withPermit
                                 }
                                 if (source == null) {
-                                    lastProblem = texts.get(StringsR.string.downloads_no_source)
+                                    lastProblem.set(texts.get(StringsR.string.downloads_no_source))
                                     _progress.value = PlannerProgress(item.title, doneCount.incrementAndGet(), targets.size)
                                     return@withPermit
                                 }
@@ -169,9 +169,9 @@ class DownloadPlanner @Inject constructor(
                                 when (val result = downloads.enqueue(request, source.sizeBytes)) {
                                     DownloadEnqueueResult.Started -> started.incrementAndGet()
                                     DownloadEnqueueResult.AlreadyDownloaded, DownloadEnqueueResult.AlreadyRunning -> skipped.incrementAndGet()
-                                    DownloadEnqueueResult.NoStorage -> lastProblem = texts.get(StringsR.string.downloads_no_storage)
+                                    DownloadEnqueueResult.NoStorage -> lastProblem.set(texts.get(StringsR.string.downloads_no_storage))
                                     is DownloadEnqueueResult.NoSpace -> {
-                                        lastProblem = texts.get(StringsR.string.downloads_no_space, gb(result.neededBytes), gb(result.freeBytes))
+                                        lastProblem.set(texts.get(StringsR.string.downloads_no_space, gb(result.neededBytes), gb(result.freeBytes)))
                                         noSpaceHit.set(true)
                                     }
                                 }
@@ -181,7 +181,7 @@ class DownloadPlanner @Inject constructor(
                     }.awaitAll()
                 }
                 _progress.value = null
-                _messages.tryEmit(summary(started.get(), skipped.get(), lastProblem))
+                _messages.tryEmit(summary(started.get(), skipped.get(), lastProblem.get()))
             }
         }
     }

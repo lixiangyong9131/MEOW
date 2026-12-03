@@ -27,7 +27,8 @@
     <string name="downloads_play">Reproducir</string>
     <string name="downloads_cancel">Cancelar</string>
     <string name="downloads_download_episode">Descargar episodio</string>
-    <string name="downloads_empty">Aún no has descargado nada. En la ficha de una película o serie: Más → Descargar.</string>
+    <string name="downloads_empty_title">Sin descargas sin conexión</string>
+    <string name="downloads_empty">En la ficha de una película o serie, pulsa Guardar offline para ver sin conexión.</string>
     <string name="downloads_storage">Carpeta de descargas</string>
     <string name="downloads_storage_hint">Dónde se guardan las películas y episodios descargados. Izquierda/derecha para cambiarla.</string>
     <string name="downloads_storage_free">%1$s libres de %2$s</string>
@@ -74,4 +75,8 @@
     <string name="downloads_picker_start_empty">Selecciona episodios</string>
     <string name="downloads_picker_manage">Gestionar (%1$d)</string>
     <string name="downloads_show_clear_all">Borrar toda la serie</string>
+    <string name="downloads_cellular_title">Modo de datos móviles</string>
+    <string name="downloads_cellular_message">No hay conexión Wi-Fi. Continuar consumirá datos móviles. ¿Iniciar descarga?</string>
+    <string name="downloads_cellular_wifi_only_message">No hay Wi-Fi y «Solo Wi-Fi» está activado: quedará en espera hasta conectarte a Wi-Fi. ¿Añadir a la cola?</string>
+    <string name="downloads_cellular_confirm">Descargar</string>
 </resources>

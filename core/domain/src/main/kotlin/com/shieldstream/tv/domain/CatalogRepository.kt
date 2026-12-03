@@ -34,6 +34,9 @@ interface CatalogRepository {
     /** A partir de ahora, lo guardado con más de 30 minutos se vuelve a pedir a la red en vez de enseñarse. */
     fun invalidateHome()
 
+    /** Forces the next home load to bypass in-memory and disk cache freshness windows. */
+    fun forceRefreshHome() = invalidateHome()
+
     suspend fun getCategoryRows(category: Category, filter: HomeFilter): List<CatalogRow>
 
     suspend fun trending(): List<CatalogItem>

@@ -14,9 +14,11 @@ import androidx.work.WorkManager
 import androidx.work.workDataOf
 import com.shieldstream.tv.domain.DownloadEnqueueResult
 import com.shieldstream.tv.domain.DownloadsRepository
+import com.shieldstream.tv.domain.SettingsRepository
 import com.shieldstream.tv.model.Download
 import com.shieldstream.tv.model.DownloadStatus
 import com.shieldstream.tv.model.MediaType
+import com.shieldstream.tv.model.PythonBytesDecoder
 import com.shieldstream.tv.model.StorageOption
 import com.shieldstream.tv.strings.R as StringsR
 import com.shieldstream.tv.strings.Texts
@@ -37,10 +39,21 @@ import javax.inject.Singleton
  * almacenamiento; a cambio, Android borra esa carpeta si se desinstala la app.
  */
 @Singleton
-class DownloadsRepositoryImpl @Inject constructor(
-    @ApplicationContext private val context: Context,
+class DownloadsRepositoryImpl private constructor(
+    private val context: Context,
     private val texts: Texts,
+    private val settings: SettingsRepository?,
+    @Suppress("UNUSED_PARAMETER") marker: Unit,
 ) : DownloadsRepository {
+
+    @Inject
+    constructor(
+        @ApplicationContext context: Context,
+        texts: Texts,
+        settings: SettingsRepository,
+    ) : this(context, texts, settings, Unit)
+
+    constructor(context: Context, texts: Texts) : this(context, texts, null, Unit)
 
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private val lock = Any()
@@ -100,41 +113,49 @@ class DownloadsRepositoryImpl @Inject constructor(
     }
 
     override fun enqueue(download: Download, expectedBytes: Long): DownloadEnqueueResult {
-        find(download.id)?.let { existing ->
-            when {
-                existing.isDone && File(existing.filePath).exists() -> return DownloadEnqueueResult.AlreadyDownloaded
-                existing.isActive -> return DownloadEnqueueResult.AlreadyRunning
-                else -> delete(existing.id)
+        val scheduledId: String
+        synchronized(lock) {
+            find(download.id)?.let { existing ->
+                when {
+                    existing.isDone && File(existing.filePath).exists() -> return DownloadEnqueueResult.AlreadyDownloaded
+                    existing.isActive -> return DownloadEnqueueResult.AlreadyRunning
+                    else -> delete(existing.id)
+                }
             }
+            val folder = resolveStorage(prefs.getString(KEY_STORAGE, null)) ?: return DownloadEnqueueResult.NoStorage
+            _storagePath.value = folder
+            val dir = File(folder)
+            if (!dir.isDirectory) {
+                dir.mkdirs()
+                if (!dir.isDirectory) return DownloadEnqueueResult.NoStorage
+            }
+            val free = runCatching { StatFs(dir.path).availableBytes }.getOrDefault(Long.MAX_VALUE)
+            // Margen de 500 MB para no dejar la Shield sin sitio.
+            if (expectedBytes > 0 && expectedBytes + SPACE_MARGIN > free) {
+                return DownloadEnqueueResult.NoSpace(expectedBytes, free)
+            }
+            val reservedPaths = _downloads.value.mapTo(HashSet()) { it.filePath }
+            val file = uniqueFile(dir, download.filePath, reservedPaths)
+            val entry = download.copy(
+                filePath = file.path,
+                totalBytes = expectedBytes,
+                downloadedBytes = 0,
+                status = DownloadStatus.QUEUED,
+                error = null,
+                createdAt = System.currentTimeMillis(),
+            )
+            ActiveDownloadRegistry.clearCancelled(entry.id)
+            store(_downloads.value.filterNot { it.id == entry.id } + entry, force = true)
+            scheduledId = entry.id
         }
-        val folder = resolveStorage(prefs.getString(KEY_STORAGE, null)) ?: return DownloadEnqueueResult.NoStorage
-        _storagePath.value = folder
-        val dir = File(folder)
-        if (!dir.exists() && !dir.mkdirs()) return DownloadEnqueueResult.NoStorage
-        val free = runCatching { StatFs(dir.path).availableBytes }.getOrDefault(Long.MAX_VALUE)
-        // Margen de 500 MB para no dejar la Shield sin sitio.
-        if (expectedBytes > 0 && expectedBytes + SPACE_MARGIN > free) {
-            return DownloadEnqueueResult.NoSpace(expectedBytes, free)
-        }
-        val file = uniqueFile(dir, download.filePath)
-        val entry = download.copy(
-            filePath = file.path,
-            totalBytes = expectedBytes,
-            downloadedBytes = 0,
-            status = DownloadStatus.QUEUED,
-            error = null,
-            createdAt = System.currentTimeMillis(),
-        )
-        ActiveDownloadRegistry.clearCancelled(entry.id)
-        synchronized(lock) { store(_downloads.value.filterNot { it.id == entry.id } + entry, force = true) }
-        schedule(entry.id)
+        schedule(scheduledId)
         return DownloadEnqueueResult.Started
     }
 
-    private fun uniqueFile(dir: File, name: String): File {
+    private fun uniqueFile(dir: File, name: String, reservedPaths: Set<String> = emptySet()): File {
         var file = File(dir, name)
         var n = 2
-        while (file.exists()) {
+        while (file.exists() || file.path in reservedPaths) {
             file = File(dir, name.substringBeforeLast('.') + " ($n)." + name.substringAfterLast('.'))
             n++
         }
@@ -142,9 +163,14 @@ class DownloadsRepositoryImpl @Inject constructor(
     }
 
     private fun schedule(id: String) {
+        val networkType = if (settings?.wifiOnlyDownloadsEnabled == true) {
+            NetworkType.UNMETERED
+        } else {
+            NetworkType.CONNECTED
+        }
         val request = OneTimeWorkRequestBuilder<DownloadWorker>()
             .setInputData(workDataOf(DownloadWorker.KEY_ID to id))
-            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(networkType).build())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             .addTag(WORK_TAG)
             .build()
@@ -224,13 +250,13 @@ class DownloadsRepositoryImpl @Inject constructor(
         id = getString("id"),
         itemId = getString("itemId"),
         type = MediaType.valueOf(getString("type")),
-        title = getString("title"),
-        episodeLabel = optStringOrNull("episodeLabel"),
+        title = PythonBytesDecoder.decode(getString("title")),
+        episodeLabel = optStringOrNull("episodeLabel")?.let(PythonBytesDecoder::decode),
         season = if (has("season")) getInt("season") else null,
         episode = if (has("episode")) getInt("episode") else null,
         imdbId = optStringOrNull("imdbId"),
         year = if (has("year")) getInt("year") else null,
-        originalTitle = optStringOrNull("originalTitle"),
+        originalTitle = optStringOrNull("originalTitle")?.let(PythonBytesDecoder::decode),
         posterUrl = optStringOrNull("posterUrl"),
         backdropUrl = optStringOrNull("backdropUrl"),
         url = optString("url"),

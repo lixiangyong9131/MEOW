@@ -138,4 +138,8 @@ abstract class DataModule {
     @Singleton
     abstract fun bindTrackMemoryRepository(impl: TrackMemoryRepositoryImpl): TrackMemoryRepository
 
+    @Binds
+    @Singleton
+    abstract fun bindLanBridge(impl: com.shieldstream.tv.data.repository.LanBridgeImpl): com.shieldstream.tv.domain.LanBridge
+
 }

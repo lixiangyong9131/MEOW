@@ -98,6 +98,24 @@ class SettingsRepositoryImpl @Inject constructor(
         prefs.edit().putBoolean(KEY_HIGH_RES_BACKDROPS, enabled).apply()
         highResBackdropsFlow.value = enabled
     }
+
+    private val wifiOnlyDownloadsFlow = MutableStateFlow(prefs.getBoolean(KEY_WIFI_ONLY_DOWNLOADS, false))
+    override val wifiOnlyDownloads: Flow<Boolean> = wifiOnlyDownloadsFlow
+    override val wifiOnlyDownloadsEnabled: Boolean get() = wifiOnlyDownloadsFlow.value
+
+    override suspend fun setWifiOnlyDownloads(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_WIFI_ONLY_DOWNLOADS, enabled).apply()
+        wifiOnlyDownloadsFlow.value = enabled
+    }
+
+    private val lanReceiverFlow = MutableStateFlow(prefs.getBoolean(KEY_LAN_RECEIVER_ENABLED, true))
+    override val lanReceiverEnabled: Flow<Boolean> = lanReceiverFlow
+    override val lanReceiverDefaultEnabled: Boolean get() = lanReceiverFlow.value
+
+    override suspend fun setLanReceiverEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_LAN_RECEIVER_ENABLED, enabled).apply()
+        lanReceiverFlow.value = enabled
+    }
     override val spanishFirst: Flow<Boolean> = profiles.active
         .map { it.spanishFirst || it.spanishOnlySources }.distinctUntilChanged()
 
@@ -413,6 +431,8 @@ class SettingsRepositoryImpl @Inject constructor(
         const val KEY_SOFT_BACKDROPS = "soft_backdrops"
         const val KEY_INTRO_ALWAYS = "intro_always"
         const val KEY_HIGH_RES_BACKDROPS = "high_res_backdrops"
+        const val KEY_WIFI_ONLY_DOWNLOADS = "wifi_only_downloads"
+        const val KEY_LAN_RECEIVER_ENABLED = "lan_receiver_enabled"
         const val KEY_SEARCH_HISTORY = "search_history_json"
         const val MAX_SEARCH_HISTORY = 10
         const val KEY_AUTO_NEXT = "auto_next_episode"

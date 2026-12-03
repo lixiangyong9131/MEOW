@@ -195,6 +195,13 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { settings.setHighResBackdrops(enabled) }
     }
 
+    val wifiOnlyDownloads: StateFlow<Boolean> =
+        settings.wifiOnlyDownloads.stateIn(viewModelScope, SharingStarted.Eagerly, settings.wifiOnlyDownloadsEnabled)
+
+    fun setWifiOnlyDownloads(enabled: Boolean) {
+        viewModelScope.launch { settings.setWifiOnlyDownloads(enabled) }
+    }
+
     val homeRowItemLimit: StateFlow<Int> = settings.homeRowItemLimit
         .stateIn(
             viewModelScope,

@@ -65,11 +65,11 @@ internal fun FamilyRequestsCard(count: Int, onClick: () -> Unit) {
             Text(
                 localizedStringResource(StringsR.string.settings_family_requests),
                 color = Color.White,
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                style = settingsCardTitleStyle(),
             )
             Text(
                 localizedStringResource(StringsR.string.settings_family_requests_pending, count),
-                style = MaterialTheme.typography.bodyMedium,
+                style = settingsCardSubtitleStyle(),
                 color = SettingsMuted,
             )
         }
@@ -105,12 +105,12 @@ internal fun HomeRowLimitCard(viewModel: SettingsViewModel = hiltViewModel()) {
             Column(Modifier.weight(1f)) {
                 Text(
                     localizedStringResource(StringsR.string.settings_items_per_home_row),
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    style = settingsCardTitleStyle(),
                     color = Color.White,
                 )
                 Text(
                     localizedStringResource(StringsR.string.settings_items_per_home_row_explanation),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = settingsCardSubtitleStyle(),
                     color = SettingsMuted,
                 )
             }
@@ -120,9 +120,9 @@ internal fun HomeRowLimitCard(viewModel: SettingsViewModel = hiltViewModel()) {
                 Text(
                     "$limit",
                     fontFamily = DisplayFont,
-                    fontSize = 34.sp,
+                    fontSize = 22.sp,
                     color = Color.White,
-                    modifier = Modifier.padding(horizontal = 18.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp),
                 )
                 Arrow("▶", enabled = focused && limit < SettingsRepository.MAX_HOME_ROW_ITEM_LIMIT)
             }
@@ -141,7 +141,7 @@ internal fun LightweightModeCard(viewModel: SettingsViewModel = hiltViewModel())
             Column(Modifier.weight(1f)) {
                 Text(
                     localizedStringResource(StringsR.string.settings_lightweight_ui),
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    style = settingsCardTitleStyle(),
                     color = Color.White,
                 )
                 Text(
@@ -217,12 +217,12 @@ internal fun ShowCastCard(viewModel: SettingsViewModel = hiltViewModel()) {
             Column(Modifier.weight(1f)) {
                 Text(
                     localizedStringResource(StringsR.string.settings_show_cast),
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    style = settingsCardTitleStyle(),
                     color = Color.White,
                 )
                 Text(
                     localizedStringResource(StringsR.string.settings_show_cast_hint),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = settingsCardSubtitleStyle(),
                     color = SettingsMuted,
                 )
             }
@@ -268,12 +268,12 @@ internal fun EpisodeNotificationsCard(viewModel: SettingsViewModel = hiltViewMod
             Column(Modifier.weight(1f)) {
                 Text(
                     localizedStringResource(StringsR.string.settings_new_episode_notifications),
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    style = settingsCardTitleStyle(),
                     color = Color.White,
                 )
                 Text(
                     localizedStringResource(StringsR.string.settings_followed_shows_only_checks_for_releases_every),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = settingsCardSubtitleStyle(),
                     color = SettingsMuted,
                 )
             }
@@ -306,7 +306,7 @@ internal fun LanguageCard(current: AppLanguage, onApply: (AppLanguage) -> Unit) 
             Column(Modifier.weight(1f)) {
                 Text(
                     localizedStringResource(StringsR.string.settings_app_language),
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    style = settingsCardTitleStyle(),
                     color = Color.White,
                 )
                 Text(
@@ -315,7 +315,7 @@ internal fun LanguageCard(current: AppLanguage, onApply: (AppLanguage) -> Unit) 
                     } else {
                         localizedStringResource(StringsR.string.settings_menus_titles_and_synopses_and_preferred_audio)
                     },
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = settingsCardSubtitleStyle(),
                     color = if (changing) SettingsAmber else SettingsMuted,
                 )
             }
@@ -346,7 +346,7 @@ internal fun AboutCard() {
             Column(Modifier.weight(1f)) {
                 Text(
                     if (testing) localizedStringResource(StringsR.string.settings_bambi_testing) else "MEOW",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    style = settingsCardTitleStyle(),
                     color = Color.White,
                 )
                 Text(

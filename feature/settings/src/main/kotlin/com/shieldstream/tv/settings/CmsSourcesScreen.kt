@@ -88,6 +88,8 @@ fun CmsSourcesScreen(
     val sources by viewModel.sources.collectAsStateWithLifecycle()
     val editor by viewModel.editor.collectAsStateWithLifecycle()
     val testStatus by viewModel.testStatus.collectAsStateWithLifecycle()
+    val testingAll by viewModel.testingAll.collectAsStateWithLifecycle()
+    val hasLatencyResults = testStatus.values.any { !it.error && it.latencyMs != null }
     var actionsFor by remember { mutableStateOf<CmsSource?>(null) }
     var lastSourceId by remember { mutableStateOf<String?>(null) }
     val firstRequester = remember { FocusRequester() }
@@ -177,35 +179,83 @@ fun CmsSourcesScreen(
                 }
 
                 item(key = "top_actions") {
-                    if (adaptive.useBottomNav) {
-                        ActionTile(
-                            icon = AppIcons.Add,
-                            title = localizedStringResource(StringsR.string.settings_cms_sources_add),
-                            subtitle = localizedStringResource(StringsR.string.settings_cms_sources_add_hint),
-                            onClick = { viewModel.openEditor() },
-                            modifier = Modifier.fillMaxWidth().focusRequester(firstRequester),
-                        )
-                    } else {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (adaptive.useBottomNav) {
                             ActionTile(
                                 icon = AppIcons.Add,
                                 title = localizedStringResource(StringsR.string.settings_cms_sources_add),
                                 subtitle = localizedStringResource(StringsR.string.settings_cms_sources_add_hint),
                                 onClick = { viewModel.openEditor() },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .focusRequester(firstRequester),
+                                modifier = Modifier.fillMaxWidth().focusRequester(firstRequester),
                             )
+                        } else {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                ActionTile(
+                                    icon = AppIcons.Add,
+                                    title = localizedStringResource(StringsR.string.settings_cms_sources_add),
+                                    subtitle = localizedStringResource(StringsR.string.settings_cms_sources_add_hint),
+                                    onClick = { viewModel.openEditor() },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .focusRequester(firstRequester),
+                                )
+                                ActionTile(
+                                    icon = AppIcons.List,
+                                    title = localizedStringResource(StringsR.string.settings_cms_sources_scan_import),
+                                    subtitle = localizedStringResource(StringsR.string.settings_cms_sources_scan_import_hint),
+                                    onClick = onOpenPhoneConfig,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                        if (adaptive.useBottomNav) {
                             ActionTile(
-                                icon = AppIcons.List,
-                                title = localizedStringResource(StringsR.string.settings_cms_sources_scan_import),
-                                subtitle = localizedStringResource(StringsR.string.settings_cms_sources_scan_import_hint),
-                                onClick = onOpenPhoneConfig,
-                                modifier = Modifier.weight(1f),
+                                icon = AppIcons.Bolt,
+                                title = localizedStringResource(
+                                    if (testingAll) StringsR.string.settings_cms_sources_testing_all
+                                    else StringsR.string.settings_cms_sources_test_all,
+                                ),
+                                subtitle = localizedStringResource(StringsR.string.settings_cms_sources_test_all_hint),
+                                onClick = viewModel::testAll,
+                                modifier = Modifier.fillMaxWidth(),
                             )
+                            if (hasLatencyResults) {
+                                ActionTile(
+                                    icon = AppIcons.Trending,
+                                    title = localizedStringResource(StringsR.string.settings_cms_sources_sort_latency),
+                                    subtitle = localizedStringResource(StringsR.string.settings_cms_sources_sort_latency_hint),
+                                    onClick = viewModel::sortByLatency,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        } else {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                ActionTile(
+                                    icon = AppIcons.Bolt,
+                                    title = localizedStringResource(
+                                        if (testingAll) StringsR.string.settings_cms_sources_testing_all
+                                        else StringsR.string.settings_cms_sources_test_all,
+                                    ),
+                                    subtitle = localizedStringResource(StringsR.string.settings_cms_sources_test_all_hint),
+                                    onClick = viewModel::testAll,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (hasLatencyResults) {
+                                    ActionTile(
+                                        icon = AppIcons.Trending,
+                                        title = localizedStringResource(StringsR.string.settings_cms_sources_sort_latency),
+                                        subtitle = localizedStringResource(StringsR.string.settings_cms_sources_sort_latency_hint),
+                                        onClick = viewModel::sortByLatency,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -441,6 +491,7 @@ private fun CmsSourceCard(
                             color = when {
                                 status.checking -> SettingsMuted
                                 status.error -> SettingsRed
+                                (status.latencyMs ?: 0L) >= 1_200L -> SettingsAmber
                                 else -> SettingsGreen
                             },
                             maxLines = 1,

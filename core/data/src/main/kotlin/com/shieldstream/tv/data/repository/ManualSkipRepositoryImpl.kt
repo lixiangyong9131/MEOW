@@ -64,4 +64,34 @@ class ManualSkipRepositoryImpl @Inject constructor(
             .commit()
         _changes.value += 1
     }
+
+    override fun exportAll(): Map<String, ManualSkipRepository.Config> {
+        val keys = prefs.all.keys.mapNotNull { raw ->
+            when {
+                raw.endsWith("_enabled") -> raw.removeSuffix("_enabled")
+                raw.endsWith("_intro") -> raw.removeSuffix("_intro")
+                raw.endsWith("_outro") -> raw.removeSuffix("_outro")
+                else -> null
+            }
+        }.toSet()
+        return keys.associateWith { k ->
+            ManualSkipRepository.Config(
+                enabled = prefs.getBoolean("${k}_enabled", false),
+                introSec = prefs.getInt("${k}_intro", 0),
+                outroSec = prefs.getInt("${k}_outro", 0),
+            )
+        }
+    }
+
+    override fun importAll(configs: Map<String, ManualSkipRepository.Config>) {
+        if (configs.isEmpty()) return
+        val editor = prefs.edit()
+        configs.forEach { (key, config) ->
+            editor.putBoolean("${key}_enabled", config.enabled)
+                .putInt("${key}_intro", config.introSec)
+                .putInt("${key}_outro", config.outroSec)
+        }
+        editor.commit()
+        _changes.value += 1
+    }
 }

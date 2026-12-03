@@ -83,26 +83,26 @@ internal fun DownloadStorageCard(viewModel: DownloadStorageViewModel = hiltViewM
             Column(Modifier.weight(1f)) {
                 Text(
                     localizedStringResource(StringsR.string.downloads_storage),
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    style = settingsCardTitleStyle(),
                     color = Color.White,
                 )
                 Text(
                     localizedStringResource(StringsR.string.downloads_storage_hint),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = settingsCardSubtitleStyle(),
                     color = SettingsMuted,
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
                     localizedStringResource(StringsR.string.downloads_storage_note),
-                    style = MaterialTheme.typography.bodySmall,
+                    style = settingsCardSubtitleStyle(),
                     color = SettingsMuted.copy(alpha = 0.8f),
                 )
             }
-            Spacer(Modifier.width(24.dp))
+            Spacer(Modifier.width(16.dp))
             Column(horizontalAlignment = Alignment.End) {
                 Text(
                     text = if (options.size > 1) "‹  ${current?.label.orEmpty()}  ›" else current?.label.orEmpty(),
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                     color = Color.White,
                 )
                 current?.let {

@@ -1,5 +1,6 @@
 package com.shieldstream.tv.network.dto
 
+import com.shieldstream.tv.model.PythonBytesDecoder
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
@@ -124,12 +125,12 @@ data class DoubanRexxarCollectionItemDto(
             is JsonPrimitive -> if (c.isString) c.content else ""
             else -> ""
         }
-        return description.ifBlank { commentText }.ifBlank { cardSubtitle }
+        return PythonBytesDecoder.decode(description.ifBlank { commentText }.ifBlank { cardSubtitle })
     }
 
     /** Douban Rexxar card_subtitle follows "YYYY / 地区 / 类型1 类型2 ... / 主创". */
     fun subtitleGenres(): List<String> {
-        val segment = cardSubtitle.split('/').getOrNull(2)?.trim().orEmpty()
+        val segment = PythonBytesDecoder.decode(cardSubtitle).split('/').getOrNull(2)?.trim().orEmpty()
         if (segment.isBlank()) return emptyList()
         return segment.split(Regex("\\s+")).filter { it.isNotBlank() }
     }

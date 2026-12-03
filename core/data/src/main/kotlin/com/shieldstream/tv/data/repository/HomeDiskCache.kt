@@ -7,6 +7,7 @@ import com.shieldstream.tv.model.CatalogRow
 import com.shieldstream.tv.model.FeaturedBadge
 import com.shieldstream.tv.model.FeaturedItem
 import com.shieldstream.tv.model.MediaType
+import com.shieldstream.tv.model.PythonBytesDecoder
 import com.shieldstream.tv.model.RowStyle
 import dagger.hilt.android.qualifiers.ApplicationContext
 import org.json.JSONArray
@@ -92,7 +93,7 @@ class HomeDiskCache @Inject constructor(@ApplicationContext context: Context) {
 
     private fun JSONObject.toRow() = CatalogRow(
         id = getString("id"),
-        title = getString("title"),
+        title = PythonBytesDecoder.decode(getString("title")),
         items = getJSONArray("items").objects().map { it.toItem() },
         style = RowStyle.valueOf(getString("style")),
     )
@@ -110,9 +111,9 @@ class HomeDiskCache @Inject constructor(@ApplicationContext context: Context) {
         item = getJSONObject("item").toItem(),
         badge = FeaturedBadge.valueOf(getString("badge")),
         logoUrl = str("logoUrl"),
-        genre = str("genre"),
-        durationText = str("durationText"),
-        certification = str("certification"),
+        genre = str("genre")?.let(PythonBytesDecoder::decode),
+        durationText = str("durationText")?.let(PythonBytesDecoder::decode),
+        certification = str("certification")?.let(PythonBytesDecoder::decode),
     )
 
     private fun CatalogItem.toJson() = JSONObject().apply {
@@ -132,13 +133,13 @@ class HomeDiskCache @Inject constructor(@ApplicationContext context: Context) {
         id = getString("id"),
         imdbId = str("imdbId"),
         type = MediaType.valueOf(getString("type")),
-        title = getString("title"),
-        overview = optString("overview"),
+        title = PythonBytesDecoder.decode(getString("title")),
+        overview = PythonBytesDecoder.decode(optString("overview")),
         posterUrl = str("posterUrl"),
         backdropUrl = str("backdropUrl"),
         year = if (has("year")) getInt("year") else null,
         rating = if (has("rating")) getDouble("rating").toFloat() else null,
-        genres = optJSONArray("genres")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty(),
+        genres = optJSONArray("genres")?.let { a -> (0 until a.length()).map { PythonBytesDecoder.decode(a.getString(it)) } }.orEmpty(),
     )
 
     /** optString devuelve "null" (texto) para valores nulos: aquí se devuelve null de verdad. */

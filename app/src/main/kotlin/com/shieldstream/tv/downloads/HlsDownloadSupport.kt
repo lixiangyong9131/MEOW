@@ -171,8 +171,11 @@ internal class HlsDownloader(
         }
 
         val segDir = HlsPlaylistParser.segmentDirFor(hlsFile)
-        if (!segDir.exists() && !segDir.mkdirs()) {
-            throw IOException("Cannot create HLS cache directory")
+        if (!segDir.isDirectory) {
+            segDir.mkdirs()
+            if (!segDir.isDirectory) {
+                throw IOException("Cannot create HLS cache directory")
+            }
         }
 
         val parsed = HlsPlaylistParser.parseMediaPlaylist(text, currentUrl, segDir.name)

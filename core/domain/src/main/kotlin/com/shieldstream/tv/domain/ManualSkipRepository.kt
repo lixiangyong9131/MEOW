@@ -15,6 +15,8 @@ interface ManualSkipRepository {
     val changes: StateFlow<Int>
     fun get(key: String): Config
     fun save(key: String, config: Config)
+    fun exportAll(): Map<String, Config> = emptyMap()
+    fun importAll(configs: Map<String, Config>) {}
 
     companion object {
         private val INVISIBLE_CHARS = Regex("[\\p{Cf}\\u200B-\\u200F\\uFEFF]")

@@ -1,6 +1,7 @@
 package com.shieldstream.tv.data.repository
 
 import com.shieldstream.tv.domain.mapConcurrent
+import com.shieldstream.tv.model.PythonBytesDecoder
 import com.shieldstream.tv.network.api.DoubanApi
 import com.shieldstream.tv.network.api.TmdbApi
 import com.shieldstream.tv.network.dto.*
@@ -605,15 +606,15 @@ class DoubanCatalogApi @Inject constructor(
         }
 
         fun DoubanSuggestDto.toSearchResultDto(matchedHit: com.shieldstream.tv.data.repository.streams.CmsStreams.Hit? = null): TmdbSearchResultDto? {
-            val sugTitle = title
+            val sugTitle = cleanTitle(title)
             val did = id.ifBlank { url.extractDoubanId() }
             if (did.isBlank()) return null
             // Preserve Douban's movie/tv classification; never let a same-title CMS series flip a Douban movie to TV.
             val isTv = isTvSubject()
             val sugYear = YEAR_ANY_REGEX.find(year)?.value ?: year.ifBlank { null }
             val mergedGenres = buildList {
-                addAll(genres)
-                matchedHit?.type?.takeIf { it.isNotBlank() && it !in genres }?.let { add(it) }
+                genres.forEach { add(PythonBytesDecoder.decode(it)) }
+                matchedHit?.type?.takeIf { it.isNotBlank() && it !in this }?.let { add(it) }
             }
             val coverUrl = img.ifBlank { matchedHit?.posterUrl.orEmpty() }.ifBlank { null }
             return TmdbSearchResultDto(
@@ -621,7 +622,7 @@ class DoubanCatalogApi @Inject constructor(
                 media_type = if (isTv) "tv" else "movie",
                 title = if (!isTv) sugTitle else null,
                 name = if (isTv) sugTitle else null,
-                overview = matchedHit?.remarks.orEmpty(),
+                overview = PythonBytesDecoder.decode(matchedHit?.remarks.orEmpty()),
                 poster_path = coverUrl,
                 release_date = if (!isTv) sugYear else null,
                 first_air_date = if (isTv) sugYear else null,
@@ -734,7 +735,8 @@ class DoubanCatalogApi @Inject constructor(
         val rawTitle = s?.title ?: rxSubject?.title.orEmpty()
         if (rawTitle.isBlank()) return TmdbMovieDetailDto(id = id)
         val clean = cleanTitle(rawTitle)
-        val genresList = s?.types?.takeIf { it.isNotEmpty() } ?: rxSubject?.genres.orEmpty()
+        val genresList = (s?.types?.takeIf { it.isNotEmpty() } ?: rxSubject?.genres.orEmpty())
+            .map(PythonBytesDecoder::decode)
         val releaseYearStr = (s?.releaseYear ?: rxSubject?.year.orEmpty()).ifBlank { null }
         val matchHint = com.shieldstream.tv.data.repository.streams.CmsStreams.MatchHint(
             year = releaseYearStr?.let { Regex("\\d{4}").find(it)?.value?.toIntOrNull() },
@@ -745,7 +747,7 @@ class DoubanCatalogApi @Inject constructor(
         val doubanRating = if (full) buildRatingDto(rxSubject, rexxar.second, fallbackScore) else null
         val (cover, synopsis) = coroutineScope {
             val coverJob = async { coverFor(id, rawTitle, rxSubject?.pic) }
-            val fallbackDesc = s?.shortComment?.content.orEmpty().ifBlank { rxSubject?.intro.orEmpty() }
+            val fallbackDesc = PythonBytesDecoder.decode(s?.shortComment?.content.orEmpty().ifBlank { rxSubject?.intro.orEmpty() })
             val descJob = async {
                 if (full) {
                     runCatching { cms.getDescription(clean, matchHint) }.getOrDefault("").ifBlank { fallbackDesc }
@@ -757,7 +759,7 @@ class DoubanCatalogApi @Inject constructor(
         }
         val cast = com.shieldstream.tv.network.dto.TmdbCreditsDto(
             cast = s?.actors.orEmpty().mapIndexed { i, name ->
-                com.shieldstream.tv.network.dto.TmdbCastDto(id = i, name = name, order = i)
+                com.shieldstream.tv.network.dto.TmdbCastDto(id = i, name = PythonBytesDecoder.decode(name), order = i)
             },
         )
         cms.rememberCredits(id, isTv = false, names = cast.cast.map { it.name })
@@ -816,7 +818,8 @@ class DoubanCatalogApi @Inject constructor(
         val rawTitle = s?.title ?: rxSubject?.title.orEmpty()
         if (rawTitle.isBlank()) return TmdbTvDetailDto(id = id)
         val clean = cleanTitle(rawTitle)
-        val genresList = s?.types?.takeIf { it.isNotEmpty() } ?: rxSubject?.genres.orEmpty()
+        val genresList = (s?.types?.takeIf { it.isNotEmpty() } ?: rxSubject?.genres.orEmpty())
+            .map(PythonBytesDecoder::decode)
         val releaseYearStr = (s?.releaseYear ?: rxSubject?.year.orEmpty()).ifBlank { null }
         val matchHint = com.shieldstream.tv.data.repository.streams.CmsStreams.MatchHint(
             year = releaseYearStr?.let { Regex("\\d{4}").find(it)?.value?.toIntOrNull() },
@@ -834,7 +837,7 @@ class DoubanCatalogApi @Inject constructor(
             val epsJob = async {
                 if (full) runCatching { cms.getEpisodes(clean, matchHint).size }.getOrDefault(0) else 0
             }
-            val fallbackDesc = s?.shortComment?.content.orEmpty().ifBlank { rxSubject?.intro.orEmpty() }
+            val fallbackDesc = PythonBytesDecoder.decode(s?.shortComment?.content.orEmpty().ifBlank { rxSubject?.intro.orEmpty() })
             val descJob = async {
                 if (full) {
                     runCatching { cms.getDescription(clean, matchHint) }.getOrDefault("").ifBlank { fallbackDesc }
@@ -851,7 +854,7 @@ class DoubanCatalogApi @Inject constructor(
         ) else emptyList()
         val cast = com.shieldstream.tv.network.dto.TmdbCreditsDto(
             cast = s?.actors.orEmpty().mapIndexed { i, name ->
-                com.shieldstream.tv.network.dto.TmdbCastDto(id = i, name = name, order = i)
+                com.shieldstream.tv.network.dto.TmdbCastDto(id = i, name = PythonBytesDecoder.decode(name), order = i)
             },
         )
         cms.rememberCredits(id, isTv = true, names = cast.cast.map { it.name })
@@ -863,7 +866,7 @@ class DoubanCatalogApi @Inject constructor(
             backdrop_path = cover,
             first_air_date = (s?.releaseYear ?: rxSubject?.year.orEmpty()).ifBlank { null },
             vote_average = (doubanRating?.score?.toDouble() ?: fallbackScore.toDouble()),
-            genres = (s?.types?.takeIf { it.isNotEmpty() } ?: rxSubject?.genres.orEmpty()).map { TmdbGenreDto(name = it) },
+            genres = genresList.map { TmdbGenreDto(name = it) },
             seasons = seasons,
             number_of_seasons = if (epsCount > 0) 1 else 0,
             aggregate_credits = cast,
@@ -1139,7 +1142,7 @@ class DoubanCatalogApi @Inject constructor(
                             imdbId = null,
                             type = com.shieldstream.tv.model.MediaType.TV,
                             title = title,
-                            overview = t.cardSubtitle,
+                            overview = PythonBytesDecoder.decode(t.cardSubtitle),
                             posterUrl = cover,
                             backdropUrl = cover,
                             year = yr,
@@ -1630,7 +1633,7 @@ class DoubanCatalogApi @Inject constructor(
                 val year = YEAR_PAREN_REGEX.find(rawTitle)?.groupValues?.getOrNull(1)?.toIntOrNull()
                 val rawCover = obj["cover_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
                 val coverUrl = if (rawCover.isNotBlank()) TmdbImages.poster(rawCover) else ""
-                val abstract = obj["abstract"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val abstract = PythonBytesDecoder.decode(obj["abstract"]?.jsonPrimitive?.contentOrNull.orEmpty())
                 val rating = obj["rating"]?.let { it as? kotlinx.serialization.json.JsonObject }
                     ?.get("value")?.jsonPrimitive?.doubleOrNull?.toFloat()?.takeIf { it > 0f }
                 val labels = obj["labels"]?.let { it as? kotlinx.serialization.json.JsonArray }
@@ -1720,7 +1723,7 @@ class DoubanCatalogApi @Inject constructor(
         val SERIES_SPECIAL_REGEX = Regex("(?:特别篇|番外篇?|前传|后传|终章|完结篇|剧场版|年番|Season|Series|Part|Vol\\.?|S\\d{1,2}|[:：])", RegexOption.IGNORE_CASE)
     }
 
-    private fun cleanTitle(t: String) = t
+    private fun cleanTitle(t: String) = PythonBytesDecoder.decode(t)
         .replace(Regex("[\\u200B-\\u200F\\uFEFF]"), "")
         .replace(Regex("\\s*\\((?:19|20)\\d{2}\\)\\s*"), "")
         .trim()

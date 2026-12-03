@@ -101,6 +101,36 @@ class CmsSourcesViewModelTest {
         assertEquals(CmsSources.DEFAULT_SOURCES.size, sourcesFlow.value.size)
     }
 
+    @Test
+    fun `testAll measures all sources and sortByLatency orders fastest reachable first`() = runTest {
+        val fast = CmsSources.createCustom("Fast", "https://fast.example.org/api.php/provide/vod")!!
+        val slow = CmsSources.createCustom("Slow", "https://slow.example.org/api.php/provide/vod")!!
+        val broken = CmsSources.createCustom("Broken", "https://broken.example.org/api.php/provide/vod")!!
+        sourcesFlow.value = listOf(broken, slow, fast)
+
+        coEvery { apiKeys.checkCmsSource(fast.url) } returns KeyCheck.Valid("OK")
+        coEvery { apiKeys.checkCmsSource(slow.url) } coAnswers {
+            Thread.sleep(25)
+            KeyCheck.Valid("OK")
+        }
+        coEvery { apiKeys.checkCmsSource(broken.url) } returns KeyCheck.Invalid("Timeout")
+
+        viewModel.testAll()
+        advanceUntilIdle()
+
+        assertFalse(viewModel.testingAll.value)
+        val statuses = viewModel.testStatus.value
+        assertNotNull(statuses[fast.id]?.latencyMs)
+        assertNotNull(statuses[slow.id]?.latencyMs)
+        assertTrue(statuses[broken.id]?.error == true)
+        assertNull(statuses[broken.id]?.latencyMs)
+
+        viewModel.sortByLatency()
+        advanceUntilIdle()
+
+        assertEquals(listOf(fast.id, slow.id, broken.id), sourcesFlow.value.map { it.id })
+    }
+
     private class FakeTexts : Texts {
         override fun get(id: Int, vararg formatArgs: Any): String = id.toString()
         override fun quantity(id: Int, count: Int, vararg formatArgs: Any): String = id.toString()

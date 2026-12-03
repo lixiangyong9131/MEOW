@@ -117,4 +117,20 @@
     <string name="details_douban_votes">%1$d人评价</string>
     <string name="details_episode_watched_short">✓ 已看</string>
     <string name="details_no_episodes_fallback">暂无可用剧集信息，可点击「播放」尝试查找</string>
+    <string name="details_cast_to_tv">投屏到电视</string>
+    <string name="details_cast_short">投屏</string>
+    <string name="details_cast_title">投屏到电视</string>
+    <string name="details_cast_subtitle">选择同一 Wi-Fi 下的电视客户端，或在下方输入电视端 IP 地址</string>
+    <string name="details_cast_scanning">正在扫描局域网电视…</string>
+    <string name="details_cast_rescan">重新扫描</string>
+    <string name="details_cast_no_devices">未自动发现电视设备，请确认电视端「设置 → 系统 → 局域网投屏与同步」已开启，或手动输入 IP:端口</string>
+    <string name="details_cast_manual_hint">例如 192.168.1.50:9527</string>
+    <string name="details_cast_send">投屏播放</string>
+    <string name="details_cast_sending">正在发送到电视…</string>
+    <string name="details_cast_success">已发送到 %1$s</string>
+    <string name="details_cast_failed">投屏失败：%1$s</string>
+    <string name="details_all_sources_count">选源 (%1$d)</string>
+    <string name="details_all_sources">选源</string>
+    <string name="details_series_short">系列</string>
+    <string name="details_trailer_short">预告</string>
 </resources>

@@ -1,5 +1,6 @@
 package com.shieldstream.tv.settings
 
+import android.os.StatFs
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Column
@@ -23,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -105,12 +107,21 @@ internal fun ClearCacheCard(
     modifier: Modifier = Modifier,
     viewModel: ClearCacheViewModel = hiltViewModel(),
 ) {
+    val context = LocalContext.current
     val state by viewModel.state.collectAsStateWithLifecycle()
     var focused by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         viewModel.refresh()
     }
+
+    val storageStats = remember(state.summary, state.freedBytes) {
+        runCatching {
+            val stat = StatFs(context.filesDir.path)
+            stat.availableBytes to stat.totalBytes
+        }.getOrNull()
+    }
+    val lowSpace = storageStats != null && storageStats.first < LOW_STORAGE_THRESHOLD_BYTES
 
     val totalBytes = state.summary.totalBytes
     val freed = state.freedBytes
@@ -162,7 +173,7 @@ internal fun ClearCacheCard(
         Column(Modifier.weight(1f)) {
             Text(
                 text = localizedStringResource(StringsR.string.settings_clear_cache_title),
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
                 color = Color.White,
             )
             Spacer(Modifier.height(2.dp))
@@ -171,6 +182,22 @@ internal fun ClearCacheCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = SettingsMuted,
             )
+            storageStats?.let { (freeBytes, totalSpaceBytes) ->
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = if (lowSpace) {
+                        localizedStringResource(StringsR.string.settings_storage_low_warning, formatCacheBytes(freeBytes))
+                    } else {
+                        localizedStringResource(
+                            StringsR.string.settings_storage_free_summary,
+                            formatCacheBytes(freeBytes),
+                            formatCacheBytes(totalSpaceBytes),
+                        )
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (lowSpace) SettingsAmber else SettingsMuted.copy(alpha = 0.85f),
+                )
+            }
         }
         Spacer(Modifier.width(12.dp))
         Text(
@@ -186,6 +213,7 @@ internal fun ClearCacheCard(
 }
 
 private const val MIN_MEANINGFUL_CACHE_BYTES = 16 * 1024L
+private const val LOW_STORAGE_THRESHOLD_BYTES = 1024L * 1024L * 1024L
 
 internal fun formatCacheBytes(bytes: Long): String {
     val safe = bytes.coerceAtLeast(0L)

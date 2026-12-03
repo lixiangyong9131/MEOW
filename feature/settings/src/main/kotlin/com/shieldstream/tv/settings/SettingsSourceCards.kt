@@ -47,11 +47,11 @@ internal fun BrokenSourcesCard(count: Int, onRestore: () -> Unit) {
             Text(
                 localizedStringResource(StringsR.string.settings_broken_sources, count),
                 color = Color.White,
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                style = settingsCardTitleStyle(),
             )
             Text(
                 localizedStringResource(StringsR.string.settings_broken_sources_hint),
-                style = MaterialTheme.typography.bodyMedium,
+                style = settingsCardSubtitleStyle(),
                 color = SettingsMuted,
             )
         }
@@ -73,12 +73,12 @@ internal fun SourceExclusionGroupCard(title: String, summary: String, expanded: 
             Column(Modifier.weight(1f)) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    style = settingsCardTitleStyle(),
                     color = Color.White,
                 )
                 Text(
                     text = summary,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = settingsCardSubtitleStyle(),
                     color = SettingsMuted,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -100,7 +100,7 @@ internal fun SourceExclusionCard(label: String, excluded: Boolean, onClick: () -
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                style = settingsCardTitleStyle(),
                 color = Color.White,
                 modifier = Modifier.weight(1f),
             )
@@ -120,8 +120,8 @@ internal fun ProviderCard(provider: SourceProvider, enabled: Boolean, onClick: (
     FocusCard(onClick = onClick) { _ ->
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(localizedStringResource(provider.sectionResource), style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), color = Color.White)
-                Text(providerNote(provider), style = MaterialTheme.typography.bodyMedium, color = SettingsMuted)
+                Text(localizedStringResource(provider.sectionResource), style = settingsCardTitleStyle(), color = Color.White)
+                Text(providerNote(provider), style = settingsCardSubtitleStyle(), color = SettingsMuted)
             }
             Spacer(Modifier.width(24.dp))
             SegmentOption(if (enabled) localizedStringResource(StringsR.string.settings_on_5f22c1) else localizedStringResource(StringsR.string.settings_off_25e189), selected = enabled)

@@ -50,12 +50,17 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -64,6 +69,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.shieldstream.tv.domain.DownloadsRepository
 import com.shieldstream.tv.domain.SelectedContentHolder
+import com.shieldstream.tv.domain.SettingsRepository
 import com.shieldstream.tv.model.CatalogItem
 import com.shieldstream.tv.model.Download
 import com.shieldstream.tv.model.DownloadStatus
@@ -78,10 +84,12 @@ import com.shieldstream.tv.strings.localizedStringResource
 import com.shieldstream.tv.ui.component.ActionMenuDialog
 import com.shieldstream.tv.ui.component.ActionMenuItem
 import com.shieldstream.tv.ui.component.AppIcons
+import com.shieldstream.tv.ui.component.CellularCacheConfirmDialog
 import com.shieldstream.tv.ui.component.LabeledPosterCard
 import com.shieldstream.tv.ui.component.LineIcons
 import com.shieldstream.tv.ui.component.TouchBackButton
 import com.shieldstream.tv.ui.component.batchDownloadProgress
+import com.shieldstream.tv.ui.component.isWifiOrUnmeteredConnected
 import com.shieldstream.tv.ui.component.requestFocusWithRetry
 import com.shieldstream.tv.ui.component.tvClickable
 import com.shieldstream.tv.ui.theme.AppColors
@@ -258,18 +266,30 @@ fun DownloadsRoute(
     }
 }
 
+@HiltViewModel
+class DownloadsPolicyViewModel @Inject constructor(
+    settings: SettingsRepository,
+) : ViewModel() {
+    val wifiOnlyDownloads: StateFlow<Boolean> = settings.wifiOnlyDownloads
+        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+}
+
 @Composable
 fun DownloadsScreen(
     onPlay: () -> Unit,
     filterItemId: String? = null,
     onOpenShow: ((CatalogItem) -> Unit)? = null,
     viewModel: DownloadsViewModel = hiltViewModel(),
+    policyViewModel: DownloadsPolicyViewModel = hiltViewModel(),
 ) {
+    val context = LocalContext.current
+    val wifiOnlyDownloads by policyViewModel.wifiOnlyDownloads.collectAsStateWithLifecycle()
     val allDownloads by viewModel.downloads.collectAsStateWithLifecycle()
     val downloads = remember(allDownloads, filterItemId) {
         if (filterItemId == null) allDownloads else allDownloads.filter { it.itemId == filterItemId }
     }
     var menu by remember { mutableStateOf<Download?>(null) }
+    var pendingResumeId by remember { mutableStateOf<String?>(null) }
     var wasMenuOpen by remember { mutableStateOf(false) }
     var lastDownloadId by remember { mutableStateOf<String?>(null) }
     val first = remember { FocusRequester() }
@@ -287,13 +307,44 @@ fun DownloadsScreen(
     }
 
     if (downloads.isEmpty()) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text(
-                localizedStringResource(StringsR.string.downloads_empty),
-                color = Color.White.copy(alpha = 0.6f),
-                style = MaterialTheme.typography.bodyLarge,
-                modifier = Modifier.widthIn(max = 520.dp),
-            )
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 32.dp, vertical = 48.dp),
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.widthIn(max = 360.dp),
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.08f)),
+                ) {
+                    Icon(
+                        imageVector = AppIcons.CloudDownload,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.78f),
+                        modifier = Modifier.size(34.dp),
+                    )
+                }
+                Text(
+                    text = localizedStringResource(StringsR.string.downloads_empty_title),
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    text = localizedStringResource(StringsR.string.downloads_empty),
+                    color = Color.White.copy(alpha = 0.62f),
+                    style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
     } else {
         val adaptive = LocalAdaptiveLayout.current
@@ -447,8 +498,12 @@ fun DownloadsScreen(
                 }
                 if (d.status == DownloadStatus.PAUSED || d.status == DownloadStatus.FAILED) {
                     add(ActionMenuItem(localizedStringResource(StringsR.string.downloads_resume), LineIcons.Download) {
-                        viewModel.resume(d.id)
                         menu = null
+                        if (context.isWifiOrUnmeteredConnected()) {
+                            viewModel.resume(d.id)
+                        } else {
+                            pendingResumeId = d.id
+                        }
                     })
                 }
                 add(ActionMenuItem(localizedStringResource(StringsR.string.downloads_cancel_task), LineIcons.Delete) {
@@ -463,6 +518,17 @@ fun DownloadsScreen(
             actions = actions,
             onDismiss = { menu = null },
             consumeOpeningKeyRelease = true,
+        )
+    }
+
+    pendingResumeId?.let { targetId ->
+        CellularCacheConfirmDialog(
+            wifiOnlyEnabled = wifiOnlyDownloads,
+            onConfirm = {
+                pendingResumeId = null
+                viewModel.resume(targetId)
+            },
+            onDismiss = { pendingResumeId = null },
         )
     }
 }

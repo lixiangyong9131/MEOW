@@ -77,4 +77,28 @@ class CacheRepositoryImplTest {
         assertTrue(profileFile.exists())
         verify(exactly = 1) { catalogRepository.invalidateHome() }
     }
+
+    @Test
+    fun `homeDiskCache decodes previously cached Python bytes literals on read`() {
+        val corruptedRow = com.shieldstream.tv.model.CatalogRow(
+            id = "t_american",
+            title = "美剧",
+            items = listOf(
+                com.shieldstream.tv.model.CatalogItem(
+                    id = "2373195",
+                    imdbId = null,
+                    type = com.shieldstream.tv.model.MediaType.TV,
+                    title = "绝命毒师 第b'\\xe4\\xb8\\x80'季",
+                    overview = "2008 / 美国 / 剧情",
+                    posterUrl = "https://img3.doubanio.com/bb1.jpg",
+                    backdropUrl = "https://img3.doubanio.com/bb1.jpg",
+                    year = 2008,
+                    rating = 9.7f,
+                ),
+            ),
+        )
+        homeDiskCache.writeRows("home_v6_TV_p1_ZH", listOf(corruptedRow))
+        val loaded = homeDiskCache.readRows("home_v6_TV_p1_ZH")?.value.orEmpty()
+        assertEquals("绝命毒师 第一季", loaded.single().items.single().title)
+    }
 }

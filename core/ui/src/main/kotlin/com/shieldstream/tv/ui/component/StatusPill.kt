@@ -33,6 +33,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -109,9 +112,9 @@ fun CacheStatusPill(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (isCaching) {
-                AnimatedCachingCloudIcon(modifier = Modifier.size(12.dp))
+                AnimatedCachingCloudIcon(modifier = Modifier.size(13.dp))
             } else {
-                Icon(AppIcons.CloudDone, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
+                CloudDoneCheckIcon(modifier = Modifier.size(13.dp))
             }
             if (text.isNotEmpty()) {
                 Spacer(Modifier.width(4.dp))
@@ -148,10 +151,52 @@ fun CacheStatusPill(
     }
 }
 
+private val CloudSilhouettePath: Path by lazy {
+    Path().apply {
+        moveTo(19.35f, 10.04f)
+        cubicTo(18.67f, 6.59f, 15.64f, 4f, 12f, 4f)
+        cubicTo(9.11f, 4f, 6.6f, 5.64f, 5.35f, 8.04f)
+        cubicTo(2.34f, 8.36f, 0f, 10.91f, 0f, 14f)
+        cubicTo(0f, 17.31f, 2.69f, 20f, 6f, 20f)
+        lineTo(19f, 20f)
+        cubicTo(21.76f, 20f, 24f, 17.76f, 24f, 15f)
+        cubicTo(24f, 12.36f, 21.95f, 10.22f, 19.35f, 10.04f)
+        close()
+    }
+}
+
+private val CloudDoneMarkPath: Path by lazy {
+    Path().apply {
+        moveTo(7.4f, 13.0f)
+        lineTo(10.6f, 16.2f)
+        lineTo(16.8f, 9.8f)
+    }
+}
+
 @Composable
-internal fun AnimatedCachingCloudIcon(
+fun CloudDoneCheckIcon(
     modifier: Modifier = Modifier,
-    cloudColor: Color = Color.White.copy(alpha = 0.92f),
+    cloudColor: Color = Color.White.copy(alpha = 0.94f),
+    checkColor: Color = Color(0xFF46D369),
+) {
+    Canvas(modifier) {
+        val sx = size.width / 24f
+        val sy = size.height / 24f
+        scale(sx, sy, pivot = androidx.compose.ui.geometry.Offset.Zero) {
+            drawPath(CloudSilhouettePath, color = cloudColor)
+            drawPath(
+                path = CloudDoneMarkPath,
+                color = checkColor,
+                style = Stroke(width = 2.7f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+            )
+        }
+    }
+}
+
+@Composable
+fun AnimatedCachingCloudIcon(
+    modifier: Modifier = Modifier,
+    cloudColor: Color = Color.White.copy(alpha = 0.94f),
     arrowColor: Color? = null,
 ) {
     val transition = rememberInfiniteTransition(label = "cachingCloud")
@@ -159,39 +204,26 @@ internal fun AnimatedCachingCloudIcon(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1350, easing = LinearEasing),
+            animation = tween(durationMillis = 1200, easing = LinearEasing),
             repeatMode = RepeatMode.Restart,
         ),
         label = "arrowPhase",
     )
-    val arrowOffsetY = -2.2f + phase * 4.4f
+    val arrowOffsetY = -2.2f + phase * 4.2f
     val arrowAlpha = when {
-        phase < 0.45f -> 0.30f + (phase / 0.45f) * 0.70f
-        phase < 0.85f -> 1f - ((phase - 0.45f) / 0.40f) * 0.75f
-        else -> 0.25f
-    }
-    val cloudPath = remember {
-        Path().apply {
-            moveTo(19.35f, 10.04f)
-            cubicTo(18.67f, 6.59f, 15.64f, 4f, 12f, 4f)
-            cubicTo(9.11f, 4f, 6.6f, 5.64f, 5.35f, 8.04f)
-            cubicTo(2.34f, 8.36f, 0f, 10.91f, 0f, 14f)
-            cubicTo(0f, 17.31f, 2.69f, 20f, 6f, 20f)
-            lineTo(19f, 20f)
-            cubicTo(21.76f, 20f, 24f, 17.76f, 24f, 15f)
-            cubicTo(24f, 12.36f, 21.95f, 10.22f, 19.35f, 10.04f)
-            close()
-        }
+        phase < 0.45f -> 0.65f + (phase / 0.45f) * 0.35f
+        phase < 0.85f -> 1f - ((phase - 0.45f) / 0.40f) * 0.30f
+        else -> 0.70f
     }
     val arrowPath = remember {
         Path().apply {
-            moveTo(16.2f, 13f)
-            lineTo(12f, 17.2f)
-            lineTo(7.8f, 13f)
-            lineTo(10.5f, 13f)
-            lineTo(10.5f, 9.2f)
-            lineTo(13.5f, 9.2f)
-            lineTo(13.5f, 13f)
+            moveTo(16.8f, 12.8f)
+            lineTo(12f, 17.8f)
+            lineTo(7.2f, 12.8f)
+            lineTo(10.1f, 12.8f)
+            lineTo(10.1f, 8.6f)
+            lineTo(13.9f, 8.6f)
+            lineTo(13.9f, 12.8f)
             close()
         }
     }
@@ -200,7 +232,7 @@ internal fun AnimatedCachingCloudIcon(
         val sx = size.width / 24f
         val sy = size.height / 24f
         scale(sx, sy, pivot = androidx.compose.ui.geometry.Offset.Zero) {
-            drawPath(cloudPath, color = cloudColor)
+            drawPath(CloudSilhouettePath, color = cloudColor)
             translate(top = arrowOffsetY) {
                 drawPath(arrowPath, color = accent.copy(alpha = arrowAlpha))
             }

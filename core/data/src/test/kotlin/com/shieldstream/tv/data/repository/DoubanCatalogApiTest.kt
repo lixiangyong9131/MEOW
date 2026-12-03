@@ -886,6 +886,81 @@ class DoubanCatalogApiTest {
         assertTrue(failed)
     }
 
+    @Test
+    fun `decodes Douban Python bytes literals in feed titles, search, details, and series matching`() = runTest {
+        val api = mockk<DoubanApi>()
+        coEvery {
+            api.rexxarCollection(match { it.contains("tv_american") })
+        } returns DoubanRexxarCollectionResponseDto(
+            subjectCollectionItems = listOf(
+                DoubanRexxarCollectionItemDto(
+                    id = "2373195",
+                    title = "绝命毒师 第b'\\xe4\\xb8\\x80'季",
+                    type = "tv",
+                    year = "2008",
+                    cardSubtitle = "2008 / 美国 / 剧情 犯罪",
+                    pic = DoubanRexxarPicDto(large = "https://img3.doubanio.com/bb1.jpg"),
+                ),
+            ),
+        )
+        coEvery { api.suggest("绝命毒师") } returns listOf(
+            com.shieldstream.tv.network.dto.DoubanSuggestDto(
+                id = "2373195",
+                title = "绝命毒师 第b'\\xe4\\xb8\\x80'季",
+                type = "tv",
+                episode = "7",
+                year = "2008",
+                img = "https://img3.doubanio.com/bb1.jpg",
+            ),
+        )
+        coEvery { api.rexxarWeixinSearch(any()) } returns com.shieldstream.tv.network.dto.DoubanRexxarWeixinSearchResponseDto(
+            items = listOf(
+                com.shieldstream.tv.network.dto.DoubanRexxarSearchItemDto(
+                    targetType = "tv",
+                    target = DoubanRexxarCollectionItemDto(
+                        id = "6952149",
+                        title = "绝命毒师  第b'\\xe4\\xba\\x94'季",
+                        type = "tv",
+                        year = "2012",
+                        cardSubtitle = "2012 / 美国 / 剧情 犯罪",
+                        pic = DoubanRexxarPicDto(large = "https://img3.doubanio.com/bb5.jpg"),
+                    ),
+                ),
+            ),
+        )
+        coEvery { api.abstract(any()) } returns DoubanAbstractDto(
+            subject = DoubanAbstractSubjectDto(
+                id = "2373195",
+                title = "绝命毒师 第b'\\xe4\\xb8\\x80'季 Breaking Bad Season 1\u200e (2008)",
+                types = listOf("剧情", "犯罪"),
+                releaseYear = "2008",
+            ),
+        )
+        val cms = mockk<CmsStreams>(relaxed = true)
+        coEvery { cms.searchTitles(any()) } returns emptyList()
+        val prefsEditor = mockk<SharedPreferences.Editor>(relaxed = true) {
+            every { putString(any(), any()) } returns this
+        }
+        val prefs = mockk<SharedPreferences>(relaxed = true) {
+            every { getString(any(), any()) } returns null
+            every { edit() } returns prefsEditor
+        }
+        val context = mockk<Context> {
+            every { getSharedPreferences(any(), any()) } returns prefs
+        }
+        val catalogApi = DoubanCatalogApi(api, cms, context)
+
+        val american = catalogApi.discoverTvQuery("douban", mapOf("with_origin_country" to "US"))
+        assertEquals("绝命毒师 第一季", american.results.single().name)
+
+        val searched = catalogApi.search("douban", "绝命毒师")
+        assertEquals(listOf("绝命毒师 第一季", "绝命毒师  第五季"), searched.results.mapNotNull { it.name })
+
+        val detail = catalogApi.tvDetails(2373195, "douban", append = "external_ids")
+        assertEquals("绝命毒师 第一季 Breaking Bad Season 1", detail.name)
+        assertEquals(1, catalogApi.seriesSeasonOrdinal(american.results.single().name))
+    }
+
     private fun newCatalogApi(api: DoubanApi): DoubanCatalogApi {
         val cms = mockk<CmsStreams>()
         every { cms.rememberCredits(any(), any(), any()) } returns Unit

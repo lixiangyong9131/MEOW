@@ -73,13 +73,22 @@ class CatalogRepositoryImpl @Inject constructor(
 
     private val refreshScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var invalidatedAt = 0L
+    @Volatile private var forceReloadBefore = 0L
 
     override fun invalidateHome() {
         invalidatedAt = System.currentTimeMillis()
     }
 
+    override fun forceRefreshHome() {
+        val now = System.currentTimeMillis()
+        invalidatedAt = now
+        forceReloadBefore = now
+        homeCache.clear()
+    }
+
     /** Guardado antes de [invalidateHome] y ya caducado: hay que esperar a la red. */
-    private fun mustReload(savedAt: Long, now: Long) = savedAt < invalidatedAt && now - savedAt >= HOME_CACHE_MS
+    private fun mustReload(savedAt: Long, now: Long) =
+        savedAt < forceReloadBefore || (savedAt < invalidatedAt && now - savedAt >= HOME_CACHE_MS)
     // newKeySet() es de API 24 y la app admite desde la 21.
     private val refreshing: MutableSet<String> = Collections.synchronizedSet(HashSet())
 

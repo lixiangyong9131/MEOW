@@ -61,6 +61,12 @@ internal val SettingsAmber = Color(0xFFF5B83D)
 internal val SettingsRed: Color get() = AppColors.Accent
 
 @Composable
+internal fun settingsCardTitleStyle() = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium)
+
+@Composable
+internal fun settingsCardSubtitleStyle() = MaterialTheme.typography.bodySmall
+
+@Composable
 internal fun SectionTitle(text: String) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -156,12 +162,12 @@ internal fun OnOffCard(title: String, summary: String, enabled: Boolean, onChang
             Column(Modifier.weight(1f)) {
                 Text(
                     title,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    style = settingsCardTitleStyle(),
                     color = Color.White,
                 )
                 Text(
                     summary,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = settingsCardSubtitleStyle(),
                     color = SettingsMuted,
                 )
             }
@@ -210,8 +216,8 @@ internal fun CyclingSettingCard(title: String, hint: String, value: String, onSh
     ) { _ ->
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = Color.White)
-                Text(hint, style = MaterialTheme.typography.bodyMedium, color = SettingsMuted)
+                Text(title, style = settingsCardTitleStyle(), color = Color.White)
+                Text(hint, style = settingsCardSubtitleStyle(), color = SettingsMuted)
             }
             Spacer(Modifier.width(24.dp))
             Text(

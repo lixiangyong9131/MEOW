@@ -731,6 +731,25 @@ class PlayerViewModel @Inject constructor(
         )
     }
 
+    fun switchToNextSource() {
+        val queue = queueSnapshot
+        if (queue.size <= 1) return
+        val nextIndex = (_activeSourceIndex.value + 1) % queue.size
+        val next = queue[nextIndex]
+        val label = next.provider?.removePrefix("CMS·")?.ifBlank { null }
+            ?: next.title.substringBefore(" · ").ifBlank { next.title }
+        val player = _player.value ?: return
+        manualSourceSwitch = true
+        switchSource(
+            player = player,
+            action = SourceFailoverAction.SwitchSource(
+                index = nextIndex,
+                notice = texts.get(StringsR.string.player_switched_source_manual, nextIndex + 1, queue.size, label),
+            ),
+            savePosition = true,
+        )
+    }
+
     fun playNextNow() {
         if (sleepTimerControl.endsWithEpisode) {
             sleepTimerControl.finish()

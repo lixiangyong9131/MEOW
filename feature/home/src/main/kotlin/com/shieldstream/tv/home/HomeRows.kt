@@ -57,9 +57,11 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -239,6 +241,8 @@ internal fun RowsBrowser(
     onPlayCached: ((CatalogItem) -> Unit)? = null,
     onOpenCachedShow: ((CatalogItem) -> Unit)? = null,
     onToggleMyList: ((CatalogItem) -> Boolean)? = null,
+    isRefreshing: Boolean = false,
+    onRefresh: (() -> Unit)? = null,
 ) {
     val rows = remember(sectionedRows) { sectionedRows.map { it.row } }
     fun loopsFor(row: CatalogRow): Boolean =
@@ -729,11 +733,12 @@ internal fun RowsBrowser(
                         .focusTarget(),
                 )
                 ProvidePivotScroll(leading = if (adaptive.isPhone) 16.dp else 51.dp) {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxSize().clipToBounds().graphicsLayer {},
-                        contentPadding = PaddingValues(bottom = if (adaptive.isPhone) 96.dp else 260.dp),
-                    ) {
+                    val renderList: @Composable () -> Unit = {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize().clipToBounds().graphicsLayer {},
+                            contentPadding = PaddingValues(bottom = if (adaptive.isPhone) 96.dp else 260.dp),
+                        ) {
                         if (adaptive.useBottomNav) {
                             item(key = "mobile_hero_header", contentType = "mobile_hero_header") {
                                 heroHeaderBlock()
@@ -869,6 +874,19 @@ internal fun RowsBrowser(
                                 },
                             )
                         }
+                        }
+                    }
+                    if (adaptive.useBottomNav && onRefresh != null) {
+                        @OptIn(ExperimentalMaterial3Api::class)
+                        PullToRefreshBox(
+                            isRefreshing = isRefreshing,
+                            onRefresh = onRefresh,
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            renderList()
+                        }
+                    } else {
+                        renderList()
                     }
                 }
             }
