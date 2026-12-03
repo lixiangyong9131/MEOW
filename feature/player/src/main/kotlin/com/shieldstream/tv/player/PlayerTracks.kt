@@ -7,6 +7,7 @@ import com.shieldstream.tv.model.Lang
 import com.shieldstream.tv.model.SubtitleAppearance
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -28,7 +29,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -55,6 +58,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.shieldstream.tv.ui.theme.LocalAdaptiveLayout
@@ -477,6 +481,76 @@ private fun ColumnDivider() {
     )
 }
 
+internal data class SettingsColumnSpec(
+    val title: String,
+    val options: List<TrackOption>,
+    val emptyText: String = "",
+    val initialSelectedIndex: Int = 0,
+    val width: Dp = PlaybackColumnWidth,
+)
+
+@Composable
+internal fun MultiColumnSettingsOverlay(
+    columns: List<SettingsColumnSpec>,
+    cardStyle: Boolean = false,
+    lastColumn: Int,
+    lastRowByColumn: Map<Int, Int>,
+    onFocusMoved: (col: Int, row: Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    if (columns.isEmpty()) return
+    BackHandler(onBack = onDismiss)
+    val startCol = lastColumn.coerceIn(0, columns.lastIndex)
+    val listStates = List(columns.size) { rememberLazyListState() }
+    val resolvedRows = columns.indices.map { colIdx ->
+        val size = columns[colIdx].options.size
+        if (size <= 0) 0 else (lastRowByColumn[colIdx] ?: columns[colIdx].initialSelectedIndex).coerceIn(0, size - 1)
+    }
+    val startRow = resolvedRows[startCol]
+    val initialFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        columns.indices.forEach { colIdx ->
+            val r = resolvedRows[colIdx]
+            if (r > 0) runCatching { listStates[colIdx].scrollToItem(r) }
+        }
+        withFrameNanos { }
+        runCatching { initialFocus.requestFocus() }
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.72f))
+            .padding(bottom = 32.dp)
+            .pointerInput(Unit) { detectTapGestures { onDismiss() } }
+            .onBackKey(enabled = true, onBack = onDismiss),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            Modifier
+                .height(TracksPanelHeight)
+                .then(if (cardStyle) Modifier.background(TracksPanelColor, RoundedCornerShape(18.dp)) else Modifier)
+                .pointerInput(Unit) { detectTapGestures { } }
+                .padding(horizontal = 20.dp, vertical = 22.dp),
+        ) {
+            columns.forEachIndexed { colIdx, col ->
+                if (colIdx > 0) ColumnDivider()
+                OptionColumn(
+                    title = col.title,
+                    options = col.options,
+                    emptyText = col.emptyText,
+                    onClick = { it.onSelect() },
+                    focusIndex = if (colIdx == startCol) startRow else -1,
+                    focusRequester = if (colIdx == startCol) initialFocus else null,
+                    listState = listStates[colIdx],
+                    onOptionFocused = { rowIdx -> onFocusMoved(colIdx, rowIdx) },
+                    modifier = Modifier.width(col.width),
+                )
+            }
+        }
+    }
+}
+
 @Composable
 internal fun OptionColumn(
     title: String,
@@ -485,6 +559,8 @@ internal fun OptionColumn(
     onClick: (TrackOption) -> Unit,
     focusIndex: Int,
     focusRequester: FocusRequester?,
+    listState: LazyListState = rememberLazyListState(),
+    onOptionFocused: ((Int) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier) {
@@ -492,13 +568,14 @@ internal fun OptionColumn(
             text = title,
             color = Color.White,
             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-            modifier = Modifier.padding(start = 34.dp),
+            modifier = Modifier.padding(start = 14.dp),
         )
         Spacer(Modifier.height(10.dp))
         if (options.isEmpty()) {
             Text(emptyText, color = Color.White.copy(alpha = 0.6f), style = MaterialTheme.typography.bodyLarge)
         } else {
             LazyColumn(
+                state = listState,
                 verticalArrangement = Arrangement.spacedBy(2.dp),
                 contentPadding = PaddingValues(bottom = 8.dp),
                 modifier = Modifier.weight(1f),
@@ -507,6 +584,7 @@ internal fun OptionColumn(
                     OptionRow(
                         option = option,
                         onClick = { onClick(option) },
+                        onFocused = { onOptionFocused?.invoke(index) },
                         modifier = if (index == focusIndex && focusRequester != null) {
                             Modifier.focusRequester(focusRequester)
                         } else {
@@ -520,24 +598,32 @@ internal fun OptionColumn(
 }
 
 @Composable
-internal fun OptionRow(option: TrackOption, onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun OptionRow(
+    option: TrackOption,
+    onClick: () -> Unit,
+    onFocused: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
     var focused by remember { mutableStateOf(false) }
     val fg = if (focused) Color.Black else Color.White
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .onFocusChanged { focused = it.isFocused }
-            .clip(RoundedCornerShape(5.dp))
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) onFocused()
+            }
+            .clip(RoundedCornerShape(6.dp))
             .background(if (focused) Color.White else Color.Transparent)
             .tvClickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 9.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = if (option.selected) "✓" else "",
-            color = fg,
+            color = if (focused) Color.Black else AppColors.Accent,
             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-            modifier = Modifier.width(22.dp),
+            modifier = Modifier.width(24.dp),
         )
         Column(Modifier.weight(1f)) {
             Text(
@@ -565,7 +651,7 @@ internal fun OptionRow(option: TrackOption, onClick: () -> Unit, modifier: Modif
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
-private val TrackColumnWidth = 260.dp
+private val TrackColumnWidth = 236.dp
 
 private val PlaybackColumnWidth = 214.dp
 

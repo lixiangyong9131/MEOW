@@ -86,7 +86,30 @@ data class DoubanRexxarSubjectDto(
     val genres: List<String> = emptyList(),
     val pic: DoubanRexxarPicDto? = null,
     val rating: DoubanRexxarRatingDto? = null,
-)
+    val actors: List<JsonElement> = emptyList(),
+    val directors: List<JsonElement> = emptyList(),
+    @SerialName("card_subtitle") val cardSubtitle: String = "",
+) {
+    fun actorNames(): List<String> = extractNames(actors).ifEmpty {
+        // card_subtitle: "YYYY / 地区 / 类型 / 导演 / 主演1 主演2"
+        PythonBytesDecoder.decode(cardSubtitle).split('/').getOrNull(4)
+            ?.trim()?.split(Regex("\\s+"))?.filter { it.isNotBlank() }.orEmpty()
+    }
+
+    fun directorNames(): List<String> = extractNames(directors).ifEmpty {
+        PythonBytesDecoder.decode(cardSubtitle).split('/').getOrNull(3)
+            ?.trim()?.split(Regex("\\s+"))?.filter { it.isNotBlank() }.orEmpty()
+    }
+
+    private fun extractNames(list: List<JsonElement>): List<String> = list.mapNotNull { el ->
+        val raw = when (el) {
+            is JsonObject -> el["name"]?.jsonPrimitive?.contentOrNull
+            is JsonPrimitive -> el.contentOrNull
+            else -> null
+        }?.trim()
+        raw?.takeIf { it.isNotBlank() }?.let(PythonBytesDecoder::decode)
+    }
+}
 
 @Serializable
 data class DoubanRexxarStatsDto(

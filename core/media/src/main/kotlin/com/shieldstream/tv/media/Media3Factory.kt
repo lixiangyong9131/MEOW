@@ -138,13 +138,6 @@ private class ShieldRenderersFactory(
         DefaultAudioSink.Builder(context)
             .setEnableFloatOutput(enableFloatOutput)
             .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-            .setAudioTrackBufferSizeProvider(
-                androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider.Builder()
-                    .setMinPcmBufferDurationUs(100_000)
-                    .setMaxPcmBufferDurationUs(250_000)
-                    .setPcmBufferMultiplicationFactor(2)
-                    .build(),
-            )
             .build(),
         audioOutput,
     )

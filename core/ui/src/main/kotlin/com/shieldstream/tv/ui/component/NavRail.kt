@@ -83,8 +83,6 @@ enum class RailDestination(val icon: ImageVector) {
     TV(AppIcons.Tv),
     MOVIES(AppIcons.Movie),
     ANIME(AppIcons.Anime),
-    MY_LIST(LineIcons.Bookmark),
-    EPISODES(LineIcons.Episodes),
     SETTINGS(AppIcons.Settings),
 }
 
@@ -96,8 +94,6 @@ private val RailDestination.labelResource: Int
         RailDestination.TV -> StringsR.string.common_tv_shows
         RailDestination.MOVIES -> StringsR.string.common_movies
         RailDestination.ANIME -> StringsR.string.common_anime
-        RailDestination.MY_LIST -> StringsR.string.home_my_list
-        RailDestination.EPISODES -> StringsR.string.home_episodes
         RailDestination.SETTINGS -> StringsR.string.common_settings
     }
 

@@ -90,7 +90,6 @@ internal fun PortraitPlayerCompanionPanel(
     onSelectSource: (Int) -> Unit,
     onNextSource: () -> Unit,
     onSelectSpeed: (Float) -> Unit,
-    onOpenTracks: () -> Unit,
     onOpenSkip: () -> Unit,
     onPlayNext: () -> Unit,
     modifier: Modifier = Modifier,
@@ -202,11 +201,6 @@ internal fun PortraitPlayerCompanionPanel(
                 text = speedText,
                 selected = speedExpanded || abs(playbackSpeed - 1f) >= 0.01f,
                 onClick = { speedExpanded = !speedExpanded },
-            )
-            CompanionToolChip(
-                text = localizedStringResource(StringsR.string.player_audio) + "/" +
-                    localizedStringResource(StringsR.string.player_subtitles),
-                onClick = onOpenTracks,
             )
             if (sources.size > 1) {
                 CompanionToolChip(

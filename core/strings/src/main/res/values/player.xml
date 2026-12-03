@@ -6,8 +6,8 @@
     <string name="player_pause">暂停</string>
     <string name="player_play">播放</string>
     <string name="player_ok_jump_here_back_return">OK 跳到这里 · 返回键返回</string>
-    <string name="player_ok_pause_seek_audio_subtitles">OK 暂停 · ◀ ▶ 快进 · ▼ 音频与字幕</string>
-    <string name="player_ok_pause_10_s_audio_subtitles">OK 暂停 · ◀ ▶ 10秒 · ▼ 音频与字幕</string>
+    <string name="player_ok_pause_seek_audio_subtitles">OK 暂停 · ◀ ▶ 快进 · ▼ 菜单</string>
+    <string name="player_ok_pause_10_s_audio_subtitles">OK 暂停 · ◀ ▶ 10秒 · ▼ 菜单</string>
     <string name="player_press_back_to_pick_another_source">按返回键选择其他片源</string>
     <string name="player_external_subtitle">外部字幕</string>
     <string name="player_sync_subtitles_3af0a4">同步字幕 ›</string>
@@ -113,8 +113,8 @@
     <string name="player_episodes_season">第 %1$d 季 · 选集</string>
     <string name="player_playing_now">正在播放</string>
     <string name="player_episode_picker_hint">◀ ▶ 选集 · OK 立即切换 · 返回键关闭</string>
-    <string name="player_ok_pause_seek_episodes_tracks">OK 暂停 · ◀ ▶ 快进 · ▲ 选集 · ▼ 音频与字幕</string>
-    <string name="player_ok_pause_10_s_episodes_tracks">OK 暂停 · ◀ ▶ 10秒 · ▲ 选集 · ▼ 音频与字幕</string>
+    <string name="player_ok_pause_seek_episodes_tracks">OK 暂停 · ◀ ▶ 快进 · ▲ 选集 · ▼ 菜单</string>
+    <string name="player_ok_pause_10_s_episodes_tracks">OK 暂停 · ◀ ▶ 10秒 · ▲ 选集 · ▼ 菜单</string>
     <string name="player_hold_2x">⚡ 2.0x 倍速播放中</string>
     <string name="player_screen_locked">已锁定触控 · 点击解锁</string>
     <string name="player_brightness_value">亮度 %1$d%%</string>

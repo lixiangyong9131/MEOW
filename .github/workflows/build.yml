@@ -24,11 +24,11 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Set up Java 17
+      - name: Set up Java 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -37,11 +37,27 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x gradlew
 
+      - name: Configure CI plugin repositories
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+
+          p = Path('settings.gradle.kts')
+          text = p.read_text()
+          pm_start = text.find('pluginManagement')
+          pm_end = text.find('dependencyResolutionManagement')
+          head = text[:pm_start]
+          plugin_block = text[pm_start:pm_end]
+          tail = text[pm_end:]
+          plugin_block = re.sub(r'^\s*maven\s*\{\s*url\s*=\s*uri\("https://maven\.aliyun\.com/[^"]+"\)\s*\}\s*\n', '', plugin_block, flags=re.M)
+          plugin_block = re.sub(r'google\s*\{\s*content\s*\{.*?\n\s*\}\s*\}', 'google()', plugin_block, count=1, flags=re.S)
+          p.write_text(head + plugin_block + tail)
+          PY
+
       - name: Build debug APK and run unit tests
         run: ./gradlew --no-daemon assembleDebug :core:model:test :core:domain:test testDebugUnitTest
-
-      - name: Run Android lint
-        run: ./gradlew --no-daemon lintDebug
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4

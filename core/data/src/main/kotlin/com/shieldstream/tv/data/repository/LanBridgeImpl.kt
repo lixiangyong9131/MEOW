@@ -3,6 +3,7 @@ package com.shieldstream.tv.data.repository
 import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import android.net.wifi.WifiManager
 import android.util.Log
 import com.shieldstream.tv.domain.LanBridge
 import com.shieldstream.tv.domain.LanCastRequest
@@ -21,7 +22,14 @@ import com.shieldstream.tv.model.WatchProgress
 import dagger.hilt.android.qualifiers.ApplicationContext
 import fi.iki.elonen.NanoHTTPD
 import fi.iki.elonen.NanoHTTPD.Response
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -29,7 +37,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -40,8 +52,14 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
 import java.io.IOException
+import java.net.DatagramPacket
+import java.net.DatagramSocket
 import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.NetworkInterface
+import java.net.Socket
+import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -66,10 +84,15 @@ class LanBridgeImpl @Inject constructor(
     private val nsdManager: NsdManager? by lazy {
         runCatching { context.getSystemService(Context.NSD_SERVICE) as? NsdManager }.getOrNull()
     }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private var server: LocalLanServer? = null
+    private var udpSocket: DatagramSocket? = null
+    private var udpResponderJob: Job? = null
     private var registrationListener: NsdManager.RegistrationListener? = null
     private var discoveryListener: NsdManager.DiscoveryListener? = null
+    private var discoveryJob: Job? = null
+    private var multicastLock: WifiManager.MulticastLock? = null
 
     private val _serverAddress = MutableStateFlow<String?>(null)
     override val serverAddress: StateFlow<String?> = _serverAddress.asStateFlow()
@@ -88,25 +111,38 @@ class LanBridgeImpl @Inject constructor(
         if (server != null) return
         val address = localIpv4Address() ?: return
         val cleanName = deviceName.trim().ifBlank { "MEOW TV" }
-        val localServer = LocalLanServer(address, cleanName, appVersion)
+        var localServer: LocalLanServer? = null
         try {
-            localServer.start(5_000)
-            server = localServer
-            val port = localServer.listeningPort
-            _serverAddress.value = "$address:$port"
-            registerNsd(cleanName, port)
-        } catch (e: Exception) {
-            Log.w(TAG, "LAN receiver failed to start: ${e.message}")
-            runCatching { localServer.stop() }
-            server = null
-            _serverAddress.value = null
+            localServer = LocalLanServer(address, PREFERRED_HTTP_PORT, cleanName, appVersion).also {
+                it.start(5_000)
+            }
+        } catch (_: Exception) {
+            runCatching { localServer?.stop() }
+            localServer = null
         }
+        if (localServer == null) {
+            localServer = LocalLanServer(address, 0, cleanName, appVersion)
+            try {
+                localServer.start(5_000)
+            } catch (e: Exception) {
+                Log.w(TAG, "LAN receiver failed to start: ${e.message}")
+                runCatching { localServer.stop() }
+                server = null
+                _serverAddress.value = null
+                return
+            }
+        }
+        server = localServer
+        val port = localServer.listeningPort
+        _serverAddress.value = "$address:$port"
+        registerNsd(cleanName, port)
+        startUdpResponder(cleanName, address, port, appVersion)
     }
 
     @Synchronized
     internal fun startLoopbackForTest(deviceName: String, appVersion: String): String {
         stopReceiver()
-        val localServer = LocalLanServer("127.0.0.1", deviceName, appVersion)
+        val localServer = LocalLanServer("127.0.0.1", 0, deviceName, appVersion)
         localServer.start(5_000)
         server = localServer
         val addr = "127.0.0.1:${localServer.listeningPort}"
@@ -116,6 +152,10 @@ class LanBridgeImpl @Inject constructor(
 
     @Synchronized
     override fun stopReceiver() {
+        udpResponderJob?.cancel()
+        udpResponderJob = null
+        runCatching { udpSocket?.close() }
+        udpSocket = null
         registrationListener?.let { listener ->
             runCatching { nsdManager?.unregisterService(listener) }
         }
@@ -128,44 +168,55 @@ class LanBridgeImpl @Inject constructor(
     @Synchronized
     override fun startDiscovery() {
         stopDiscovery()
-        val mgr = nsdManager ?: return
         _discoveredDevices.value = emptyList()
         _scanning.value = true
-        val listener = object : NsdManager.DiscoveryListener {
-            override fun onDiscoveryStarted(regType: String) {}
-            override fun onServiceFound(serviceInfo: NsdServiceInfo) {
-                if (!serviceInfo.serviceType.contains(SERVICE_TYPE_PREFIX)) return
-                resolveService(mgr, serviceInfo)
+        acquireMulticastLock()
+        val mgr = nsdManager
+        if (mgr != null) {
+            val listener = object : NsdManager.DiscoveryListener {
+                override fun onDiscoveryStarted(regType: String) {}
+                override fun onServiceFound(serviceInfo: NsdServiceInfo) {
+                    if (!serviceInfo.serviceType.contains(SERVICE_TYPE_PREFIX)) return
+                    resolveService(mgr, serviceInfo)
+                }
+                override fun onServiceLost(serviceInfo: NsdServiceInfo) {
+                    val targetName = serviceInfo.serviceName
+                    _discoveredDevices.value = _discoveredDevices.value.filterNot { it.name == targetName }
+                }
+                override fun onDiscoveryStopped(serviceType: String) {}
+                override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {}
+                override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
             }
-            override fun onServiceLost(serviceInfo: NsdServiceInfo) {
-                val targetName = serviceInfo.serviceName
-                _discoveredDevices.value = _discoveredDevices.value.filterNot { it.name == targetName }
-            }
-            override fun onDiscoveryStopped(serviceType: String) {
-                _scanning.value = false
-            }
-            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
-                _scanning.value = false
-            }
-            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {
-                _scanning.value = false
+            discoveryListener = listener
+            runCatching {
+                mgr.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener)
+            }.onFailure {
+                discoveryListener = null
             }
         }
-        discoveryListener = listener
-        runCatching {
-            mgr.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener)
-        }.onFailure {
-            _scanning.value = false
-            discoveryListener = null
+        discoveryJob = scope.launch {
+            try {
+                coroutineScope {
+                    val udpTask = launch { discoverViaUdpBroadcast() }
+                    val scanTask = launch { scanLocalSubnetsForReceiver() }
+                    udpTask.join()
+                    scanTask.join()
+                }
+            } finally {
+                _scanning.value = false
+            }
         }
     }
 
     @Synchronized
     override fun stopDiscovery() {
+        discoveryJob?.cancel()
+        discoveryJob = null
         discoveryListener?.let { listener ->
             runCatching { nsdManager?.stopServiceDiscovery(listener) }
         }
         discoveryListener = null
+        releaseMulticastLock()
         _scanning.value = false
     }
 
@@ -336,23 +387,204 @@ class LanBridgeImpl @Inject constructor(
                         val host = info.host?.hostAddress ?: return
                         val port = info.port
                         if (port <= 0) return
-                        val localAddr = _serverAddress.value
-                        if (localAddr == "$host:$port") return
-                        val dev = LanDevice(name = info.serviceName, host = host, port = port)
-                        val updated = (_discoveredDevices.value.filterNot { it.endpoint == dev.endpoint } + dev)
-                            .sortedBy { it.name }
-                        _discoveredDevices.value = updated
+                        recordDiscoveredDevice(LanDevice(name = info.serviceName, host = host, port = port))
                     }
                 },
             )
         }
     }
 
+    @Synchronized
+    private fun recordDiscoveredDevice(device: LanDevice) {
+        if (device.port !in 1..65535) return
+        val localAddr = _serverAddress.value
+        if (localAddr == device.endpoint) return
+        val existing = _discoveredDevices.value
+        val previous = existing.firstOrNull { it.endpoint == device.endpoint }
+        val merged = if (previous != null) {
+            device.copy(
+                name = device.name.ifBlank { previous.name },
+                appVersion = device.appVersion.ifBlank { previous.appVersion },
+            )
+        } else {
+            device
+        }
+        _discoveredDevices.value = (existing.filterNot { it.endpoint == device.endpoint } + merged)
+            .sortedBy { it.name }
+    }
+
+    private fun acquireMulticastLock() {
+        runCatching {
+            val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return
+            val lock = multicastLock ?: wifi.createMulticastLock("meowtv-lan-discovery").apply {
+                setReferenceCounted(false)
+            }
+            if (!lock.isHeld) lock.acquire()
+            multicastLock = lock
+        }
+    }
+
+    private fun releaseMulticastLock() {
+        runCatching {
+            multicastLock?.let { if (it.isHeld) it.release() }
+        }
+    }
+
+    private fun startUdpResponder(
+        cleanName: String,
+        address: String,
+        port: Int,
+        appVersion: String,
+    ) {
+        udpResponderJob?.cancel()
+        runCatching { udpSocket?.close() }
+        udpResponderJob = scope.launch {
+            val socket = runCatching {
+                DatagramSocket(null).apply {
+                    reuseAddress = true
+                    broadcast = true
+                    soTimeout = 1_000
+                    bind(InetSocketAddress(DISCOVERY_UDP_PORT))
+                }
+            }.getOrNull() ?: return@launch
+            udpSocket = socket
+            val replyPayload = json.encodeToString(
+                LanBeaconDto(name = cleanName, host = address, port = port, version = appVersion),
+            ).toByteArray(Charsets.UTF_8)
+            val buf = ByteArray(256)
+            try {
+                while (isActive && udpSocket === socket && !socket.isClosed) {
+                    val packet = DatagramPacket(buf, buf.size)
+                    try {
+                        socket.receive(packet)
+                    } catch (_: SocketTimeoutException) {
+                        continue
+                    }
+                    val msg = String(packet.data, packet.offset, packet.length, Charsets.UTF_8).trim()
+                    if (msg == DISCOVERY_PING) {
+                        val reply = DatagramPacket(replyPayload, replyPayload.size, packet.address, packet.port)
+                        runCatching { socket.send(reply) }
+                    }
+                }
+            } catch (e: Exception) {
+                if (isActive) Log.d(TAG, "UDP discovery responder stopped: ${e.message}")
+            } finally {
+                if (udpSocket === socket) udpSocket = null
+                runCatching { socket.close() }
+            }
+        }
+    }
+
+    private suspend fun discoverViaUdpBroadcast() = withContext(Dispatchers.IO) {
+        val broadcasts = activeBroadcastAddresses()
+        val socket = runCatching {
+            DatagramSocket().apply {
+                broadcast = true
+                soTimeout = 250
+            }
+        }.getOrNull() ?: return@withContext
+        val pingBytes = DISCOVERY_PING.toByteArray(Charsets.UTF_8)
+        val recvBuf = ByteArray(1024)
+        try {
+            val startedAt = System.currentTimeMillis()
+            for (attempt in 0 until 3) {
+                if (!isActive) return@withContext
+                broadcasts.forEach { target ->
+                    runCatching {
+                        socket.send(DatagramPacket(pingBytes, pingBytes.size, target, DISCOVERY_UDP_PORT))
+                    }
+                }
+                val windowEnd = (startedAt + (attempt + 1) * 450L)
+                while (isActive && System.currentTimeMillis() < windowEnd) {
+                    val packet = DatagramPacket(recvBuf, recvBuf.size)
+                    try {
+                        socket.receive(packet)
+                        val raw = String(packet.data, packet.offset, packet.length, Charsets.UTF_8)
+                        val dto = json.decodeFromString(LanBeaconDto.serializer(), raw)
+                        val host = dto.host.ifBlank { packet.address?.hostAddress.orEmpty() }
+                        if (host.isNotBlank() && dto.port in 1..65535) {
+                            recordDiscoveredDevice(
+                                LanDevice(name = dto.name, host = host, port = dto.port, appVersion = dto.version),
+                            )
+                        }
+                    } catch (_: SocketTimeoutException) {
+                        // Continue waiting for replies in this burst window.
+                    } catch (_: Exception) {
+                        // Ignore malformed UDP replies from unrelated LAN devices.
+                    }
+                }
+            }
+        } finally {
+            runCatching { socket.close() }
+        }
+    }
+
+    private suspend fun scanLocalSubnetsForReceiver() = withContext(Dispatchers.IO) {
+        val localIps = activeSiteLocalIpv4Addresses()
+        if (localIps.isEmpty()) return@withContext
+        val selfSet = localIps.toSet()
+        val candidateIps = localIps
+            .map { ip -> ip.substringBeforeLast('.') }
+            .distinct()
+            .flatMap { prefix ->
+                (1..254).mapNotNull { hostOctet ->
+                    val candidate = "$prefix.$hostOctet"
+                    if (candidate in selfSet) null else candidate
+                }
+            }
+        val gate = Semaphore(SUBNET_SCAN_CONCURRENCY)
+        coroutineScope {
+            candidateIps.map { ip ->
+                async {
+                    gate.withPermit {
+                        if (!isActive) return@withPermit
+                        if (!isTcpPortOpen(ip, PREFERRED_HTTP_PORT, SUBNET_CONNECT_TIMEOUT_MS)) return@withPermit
+                        probeDevice("$ip:$PREFERRED_HTTP_PORT").onSuccess { dev ->
+                            recordDiscoveredDevice(dev)
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+    }
+
+    private fun isTcpPortOpen(host: String, port: Int, timeoutMs: Int): Boolean =
+        runCatching {
+            Socket().use { socket ->
+                socket.connect(InetSocketAddress(host, port), timeoutMs)
+            }
+            true
+        }.getOrDefault(false)
+
+    private fun activeSiteLocalIpv4Addresses(): List<String> =
+        runCatching {
+            NetworkInterface.getNetworkInterfaces().toList()
+                .filter { runCatching { it.isUp && !it.isLoopback }.getOrDefault(false) }
+                .flatMap { it.inetAddresses.toList() }
+                .filterIsInstance<Inet4Address>()
+                .filter { !it.isLoopbackAddress && it.isSiteLocalAddress }
+                .mapNotNull { it.hostAddress }
+        }.getOrDefault(emptyList())
+
+    private fun activeBroadcastAddresses(): List<InetAddress> {
+        val result = linkedSetOf<InetAddress>()
+        runCatching { result += InetAddress.getByName("255.255.255.255") }
+        runCatching {
+            NetworkInterface.getNetworkInterfaces().toList()
+                .filter { runCatching { it.isUp && !it.isLoopback }.getOrDefault(false) }
+                .flatMap { it.interfaceAddresses }
+                .mapNotNull { it.broadcast }
+                .forEach { result += it }
+        }
+        return result.toList()
+    }
+
     private inner class LocalLanServer(
         address: String,
+        port: Int,
         private val deviceName: String,
         private val appVersion: String,
-    ) : NanoHTTPD(address, 0) {
+    ) : NanoHTTPD(address, port) {
         override fun serve(session: IHTTPSession): Response {
             return when {
                 session.method == Method.GET && session.uri == "/api/info" -> {
@@ -425,6 +657,11 @@ class LanBridgeImpl @Inject constructor(
         private const val TAG = "LanBridge"
         private const val SERVICE_TYPE = "_meowtv._tcp."
         private const val SERVICE_TYPE_PREFIX = "_meowtv._tcp"
+        internal const val PREFERRED_HTTP_PORT = 9527
+        internal const val DISCOVERY_UDP_PORT = 19528
+        private const val DISCOVERY_PING = "MEOWTV_DISCOVER_V1"
+        private const val SUBNET_SCAN_CONCURRENCY = 32
+        private const val SUBNET_CONNECT_TIMEOUT_MS = 220
         private const val MAX_BODY_BYTES = 512 * 1024L
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
@@ -474,6 +711,14 @@ class LanBridgeImpl @Inject constructor(
         }.getOrNull()
     }
 }
+
+@Serializable
+private data class LanBeaconDto(
+    val name: String,
+    val host: String,
+    val port: Int,
+    val version: String = "",
+)
 
 @Serializable
 private data class LanInfoDto(

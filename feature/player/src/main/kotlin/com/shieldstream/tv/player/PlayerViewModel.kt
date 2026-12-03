@@ -219,6 +219,10 @@ class PlayerViewModel @Inject constructor(
         val next = videoFit.value.next()
         viewModelScope.launch { settings.setVideoFit(next) }
     }
+
+    fun setVideoFit(fit: com.shieldstream.tv.model.VideoFit) {
+        viewModelScope.launch { settings.setVideoFit(fit) }
+    }
     private val autoSkipIntro: StateFlow<Boolean> = settings.autoSkipIntro.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     // --- Castellano de verdad ---------------------------------------------------------------------------

@@ -715,10 +715,24 @@ class DoubanCatalogApi @Inject constructor(
                 isTv = false,
                 isAnime = meta.genres.any { it.contains("动画") || it.contains("动漫") },
             )
-            val desc = if (full) {
-                runCatching { cms.getDescription(clean, hint) }.getOrDefault("").ifBlank { meta.overview }
+            val (desc, cmsCredits) = if (full) {
+                coroutineScope {
+                    val d = async { runCatching { cms.getDescription(clean, hint) }.getOrDefault("").ifBlank { meta.overview } }
+                    val c = async { runCatching { cms.getCredits(clean, hint) }.getOrNull() }
+                    d.await() to c.await()
+                }
             } else {
-                meta.overview
+                meta.overview to null
+            }
+            val creditsDto = cmsCredits?.let { c ->
+                com.shieldstream.tv.network.dto.TmdbCreditsDto(
+                    cast = c.actors.mapIndexed { i, name ->
+                        com.shieldstream.tv.network.dto.TmdbCastDto(id = i, name = name, order = i)
+                    },
+                    crew = c.directors.mapIndexed { i, name ->
+                        com.shieldstream.tv.network.dto.TmdbCrewDto(id = i, name = name, job = "Director")
+                    },
+                )
             }
             return TmdbMovieDetailDto(
                 id = id,
@@ -727,6 +741,7 @@ class DoubanCatalogApi @Inject constructor(
                 poster_path = meta.posterUrl,
                 backdrop_path = meta.posterUrl,
                 genres = meta.genres.map { TmdbGenreDto(name = it) },
+                credits = creditsDto,
             )
         }
         val (abstractDto, rexxar) = fetchDetailPair("movie", id, full)
@@ -745,7 +760,7 @@ class DoubanCatalogApi @Inject constructor(
         )
         val fallbackScore = (s?.rate?.toDoubleOrNull() ?: rxSubject?.rating?.value ?: 0.0).toFloat()
         val doubanRating = if (full) buildRatingDto(rxSubject, rexxar.second, fallbackScore) else null
-        val (cover, synopsis) = coroutineScope {
+        val (cover, synopsis, cmsCredits) = coroutineScope {
             val coverJob = async { coverFor(id, rawTitle, rxSubject?.pic) }
             val fallbackDesc = PythonBytesDecoder.decode(s?.shortComment?.content.orEmpty().ifBlank { rxSubject?.intro.orEmpty() })
             val descJob = async {
@@ -755,14 +770,26 @@ class DoubanCatalogApi @Inject constructor(
                     fallbackDesc
                 }
             }
-            coverJob.await() to descJob.await()
+            val creditsJob = async {
+                if (full) runCatching { cms.getCredits(clean, matchHint) }.getOrNull() else null
+            }
+            Triple(coverJob.await(), descJob.await(), creditsJob.await())
         }
+        val actorNames = s?.actors.orEmpty().map(PythonBytesDecoder::decode).filter { it.isNotBlank() }
+            .ifEmpty { rxSubject?.actorNames().orEmpty() }
+            .ifEmpty { cmsCredits?.actors.orEmpty() }
+        val directorNames = s?.directors.orEmpty().map(PythonBytesDecoder::decode).filter { it.isNotBlank() }
+            .ifEmpty { rxSubject?.directorNames().orEmpty() }
+            .ifEmpty { cmsCredits?.directors.orEmpty() }
         val cast = com.shieldstream.tv.network.dto.TmdbCreditsDto(
-            cast = s?.actors.orEmpty().mapIndexed { i, name ->
-                com.shieldstream.tv.network.dto.TmdbCastDto(id = i, name = PythonBytesDecoder.decode(name), order = i)
+            cast = actorNames.mapIndexed { i, name ->
+                com.shieldstream.tv.network.dto.TmdbCastDto(id = i, name = name, order = i)
+            },
+            crew = directorNames.mapIndexed { i, name ->
+                com.shieldstream.tv.network.dto.TmdbCrewDto(id = i, name = name, job = "Director")
             },
         )
-        cms.rememberCredits(id, isTv = false, names = cast.cast.map { it.name })
+        cms.rememberCredits(id, isTv = false, names = actorNames + directorNames)
         return TmdbMovieDetailDto(
             id = id,
             title = clean,
@@ -787,12 +814,15 @@ class DoubanCatalogApi @Inject constructor(
             )
             titleOf[id] = clean
             hintOf[id] = hint
-            val (epsCount, synopsis) = coroutineScope {
+            val (epsCount, synopsis, cmsCredits) = coroutineScope {
                 val epsJob = async { if (full) runCatching { cms.getEpisodes(clean, hint).size }.getOrDefault(0) else 0 }
                 val descJob = async {
                     if (full) runCatching { cms.getDescription(clean, hint) }.getOrDefault("").ifBlank { meta.overview } else meta.overview
                 }
-                epsJob.await() to descJob.await()
+                val creditsJob = async {
+                    if (full) runCatching { cms.getCredits(clean, hint) }.getOrNull() else null
+                }
+                Triple(epsJob.await(), descJob.await(), creditsJob.await())
             }
             val seasons = if (epsCount > 0) listOf(
                 com.shieldstream.tv.network.dto.TmdbSeasonSummaryDto(
@@ -801,6 +831,16 @@ class DoubanCatalogApi @Inject constructor(
                     episode_count = epsCount,
                 ),
             ) else emptyList()
+            val aggCredits = cmsCredits?.let { c ->
+                com.shieldstream.tv.network.dto.TmdbCreditsDto(
+                    cast = c.actors.mapIndexed { i, name ->
+                        com.shieldstream.tv.network.dto.TmdbCastDto(id = i, name = name, order = i)
+                    },
+                )
+            }
+            val createdBy = cmsCredits?.directors.orEmpty().mapIndexed { i, name ->
+                com.shieldstream.tv.network.dto.TmdbCrewDto(id = i, name = name, job = "Director")
+            }
             return TmdbTvDetailDto(
                 id = id,
                 name = clean,
@@ -810,6 +850,8 @@ class DoubanCatalogApi @Inject constructor(
                 genres = meta.genres.map { TmdbGenreDto(name = it) },
                 seasons = seasons,
                 number_of_seasons = if (epsCount > 0) 1 else 0,
+                aggregate_credits = aggCredits,
+                created_by = createdBy,
             )
         }
         val (abstractDto, rexxar) = fetchDetailPair("tv", id, full)
@@ -832,7 +874,7 @@ class DoubanCatalogApi @Inject constructor(
         val doubanRating = if (full) buildRatingDto(rxSubject, rexxar.second, fallbackScore) else null
         // Modified build: Douban has no season data. Fetch cover + CMS bundle in parallel only when
         // full details are requested; lightweight item lookups skip extra calls.
-        val (cover, epsCount, synopsis) = coroutineScope {
+        val (cover, epsCount, synopsis, cmsCredits) = coroutineScope {
             val coverJob = async { coverFor(id, rawTitle, rxSubject?.pic) }
             val epsJob = async {
                 if (full) runCatching { cms.getEpisodes(clean, matchHint).size }.getOrDefault(0) else 0
@@ -845,19 +887,32 @@ class DoubanCatalogApi @Inject constructor(
                     fallbackDesc
                 }
             }
-            Triple(coverJob.await(), epsJob.await(), descJob.await())
+            val creditsJob = async {
+                if (full) runCatching { cms.getCredits(clean, matchHint) }.getOrNull() else null
+            }
+            data class TvFetch(val cover: String?, val eps: Int, val desc: String, val credits: com.shieldstream.tv.data.repository.streams.CmsStreams.CreditsInfo?)
+            TvFetch(coverJob.await(), epsJob.await(), descJob.await(), creditsJob.await())
         }
         val seasons = if (epsCount > 0) listOf(
             com.shieldstream.tv.network.dto.TmdbSeasonSummaryDto(
                 season_number = 1, name = "第1季", episode_count = epsCount,
             ),
         ) else emptyList()
+        val actorNames = s?.actors.orEmpty().map(PythonBytesDecoder::decode).filter { it.isNotBlank() }
+            .ifEmpty { rxSubject?.actorNames().orEmpty() }
+            .ifEmpty { cmsCredits?.actors.orEmpty() }
+        val directorNames = s?.directors.orEmpty().map(PythonBytesDecoder::decode).filter { it.isNotBlank() }
+            .ifEmpty { rxSubject?.directorNames().orEmpty() }
+            .ifEmpty { cmsCredits?.directors.orEmpty() }
         val cast = com.shieldstream.tv.network.dto.TmdbCreditsDto(
-            cast = s?.actors.orEmpty().mapIndexed { i, name ->
-                com.shieldstream.tv.network.dto.TmdbCastDto(id = i, name = PythonBytesDecoder.decode(name), order = i)
+            cast = actorNames.mapIndexed { i, name ->
+                com.shieldstream.tv.network.dto.TmdbCastDto(id = i, name = name, order = i)
             },
         )
-        cms.rememberCredits(id, isTv = true, names = cast.cast.map { it.name })
+        val createdBy = directorNames.mapIndexed { i, name ->
+            com.shieldstream.tv.network.dto.TmdbCrewDto(id = i, name = name, job = "Director")
+        }
+        cms.rememberCredits(id, isTv = true, names = actorNames + directorNames)
         return TmdbTvDetailDto(
             id = id,
             name = clean,
@@ -870,6 +925,7 @@ class DoubanCatalogApi @Inject constructor(
             seasons = seasons,
             number_of_seasons = if (epsCount > 0) 1 else 0,
             aggregate_credits = cast,
+            created_by = createdBy,
             douban_rating = doubanRating,
         )
     }

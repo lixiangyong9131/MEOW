@@ -440,22 +440,24 @@ internal fun RowsBrowser(
             val rowId = validKey(savedFocus.value).substringBeforeLast('/')
             sectionedRows.indexOfFirst { it.row.id == rowId }.takeIf { it >= 0 } ?: 0
         }
-        if (delta < 0 && activeIndex <= 0) {
-            verticalState.job?.cancel()
-            verticalState.pendingRowIndex = -1
-            verticalParkingActive = false
-            return if (onExitTop != null) {
-                onExitTop()
-                true
-            } else {
-                false
-            }
-        }
         var targetIndex = activeIndex + delta
         while (targetIndex in sectionedRows.indices && sectionedRows[targetIndex].row.items.isEmpty()) {
             targetIndex += delta
         }
-        if (targetIndex !in sectionedRows.indices) return true
+        if (targetIndex !in sectionedRows.indices) {
+            if (delta < 0) {
+                verticalState.job?.cancel()
+                verticalState.pendingRowIndex = -1
+                verticalParkingActive = false
+                if (onExitTop != null) {
+                    syncRestoreKey()
+                    onExitTop()
+                    return true
+                }
+                return false
+            }
+            return true
+        }
 
         sectionedRows.getOrNull(activeIndex)?.let { current ->
             rowHandles[rowStorageKey(current)]?.cancelHorizontalScroll()

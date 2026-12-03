@@ -914,7 +914,7 @@ private fun InfoBlock(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(if (adaptive.isPhone) 10.dp else 14.dp))
 
         MetaRow(
             details = details,
@@ -923,16 +923,13 @@ private fun InfoBlock(
             onOpenSeriesWorks = if (adaptive.isPhone) onOpenSeriesWorks else null,
             interactive = interactive,
         )
-        val tags = buildList {
-            details.genres.take(4).forEach { add(it) }
-            item.year?.let { add(it.toString()) }
-        }
+        val tags = details.genres.take(4)
         val synopsis = item.overview.ifBlank { details.tagline.orEmpty() }
         // Reserve a stable minimum height for the metadata block so buttons and episodes below
         // do not jump downward when tags/cast/synopsis finish loading from Douban & CMS.
         Column(Modifier.heightIn(min = 148.dp)) {
             if (state.detailsLoading && tags.isEmpty()) {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(if (adaptive.isPhone) 10.dp else 8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(56.dp, 48.dp, 52.dp).forEach { w ->
                         Box(
@@ -950,7 +947,7 @@ private fun InfoBlock(
                         if (item.type == com.shieldstream.tv.model.MediaType.TV) StringsR.string.person_shows else StringsR.string.person_movies,
                     ),
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(if (adaptive.isPhone) 10.dp else 8.dp))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -968,7 +965,7 @@ private fun InfoBlock(
                     }
                 }
             }
-            if (state.detailsLoading && details.directors.isEmpty() && details.cast.isEmpty()) {
+            if (state.detailsLoading && details.cast.isEmpty() && (item.type == com.shieldstream.tv.model.MediaType.TV || details.directors.isEmpty())) {
                 Spacer(Modifier.height(8.dp))
                 Box(
                     Modifier
@@ -978,11 +975,11 @@ private fun InfoBlock(
                         .background(skeletonSecondary),
                 )
             } else {
-                if (details.directors.isNotEmpty()) {
+                if (item.type != com.shieldstream.tv.model.MediaType.TV && details.directors.isNotEmpty()) {
                     Spacer(Modifier.height(4.dp))
                     Text(
                         text = localizedStringResource(
-                            if (item.type == com.shieldstream.tv.model.MediaType.TV) StringsR.string.details_created_by else StringsR.string.details_directed_by,
+                            StringsR.string.details_directed_by,
                             details.directors.take(2).joinToString(", ") { it.name },
                         ),
                         color = Grey,
@@ -1078,7 +1075,7 @@ private fun InfoBlock(
         val progress = state.mainProgress
         val resumable = progress?.isResumable == true
         val episodeCode = state.selectedEpisode?.takeIf { state.isSeries }?.let { ep ->
-            if (adaptive.isPhone && ep.season == 1) {
+            if (ep.season == 1) {
                 " ${localizedStringResource(StringsR.string.details_more_episode, ep.number)}"
             } else {
                 " ${ep.localizedCode()}"
@@ -1243,26 +1240,7 @@ private fun InfoBlock(
                     style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.weight(1f, fill = false),
                 )
-                val totalReadySources = sourcesReady?.sources?.size ?: 0
-                if (!adaptive.isPhone && (totalReadySources > 0 || eligibleCount > 0)) {
-                    val count = if (eligibleCount > 0) eligibleCount else totalReadySources
-                    Text(
-                        text = if (count > 0) {
-                            localizedStringResource(StringsR.string.details_all_sources_count, count)
-                        } else {
-                            localizedStringResource(StringsR.string.details_all_sources)
-                        },
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        modifier = Modifier
-                            .padding(start = 8.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(Color.White.copy(alpha = 0.14f))
-                            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(50))
-                            .tvClickable(enabled = interactive, onClick = onOpenSourcesPanel)
-                            .padding(horizontal = 12.dp, vertical = 5.dp),
-                    )
-                }
+
             }
             Spacer(Modifier.height(8.dp))
             when {
@@ -1324,17 +1302,33 @@ private fun InfoBlock(
         }
         state.mainProgress?.takeIf { it.isResumable }?.let { p ->
             Spacer(Modifier.height(14.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                WatchBar(fraction = p.fraction, modifier = Modifier.width(240.dp))
-                Spacer(Modifier.width(12.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = if (adaptive.isPhone) Modifier.fillMaxWidth() else Modifier,
+            ) {
+                WatchBar(
+                    fraction = p.fraction,
+                    modifier = if (adaptive.isPhone) Modifier.weight(1f) else Modifier.width(240.dp),
+                )
+                Spacer(Modifier.width(if (adaptive.isPhone) 10.dp else 12.dp))
                 Text(
                     text = buildString {
-                        state.selectedEpisode?.takeIf { state.isSeries }?.let { append(it.localizedCode()).append(" · ") }
+                        state.selectedEpisode?.takeIf { state.isSeries }?.let { ep ->
+                            val epText = if (ep.season == 1) {
+                                localizedStringResource(StringsR.string.details_more_episode, ep.number)
+                            } else {
+                                ep.localizedCode()
+                            }
+                            append(epText).append(" · ")
+                        }
                         val left = formatRuntime(((p.remainingMs + 59_999) / 60_000).toInt())
                         append(localizedStringResource(StringsR.string.details_remaining, left))
                     },
-                    color = Color.White,
-                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White.copy(alpha = if (adaptive.isPhone) 0.92f else 1f),
+                    style = if (adaptive.isPhone) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -1558,9 +1552,10 @@ private fun MetaRow(
     onOpenSeriesWorks: (() -> Unit)? = null,
     interactive: Boolean = true,
 ) {
+    val adaptive = LocalAdaptiveLayout.current
     val item = details.item
     FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (adaptive.isPhone) 10.dp else 12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.heightIn(min = 24.dp),
@@ -1638,13 +1633,15 @@ private fun MetaRow(
 
 @Composable
 private fun Badge(text: String) {
+    val shape = RoundedCornerShape(4.dp)
     Text(
         text = text,
-        color = Color.White,
-        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+        color = Color.White.copy(alpha = 0.92f),
+        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
         modifier = Modifier
-            .border(1.dp, Color.White.copy(alpha = 0.6f), RoundedCornerShape(3.dp))
-            .padding(horizontal = 6.dp, vertical = 1.dp),
+            .background(Color.White.copy(alpha = 0.08f), shape)
+            .border(1.dp, Color.White.copy(alpha = 0.30f), shape)
+            .padding(horizontal = 6.dp, vertical = 2.dp),
     )
 }
 
@@ -1753,23 +1750,17 @@ private fun PhonePrimaryCacheButton(
     val shape = RoundedCornerShape(10.dp)
     val bgColor = when {
         !enabled -> Color.White.copy(alpha = 0.08f)
-        isActive -> Color(0xFF28181B)
-        isCached -> Color(0xFF172C21)
+        isActive || isCached -> Color(0xFF28181B)
         isPaused -> Color(0xFF282419)
         else -> Color(0xFF26262A)
     }
     val borderColor = when {
         !enabled -> Color.White.copy(alpha = 0.08f)
-        isActive -> AppColors.Accent.copy(alpha = 0.72f)
-        isCached -> Green.copy(alpha = 0.65f)
+        isActive || isCached -> AppColors.Accent.copy(alpha = 0.72f)
         isPaused -> Color(0xFFF5B83D).copy(alpha = 0.60f)
         else -> Color.White.copy(alpha = 0.14f)
     }
-    val textColor = when {
-        !enabled -> Color.White.copy(alpha = 0.35f)
-        isCached -> Color(0xFFE7FFF0)
-        else -> Color.White
-    }
+    val textColor = if (!enabled) Color.White.copy(alpha = 0.35f) else Color.White
     Box(
         modifier = modifier
             .clip(shape)
@@ -1792,7 +1783,7 @@ private fun PhonePrimaryCacheButton(
                 isCached -> CloudDoneCheckIcon(
                     modifier = Modifier.size(20.dp),
                     cloudColor = if (enabled) Color.White else Color.White.copy(alpha = 0.35f),
-                    checkColor = if (enabled) Green else Green.copy(alpha = 0.45f),
+                    checkColor = if (enabled) AppColors.Accent else AppColors.Accent.copy(alpha = 0.45f),
                 )
                 isPaused -> Icon(
                     imageVector = AppIcons.CloudDownload,

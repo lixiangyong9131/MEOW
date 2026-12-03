@@ -781,13 +781,13 @@ internal fun EpisodeCachePickerDialog(
                                 val checked = key in selectedKeys && canPick
                                 val shape = RoundedCornerShape(8.dp)
                                 val bg = when {
-                                    isDone -> Color(0xFF1C1C20)
+                                    isDone -> Color(0xFF28181B)
                                     isActive || isPaused -> Color(0xFF3A191D)
                                     checked -> Color.White
                                     else -> Color.White.copy(alpha = 0.08f)
                                 }
                                 val borderColor = when {
-                                    isDone -> Color(0xFF34D399).copy(alpha = 0.45f)
+                                    isDone -> AppColors.Accent.copy(alpha = 0.72f)
                                     isActive -> AppColors.Accent
                                     checked -> Color.White
                                     else -> Color.White.copy(alpha = 0.16f)
@@ -895,13 +895,13 @@ internal fun EpisodeCachePickerDialog(
                                     val checked = key in selectedKeys && canPick
                                     val shape = RoundedCornerShape(8.dp)
                                     val bg = when {
-                                        isDone -> Color(0xFF153D2C)
+                                        isDone -> Color(0xFF28181B)
                                         isActive || isPaused -> Color(0xFF3A191D)
                                         checked -> Color.White
                                         else -> Color.White.copy(alpha = 0.08f)
                                     }
                                     val borderColor = when {
-                                        isDone -> Color(0xFF34D399)
+                                        isDone -> AppColors.Accent.copy(alpha = 0.72f)
                                         isActive -> AppColors.Accent
                                         checked -> Color.White
                                         else -> Color.White.copy(alpha = 0.16f)
@@ -921,7 +921,7 @@ internal fun EpisodeCachePickerDialog(
                                             text = "${ep.number}",
                                             color = when {
                                                 checked -> Color.Black
-                                                isDone -> Color(0xFF86EFAC)
+                                                isDone -> Color.White.copy(alpha = 0.90f)
                                                 canPick -> Color.White
                                                 else -> Color.White.copy(alpha = 0.55f)
                                             },
@@ -940,7 +940,7 @@ internal fun EpisodeCachePickerDialog(
                                                 text = cornerText,
                                                 color = when {
                                                     checked -> Color.Black
-                                                    isDone -> Color(0xFF6EE7B7)
+                                                    isDone -> AppColors.Accent
                                                     isActive -> Color(0xFFFF8A80)
                                                     else -> Color.White.copy(alpha = 0.7f)
                                                 },

@@ -541,7 +541,7 @@ class DetailsViewModelTest {
         io.mockk.mockkStatic(android.net.Uri::class)
         every { android.net.Uri.fromFile(any()) } answers {
             val file = firstArg<java.io.File>()
-            mockk { every { this@mockk.toString() } returns "file://${file.path}" }
+            mockk { every { this@mockk.toString() } returns "file://${file.path.replace('\\', '/')}" }
         }
         try {
             val viewModel = viewModel(catalog, holder, downloads = downloads)
@@ -560,6 +560,59 @@ class DetailsViewModelTest {
         }
     }
 
+    @Test
+    fun `cancelling probing on playback handoff marks probingDone true`() = runTest {
+        val movie = CatalogItem(
+            id = "m-probe-cancel",
+            imdbId = null,
+            type = MediaType.MOVIE,
+            title = "Movie",
+            overview = "",
+            posterUrl = null,
+            backdropUrl = null,
+            year = 2025,
+            rating = null,
+        )
+        val src = StreamSource(
+            id = "s1",
+            title = "CMS Source",
+            infoHash = "h1",
+            fileIdx = null,
+            magnet = "",
+            quality = Quality.FHD_1080,
+            hdrType = HdrType.SDR,
+            sizeBytes = 1_000,
+            seeders = 1,
+            isCached = true,
+            directUrl = "https://example.test/video.m3u8",
+        )
+        val catalog = mockk<CatalogRepository>()
+        coEvery { catalog.getDetails(movie) } returns CatalogDetails(item = movie)
+        every { catalog.getStreams(movie, null) } returns flowOf(StreamResults(sources = listOf(src)))
+        val prober = mockk<SourceProber>(relaxed = true) {
+            every { isMeteredNetwork() } returns false
+            coEvery { probe(any(), any()) } coAnswers {
+                kotlinx.coroutines.awaitCancellation()
+            }
+        }
+
+        val viewModel = viewModel(
+            catalog,
+            SelectedContentHolder().apply { selectItem(movie) },
+            sourceProber = prober,
+        )
+        testScheduler.runCurrent()
+        val beforePlay = viewModel.uiState.value as DetailsUiState.Content
+        assertEquals(false, beforePlay.probingDone)
+
+        viewModel.play()
+        viewModel.onScreenHidden()
+        testScheduler.runCurrent()
+
+        val afterReturn = viewModel.uiState.value as DetailsUiState.Content
+        assertEquals(true, afterReturn.probingDone)
+    }
+
     private fun viewModel(
         catalog: CatalogRepository,
         holder: SelectedContentHolder,
@@ -567,6 +620,7 @@ class DetailsViewModelTest {
         exclusions: SourceExclusions = SourceExclusions(),
         trakt: TraktRepository = mockk(relaxed = true),
         downloads: com.shieldstream.tv.domain.DownloadsRepository? = null,
+        sourceProber: SourceProber? = null,
     ): DetailsViewModel =
         DetailsViewModel(
             catalogRepository = catalog,
@@ -614,7 +668,7 @@ class DetailsViewModelTest {
             },
             debridCache = mockk(relaxed = true),
             manualSkip = mockk(relaxed = true),
-            sourceProber = mockk(relaxed = true),
+            sourceProber = sourceProber ?: mockk(relaxed = true),
         )
 
     private fun source(episode: Episode) = StreamSource(

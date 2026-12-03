@@ -28,6 +28,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import com.shieldstream.tv.ui.component.CacheStatusPill
+import com.shieldstream.tv.ui.theme.AppColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -459,7 +460,7 @@ private fun EpisodeCard(
                 when {
                     focused -> Modifier.border(2.dp, Color.White, shape)
                     selected -> Modifier.border(1.dp, Color.White.copy(alpha = 0.4f), shape)
-                    download?.isDone == true -> Modifier.border(1.dp, Color(0xFF34D399).copy(alpha = 0.45f), shape)
+                    download?.isDone == true -> Modifier.border(1.dp, AppColors.Accent.copy(alpha = 0.72f), shape)
                     else -> Modifier
                 },
             ),

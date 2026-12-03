@@ -151,7 +151,7 @@ fun DownloadIndicator(state: DownloadIndicatorState, onClick: (() -> Unit)?, mod
                     CloudDoneCheckIcon(
                         modifier = Modifier.size(16.dp),
                         cloudColor = iconTint,
-                        checkColor = if (focused) Color.White else Color(0xFF46D369),
+                        checkColor = if (focused) Color.White else AppColors.Accent,
                     )
                 }
             }

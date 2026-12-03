@@ -6,6 +6,7 @@ import com.shieldstream.tv.model.CmsSource
 import com.shieldstream.tv.model.CmsSources
 import com.shieldstream.tv.model.HdrType
 import com.shieldstream.tv.model.MediaType
+import com.shieldstream.tv.model.PythonBytesDecoder
 import com.shieldstream.tv.model.Quality
 import com.shieldstream.tv.model.StreamSource
 import com.github.promeg.pinyinhelper.Pinyin
@@ -37,6 +38,8 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.dnsoverhttps.DnsOverHttps
 import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
@@ -60,7 +63,7 @@ class CmsStreams @Inject constructor(
         internal val SOURCES = CmsSources.DEFAULT_SOURCES.map { it.name to it.url }
         private const val CACHE_TTL_MS = 10 * 60_000L
         private const val DNS_TTL_MS = 5 * 60_000L
-        internal const val SITE_COOLDOWN_MS = 5 * 60_000L
+        internal const val SITE_COOLDOWN_MS = 45_000L
 
         /**
          * System DNS first (0ms overhead for clean hosts), falling back to DoH only when system DNS
@@ -86,8 +89,9 @@ class CmsStreams @Inject constructor(
             override fun lookup(hostname: String): List<InetAddress> {
                 val now = System.currentTimeMillis()
                 cache[hostname]?.takeIf { now - it.at < DNS_TTL_MS }?.let { return it.addrs }
-                val sys = runCatching { Dns.SYSTEM.lookup(hostname) }.getOrDefault(emptyList())
+                val rawSys = runCatching { Dns.SYSTEM.lookup(hostname) }.getOrDefault(emptyList())
                     .filter { !it.isLoopbackAddress && !it.isAnyLocalAddress && !it.isLinkLocalAddress }
+                val sys = rawSys.filterIsInstance<Inet4Address>().ifEmpty { rawSys }
                 if (sys.isNotEmpty()) {
                     cache[hostname] = Entry(now, sys)
                     return sys
@@ -102,14 +106,14 @@ class CmsStreams @Inject constructor(
             }
         }
 
-        // Fast timeouts so unresponsive mirrors fail quickly once and enter cooldown,
-        // while giving proxied overseas CMS endpoints enough margin for TLS handshake.
+        // Balanced timeouts so proxied overseas CMS endpoints have enough margin for TLS + cold start
+        // without hanging forever when a mirror is actually dead.
         private val cmsClient: OkHttpClient = OkHttpClient.Builder()
             .dns(SmartDns)
-            .connectTimeout(2500, java.util.concurrent.TimeUnit.MILLISECONDS)
-            .readTimeout(4500, java.util.concurrent.TimeUnit.MILLISECONDS)
-            .writeTimeout(3500, java.util.concurrent.TimeUnit.MILLISECONDS)
-            .callTimeout(5500, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .connectTimeout(4_000, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .readTimeout(8_000, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .writeTimeout(4_000, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .callTimeout(10_000, java.util.concurrent.TimeUnit.MILLISECONDS)
             .build()
 
         internal data class TypeFlags(
@@ -171,7 +175,13 @@ class CmsStreams @Inject constructor(
     )
 
     /** Cached CMS title metadata (description + episodes + raw detail per site) to avoid duplicate lookups across Details/Play. */
-    private data class TitleBundle(val at: Long, val description: String, val episodes: List<EpisodeInfo>)
+    private data class TitleBundle(
+        val at: Long,
+        val description: String,
+        val episodes: List<EpisodeInfo>,
+        val actors: List<String> = emptyList(),
+        val directors: List<String> = emptyList(),
+    )
     private data class CachedSiteDetail(val at: Long, val detail: JsonObject)
     private data class InitialEntry(val title: String, val pinyin: String, val initials: String)
     private data class InitialPool(val at: Long, val entries: List<InitialEntry>)
@@ -182,6 +192,7 @@ class CmsStreams @Inject constructor(
     private val siteDetailLocks = ConcurrentHashMap<String, Mutex>()
     private val creditsCache = ConcurrentHashMap<String, List<String>>()
     private val siteCooldownUntil = ConcurrentHashMap<String, Long>()
+    private val siteTimeoutStreaks = ConcurrentHashMap<String, Int>()
     @Volatile
     private var initialPool: InitialPool? = null
     private val initialPoolLock = Mutex()
@@ -202,6 +213,23 @@ class CmsStreams @Inject constructor(
 
     internal fun markSiteUnavailable(base: String, nowMs: Long = System.currentTimeMillis()) {
         siteCooldownUntil[base] = nowMs + SITE_COOLDOWN_MS
+    }
+
+    internal fun clearSiteFailures(base: String) {
+        siteTimeoutStreaks.remove(base)
+        siteCooldownUntil.remove(base)
+    }
+
+    internal fun recordSiteFailure(base: String, isTransientTimeout: Boolean, nowMs: Long = System.currentTimeMillis()) {
+        if (!isTransientTimeout) {
+            markSiteUnavailable(base, nowMs)
+            return
+        }
+        val streak = (siteTimeoutStreaks[base] ?: 0) + 1
+        siteTimeoutStreaks[base] = streak
+        if (streak >= 2) {
+            markSiteUnavailable(base, nowMs)
+        }
     }
 
     private suspend fun activeSources(): List<CmsSource> {
@@ -349,6 +377,15 @@ class CmsStreams @Inject constructor(
     /** A CMS episode: number, title and its direct m3u8 URL. */
     data class EpisodeInfo(val number: Int, val title: String, val url: String)
 
+    /** Credits (actors and directors) parsed from CMS detail metadata. */
+    data class CreditsInfo(val actors: List<String>, val directors: List<String>)
+
+    /** Fetch actors and directors for a title from the cached CMS detail bundle. */
+    suspend fun getCredits(title: String, hint: MatchHint = MatchHint()): CreditsInfo {
+        val bundle = getTitleBundle(title, hint)
+        return CreditsInfo(bundle.actors, bundle.directors)
+    }
+
     /** Fetch the full episode list of a TV show from the CMS detail (第01集$url#第02集$url...). */
     suspend fun getEpisodes(title: String, hint: MatchHint = MatchHint()): List<EpisodeInfo> =
         getTitleBundle(title, hint).episodes
@@ -367,6 +404,8 @@ class CmsStreams @Inject constructor(
             val loaded = withContext(Dispatchers.IO) {
                 var desc = ""
                 var eps: List<EpisodeInfo> = emptyList()
+                var actors: List<String> = emptyList()
+                var directors: List<String> = emptyList()
                 suspend fun probeSources(bases: List<String>) {
                     val details = bases.map { base ->
                         async { fetchDetailForTitle(base, raw, hint) }
@@ -374,6 +413,8 @@ class CmsStreams @Inject constructor(
                     for (v in details) {
                         if (v == null) continue
                         if (desc.isBlank()) desc = parseDescription(v)
+                        if (actors.isEmpty()) actors = parsePeople(str(v, "vod_actor"))
+                        if (directors.isEmpty()) directors = parsePeople(str(v, "vod_director"))
                         val candidateEps = parseEpisodes(v)
                         if (candidateEps.size > eps.size) eps = candidateEps
                     }
@@ -383,13 +424,21 @@ class CmsStreams @Inject constructor(
                 if (desc.isBlank() || eps.isEmpty()) {
                     probeSources(searchUrls.drop(2))
                 }
-                TitleBundle(System.currentTimeMillis(), desc, eps)
+                TitleBundle(System.currentTimeMillis(), desc, eps, actors, directors)
             }
-            if (loaded.description.isNotBlank() || loaded.episodes.isNotEmpty()) {
+            if (loaded.description.isNotBlank() || loaded.episodes.isNotEmpty() || loaded.actors.isNotEmpty()) {
                 titleBundleCache[key] = loaded
             }
             loaded
         }
+    }
+
+    private fun parsePeople(raw: String): List<String> {
+        if (raw.isBlank()) return emptyList()
+        return raw.split(',', '，', '/', '、')
+            .map { PythonBytesDecoder.decode(it).trim() }
+            .filter { it.isNotBlank() && !it.equals("未知", ignoreCase = true) && !it.equals("暂无", ignoreCase = true) }
+            .distinct()
     }
 
     internal suspend fun fetchDetailForTitle(
@@ -625,7 +674,7 @@ class CmsStreams @Inject constructor(
                 override fun onFailure(call: Call, e: IOException) {
                     if (!call.isCanceled()) {
                         android.util.Log.w("CmsStream", "GET $url failed: ${e.javaClass.simpleName}: ${e.message}")
-                        markSiteUnavailable(base)
+                        recordSiteFailure(base, isTransientTimeout = e is InterruptedIOException)
                     }
                     if (cont.isActive) cont.resume(SiteResponse.Unavailable)
                 }
@@ -639,7 +688,7 @@ class CmsStreams @Inject constructor(
                             }
                             SiteResponse.Unavailable
                         } else {
-                            siteCooldownUntil.remove(base)
+                            clearSiteFailures(base)
                             SiteResponse.Ok(resp.body?.string().orEmpty())
                         }
                         if (cont.isActive) cont.resume(result)

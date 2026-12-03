@@ -94,7 +94,20 @@ fun FeaturedBadge.localizedLabel(): String = localizedStringResource(labelResour
 @Composable
 fun Episode.localizedCode(): String = localizedStringResource(R.string.episode_code, season, number)
 
+@Composable
+fun Episode.localizedShortCode(): String = if (season == 1) {
+    localizedStringResource(R.string.details_more_episode, number.toString())
+} else {
+    localizedCode()
+}
+
 fun Texts.episodeCode(episode: Episode): String = get(R.string.episode_code, episode.season, episode.number)
+
+fun Texts.shortEpisodeCode(episode: Episode): String = if (episode.season == 1) {
+    get(R.string.details_more_episode, episode.number.toString())
+} else {
+    episodeCode(episode)
+}
 
 @Composable
 fun localizedSubtitleLanguage(code: String): String = subtitleLanguageResource(code)?.let {

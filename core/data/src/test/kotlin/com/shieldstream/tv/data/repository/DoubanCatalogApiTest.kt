@@ -961,6 +961,30 @@ class DoubanCatalogApiTest {
         assertEquals(1, catalogApi.seriesSeasonOrdinal(american.results.single().name))
     }
 
+    @Test
+    fun `falls back to rexxar actors and directors when subject_abstract fails`() = runTest {
+        val api = mockk<DoubanApi>()
+        coEvery { api.abstract(any()) } throws RuntimeException("HTTP 418")
+        coEvery { api.suggest(any()) } returns emptyList()
+        coEvery { api.rexxarSubject(any()) } returns DoubanRexxarSubjectDto(
+            title = "肖申克的救赎",
+            year = "1994",
+            actors = listOf(
+                buildJsonObject { put("name", "蒂姆·罗宾斯") },
+                buildJsonObject { put("name", "摩根·弗里曼") },
+            ),
+            directors = listOf(
+                buildJsonObject { put("name", "弗兰克·德拉邦特") },
+            ),
+        )
+        coEvery { api.rexxarRatingStats(any()) } returns DoubanRexxarStatsDto()
+        val catalogApi = newCatalogApi(api)
+
+        val movie = catalogApi.movieDetails(1292052, "douban", append = "images,credits,videos")
+        assertEquals(listOf("蒂姆·罗宾斯", "摩根·弗里曼"), movie.credits?.cast?.map { it.name })
+        assertEquals(listOf("弗兰克·德拉邦特"), movie.credits?.crew?.map { it.name })
+    }
+
     private fun newCatalogApi(api: DoubanApi): DoubanCatalogApi {
         val cms = mockk<CmsStreams>()
         every { cms.rememberCredits(any(), any(), any()) } returns Unit

@@ -6,8 +6,8 @@
     <string name="player_pause">Pausa</string>
     <string name="player_play">Reproducir</string>
     <string name="player_ok_jump_here_back_return">OK ir aquí · Atrás volver</string>
-    <string name="player_ok_pause_seek_audio_subtitles">OK pausa · ◀ ▶ buscar · ▼ Audio y subtítulos</string>
-    <string name="player_ok_pause_10_s_audio_subtitles">OK pausa · ◀ ▶ 10 s · ▼ Audio y subtítulos</string>
+    <string name="player_ok_pause_seek_audio_subtitles">OK pausa · ◀ ▶ buscar · ▼ Menú</string>
+    <string name="player_ok_pause_10_s_audio_subtitles">OK pausa · ◀ ▶ 10 s · ▼ Menú</string>
     <string name="player_press_back_to_pick_another_source">Pulsa Atrás para elegir otra fuente</string>
     <string name="player_external_subtitle">Subtítulo externo</string>
     <string name="player_sync_subtitles_3af0a4">Sincronizar subtítulos ›</string>
@@ -112,8 +112,8 @@
     <string name="player_episodes_season">Temporada %1$d · Episodios</string>
     <string name="player_playing_now">Reproduciendo</string>
     <string name="player_episode_picker_hint">◀ ▶ Elegir · OK cambiar · Atrás cerrar</string>
-    <string name="player_ok_pause_seek_episodes_tracks">OK pausa · ◀ ▶ buscar · ▲ Episodios · ▼ Audio y subtítulos</string>
-    <string name="player_ok_pause_10_s_episodes_tracks">OK pausa · ◀ ▶ 10 s · ▲ Episodios · ▼ Audio y subtítulos</string>
+    <string name="player_ok_pause_seek_episodes_tracks">OK pausa · ◀ ▶ buscar · ▲ Episodios · ▼ Menú</string>
+    <string name="player_ok_pause_10_s_episodes_tracks">OK pausa · ◀ ▶ 10 s · ▲ Episodios · ▼ Menú</string>
     <string name="player_hold_2x">⚡ Velocidad 2.0x</string>
     <string name="player_screen_locked">Bloqueado · Toca para desbloquear</string>
     <string name="player_brightness_value">Brillo %1$d%%</string>

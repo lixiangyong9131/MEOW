@@ -128,6 +128,20 @@ class CmsStreamsTest {
     }
 
     @Test
+    fun `single transient timeout does not cool down site until consecutive timeout`() {
+        val base = "https://proxy.example/vod"
+        val now = 1_000_000L
+        cms.recordSiteFailure(base, isTransientTimeout = true, nowMs = now)
+        assertEquals(false, cms.isSiteCoolingDown(base, nowMs = now))
+
+        cms.recordSiteFailure(base, isTransientTimeout = true, nowMs = now + 1_000L)
+        assertTrue(cms.isSiteCoolingDown(base, nowMs = now + 1_000L))
+
+        cms.clearSiteFailures(base)
+        assertEquals(false, cms.isSiteCoolingDown(base, nowMs = now + 2_000L))
+    }
+
+    @Test
     fun `pickBestMatch uses year and category hints to pick 1994 live-action drama over same-title anime`() {
         val json = Json { ignoreUnknownKeys = true }
         val rows = listOf(

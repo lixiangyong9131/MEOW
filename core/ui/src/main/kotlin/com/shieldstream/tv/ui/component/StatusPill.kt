@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -177,7 +178,7 @@ private val CloudDoneMarkPath: Path by lazy {
 fun CloudDoneCheckIcon(
     modifier: Modifier = Modifier,
     cloudColor: Color = Color.White.copy(alpha = 0.94f),
-    checkColor: Color = Color(0xFF46D369),
+    checkColor: Color = AppColors.Accent,
 ) {
     Canvas(modifier) {
         val sx = size.width / 24f
@@ -200,21 +201,15 @@ fun AnimatedCachingCloudIcon(
     arrowColor: Color? = null,
 ) {
     val transition = rememberInfiniteTransition(label = "cachingCloud")
-    val phase by transition.animateFloat(
+    val phaseState = transition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = LinearEasing),
+            animation = tween(durationMillis = 1150, easing = LinearEasing),
             repeatMode = RepeatMode.Restart,
         ),
         label = "arrowPhase",
     )
-    val arrowOffsetY = -2.2f + phase * 4.2f
-    val arrowAlpha = when {
-        phase < 0.45f -> 0.65f + (phase / 0.45f) * 0.35f
-        phase < 0.85f -> 1f - ((phase - 0.45f) / 0.40f) * 0.30f
-        else -> 0.70f
-    }
     val arrowPath = remember {
         Path().apply {
             moveTo(16.8f, 12.8f)
@@ -228,13 +223,24 @@ fun AnimatedCachingCloudIcon(
         }
     }
     val accent = arrowColor ?: AppColors.Accent
+    // Seamless conveyor inside the cloud silhouette: as one arrow exits past the bottom edge
+    // (y >= 20), the next enters from the top edge (y <= 4) with identical cycle endpoints.
+    val cycleSpan = 22.8f
     Canvas(modifier) {
+        val phase = phaseState.value
+        val offset1 = -11.4f + phase * cycleSpan
+        val offset2 = offset1 - cycleSpan
         val sx = size.width / 24f
         val sy = size.height / 24f
         scale(sx, sy, pivot = androidx.compose.ui.geometry.Offset.Zero) {
             drawPath(CloudSilhouettePath, color = cloudColor)
-            translate(top = arrowOffsetY) {
-                drawPath(arrowPath, color = accent.copy(alpha = arrowAlpha))
+            clipPath(CloudSilhouettePath) {
+                translate(top = offset1) {
+                    drawPath(arrowPath, color = accent)
+                }
+                translate(top = offset2) {
+                    drawPath(arrowPath, color = accent)
+                }
             }
         }
     }

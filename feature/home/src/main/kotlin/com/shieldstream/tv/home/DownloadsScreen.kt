@@ -68,15 +68,19 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.shieldstream.tv.domain.DownloadsRepository
+import com.shieldstream.tv.domain.NextEpisode
 import com.shieldstream.tv.domain.SelectedContentHolder
+import com.shieldstream.tv.domain.SeriesPlaybackContext
 import com.shieldstream.tv.domain.SettingsRepository
 import com.shieldstream.tv.model.CatalogItem
 import com.shieldstream.tv.model.Download
 import com.shieldstream.tv.model.DownloadStatus
+import com.shieldstream.tv.model.Episode
 import com.shieldstream.tv.model.HdrType
 import com.shieldstream.tv.model.MediaType
 import com.shieldstream.tv.model.PlaybackMedia
 import com.shieldstream.tv.model.Quality
+import com.shieldstream.tv.model.Season
 import com.shieldstream.tv.model.StreamSource
 import com.shieldstream.tv.strings.R as StringsR
 import com.shieldstream.tv.strings.Texts
@@ -128,6 +132,13 @@ class DownloadsViewModel @Inject constructor(
             directUrl = Uri.fromFile(File(path)).toString(),
             provider = texts.get(StringsR.string.downloads_title),
         )
+        val cachedPlan = buildCachedSeriesPlan(
+            current = download,
+            allDownloads = repository.downloads.value,
+            hasLocalFile = { id -> repository.localFileFor(id) != null },
+            fallbackEpisodeTitle = { epNum -> texts.get(StringsR.string.details_more_episode, epNum.toString()) },
+            fallbackSeasonName = { seasonNum -> texts.get(StringsR.string.details_season_number, seasonNum) },
+        )
         holder.playQueue(
             sources = listOf(source),
             label = listOfNotNull(download.title, download.episodeLabel).joinToString(" · "),
@@ -141,6 +152,8 @@ class DownloadsViewModel @Inject constructor(
                 season = download.season,
                 episode = download.episode,
             ),
+            next = cachedPlan?.next,
+            seriesContext = cachedPlan?.seriesContext,
         )
         return true
     }
@@ -161,6 +174,98 @@ class DownloadsViewModel @Inject constructor(
             .firstOrNull() ?: return false
         return play(candidate)
     }
+}
+
+internal data class CachedSeriesPlan(
+    val next: NextEpisode?,
+    val seriesContext: SeriesPlaybackContext,
+)
+
+internal fun buildCachedSeriesPlan(
+    current: Download,
+    allDownloads: List<Download>,
+    hasLocalFile: (String) -> Boolean,
+    fallbackEpisodeTitle: (Int) -> String,
+    fallbackSeasonName: (Int) -> String,
+): CachedSeriesPlan? {
+    val currentSeason = current.season ?: return null
+    val currentEpisode = current.episode ?: return null
+    if (current.type != MediaType.TV) return null
+
+    val ordered = allDownloads
+        .filter {
+            it.itemId == current.itemId &&
+                it.type == MediaType.TV &&
+                it.isDone &&
+                it.season != null &&
+                it.episode != null &&
+                hasLocalFile(it.id)
+        }
+        .sortedWith(
+            compareBy<Download> { it.season }
+                .thenBy { it.episode }
+                .thenByDescending { it.createdAt },
+        )
+        .distinctBy { it.season to it.episode }
+    if (ordered.isEmpty()) return null
+
+    val episodes = ordered.map { ep ->
+        val s = ep.season!!
+        val e = ep.episode!!
+        val parsedTitle = ep.episodeLabel
+            ?.substringAfter(" · ", missingDelimiterValue = "")
+            ?.trim()
+            ?.ifBlank { null }
+            ?: fallbackEpisodeTitle(e)
+        Episode(
+            season = s,
+            number = e,
+            title = parsedTitle,
+            overview = "",
+            stillUrl = ep.backdropUrl ?: ep.posterUrl,
+            runtimeMinutes = null,
+            airDate = null,
+        )
+    }
+    val seasons = episodes
+        .groupBy { it.season }
+        .entries
+        .sortedBy { it.key }
+        .map { (seasonNumber, list) ->
+            Season(
+                number = seasonNumber,
+                name = fallbackSeasonName(seasonNumber),
+                episodeCount = list.size,
+            )
+        }
+    val currentIndex = episodes.indexOfFirst { it.season == currentSeason && it.number == currentEpisode }
+    val nextEp = if (currentIndex >= 0) episodes.getOrNull(currentIndex + 1) else null
+    val next = nextEp?.let {
+        val code = "S%02dE%02d".format(Locale.US, it.season, it.number)
+        NextEpisode(
+            showId = current.itemId,
+            season = it.season,
+            episode = it.number,
+            label = if (it.title.isNotBlank()) "$code · ${it.title}" else code,
+        )
+    }
+    val seriesContext = SeriesPlaybackContext(
+        item = CatalogItem(
+            id = current.itemId,
+            type = current.type,
+            title = current.title,
+            overview = "",
+            posterUrl = current.posterUrl,
+            backdropUrl = current.backdropUrl,
+            year = current.year,
+            rating = null,
+            imdbId = current.imdbId,
+        ),
+        originalTitle = current.originalTitle,
+        seasons = seasons,
+        episodes = episodes,
+    )
+    return CachedSeriesPlan(next = next, seriesContext = seriesContext)
 }
 
 /** Pantalla completa de Descargas (o filtrada a una serie concreta desde "En caché"). */
