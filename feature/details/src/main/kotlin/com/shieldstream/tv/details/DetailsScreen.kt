@@ -20,6 +20,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -65,6 +66,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -516,29 +518,63 @@ private fun DetailsContent(
         }
         }
 
-        if (adaptive.showTouchControls && !panelOpen && !actionsOpen && !cacheMenuOpen && !seriesOpen && !castOpen && pendingCellularCache == null && episodeMenu == null) {
-            TouchBackButton(
-                onClick = onBack,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(start = inset, top = 14.dp + statusTop)
-                    .zIndex(5f),
-            )
-        }
-
+        val topControlsVisible = !panelOpen && !actionsOpen && !cacheMenuOpen && !seriesOpen && !castOpen && pendingCellularCache == null && episodeMenu == null
         val indicator = downloadIndicatorState(
             downloadList,
             preparing = plannerProgress?.let { "${it.done + 1}/${it.total}" },
         )
-        if (!adaptive.isTv && indicator != null && indicator.busy && !panelOpen && !actionsOpen && !cacheMenuOpen) {
-            DownloadIndicator(
-                state = indicator,
-                onClick = onOpenDownloads,
+        val hasBusyIndicator = !adaptive.isTv && indicator != null && indicator.busy
+        if (topControlsVisible && (adaptive.showTouchControls || hasBusyIndicator)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = (if (adaptive.isPhone) 12.dp else 20.dp) + statusTop, end = inset)
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .padding(
+                        start = inset,
+                        end = inset,
+                        top = (if (adaptive.isPhone) 12.dp else 16.dp) + statusTop,
+                    )
                     .zIndex(5f),
-            )
+            ) {
+                if (adaptive.showTouchControls) {
+                    TouchBackButton(onClick = onBack)
+                }
+                Spacer(Modifier.weight(1f))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (hasBusyIndicator) {
+                        DownloadIndicator(
+                            state = indicator!!,
+                            onClick = onOpenDownloads,
+                        )
+                    }
+                    if (adaptive.isPhone) {
+                        state.details.trailerKey?.let { first ->
+                            PhoneTopCircleAction(
+                                icon = AppIcons.Movie,
+                                contentDescription = localizedStringResource(StringsR.string.details_trailer),
+                                onClick = { onOpenTrailer(state.details.trailerKeys.ifEmpty { listOf(first) }) },
+                            )
+                        }
+                        PhoneTopCircleAction(
+                            icon = AppIcons.Tv,
+                            contentDescription = localizedStringResource(StringsR.string.details_cast_to_tv),
+                            onClick = { castOpen = true },
+                        )
+                        PhoneTopCircleAction(
+                            icon = if (state.inMyList) AppIcons.Heart else AppIcons.HeartAdd,
+                            contentDescription = localizedStringResource(
+                                if (state.inMyList) StringsR.string.details_in_my_list else StringsR.string.details_my_list,
+                            ),
+                            tint = if (state.inMyList) AppColors.Accent else Color.White,
+                            onClick = { viewModel.toggleMyList() },
+                        )
+                    }
+                }
+            }
         }
 
         Box(Modifier.fillMaxSize().zIndex(10f)) {
@@ -880,7 +916,13 @@ private fun InfoBlock(
         }
         Spacer(Modifier.height(14.dp))
 
-        MetaRow(details, state, skipConfig)
+        MetaRow(
+            details = details,
+            state = state,
+            skipConfig = skipConfig,
+            onOpenSeriesWorks = if (adaptive.isPhone) onOpenSeriesWorks else null,
+            interactive = interactive,
+        )
         val tags = buildList {
             details.genres.take(4).forEach { add(it) }
             item.year?.let { add(it.toString()) }
@@ -1056,113 +1098,61 @@ private fun InfoBlock(
         val hasSeriesWorks = onOpenSeriesWorks != null
         val hasTrailer = onTrailer != null
         if (adaptive.isPhone) {
-            Column(Modifier.fillMaxWidth()) {
-                val playLoading = state.pendingPlay || (sourcesLoading && !isLocallyCached)
-                val primaryShape = RoundedCornerShape(10.dp)
+            val playLoading = state.pendingPlay || (sourcesLoading && !isLocallyCached)
+            val primaryShape = RoundedCornerShape(10.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(46.dp)
+                        .clip(primaryShape)
+                        .background(if (interactive) Color.White else Color.White.copy(alpha = 0.45f))
+                        .focusRequester(playRequester)
+                        .tvClickable(enabled = interactive, onClick = onPlay)
+                        .padding(horizontal = 14.dp),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
-                        modifier = Modifier
-                            .weight(if (hasCacheButton) 1.25f else 1f)
-                            .height(46.dp)
-                            .clip(primaryShape)
-                            .background(if (interactive) Color.White else Color.White.copy(alpha = 0.45f))
-                            .focusRequester(playRequester)
-                            .tvClickable(enabled = interactive, onClick = onPlay)
-                            .padding(horizontal = 14.dp),
-                    ) {
-                        if (playLoading) {
-                            CircularProgressIndicator(
-                                color = Color.Black,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        } else {
-                            Icon(
-                                imageVector = AppIcons.Play,
-                                contentDescription = null,
-                                tint = Color.Black,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                        Spacer(Modifier.width(7.dp))
-                        Text(
-                            text = playLabel,
+                    if (playLoading) {
+                        CircularProgressIndicator(
                             color = Color.Black,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = AppIcons.Play,
+                            contentDescription = null,
+                            tint = Color.Black,
+                            modifier = Modifier.size(20.dp),
                         )
                     }
-                    if (hasCacheButton) {
-                        PhonePrimaryCacheButton(
-                            label = cacheLabel!!,
-                            currentDownload = currentDownload,
-                            isLocallyCached = isLocallyCached,
-                            showCachedCount = showCachedCount,
-                            isSeries = state.isSeries,
-                            enabled = interactive,
-                            onClick = onCacheClick!!,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(46.dp),
-                        )
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    if (onCastToTv != null) {
-                        PhoneQuickActionTile(
-                            icon = AppIcons.Tv,
-                            label = localizedStringResource(StringsR.string.details_cast_short),
-                            contentDescription = localizedStringResource(StringsR.string.details_cast_to_tv),
-                            enabled = interactive,
-                            onClick = onCastToTv,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    PhoneQuickActionTile(
-                        icon = if (state.inMyList) AppIcons.Heart else AppIcons.HeartAdd,
-                        label = localizedStringResource(StringsR.string.details_list_short),
-                        contentDescription = localizedStringResource(
-                            if (state.inMyList) StringsR.string.details_in_my_list else StringsR.string.details_my_list,
-                        ),
-                        tint = if (state.inMyList) AppColors.Accent else Color.White,
-                        enabled = interactive,
-                        onClick = onToggleMyList,
-                        modifier = Modifier.weight(1f),
+                    Spacer(Modifier.width(7.dp))
+                    Text(
+                        text = playLabel,
+                        color = Color.Black,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                    if (onOpenSeriesWorks != null) {
-                        PhoneQuickActionTile(
-                            icon = AppIcons.List,
-                            label = localizedStringResource(StringsR.string.details_series_short),
-                            contentDescription = localizedStringResource(StringsR.string.details_series_works),
-                            enabled = interactive,
-                            onClick = onOpenSeriesWorks,
-                            modifier = Modifier
-                                .weight(1f)
-                                .focusRequester(seriesRequester),
-                        )
-                    }
-                    if (onTrailer != null) {
-                        PhoneQuickActionTile(
-                            icon = AppIcons.Movie,
-                            label = localizedStringResource(StringsR.string.details_trailer_short),
-                            contentDescription = localizedStringResource(StringsR.string.details_trailer),
-                            enabled = interactive,
-                            onClick = onTrailer,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
+                }
+                if (hasCacheButton) {
+                    PhonePrimaryCacheButton(
+                        label = cacheLabel!!,
+                        currentDownload = currentDownload,
+                        isLocallyCached = isLocallyCached,
+                        showCachedCount = showCachedCount,
+                        isSeries = state.isSeries,
+                        enabled = interactive,
+                        onClick = onCacheClick!!,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp),
+                    )
                 }
             }
         } else {
@@ -1559,25 +1549,31 @@ private fun rememberDetailsSkeletonPulse(active: Boolean): Float {
     return pulse
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MetaRow(
     details: CatalogDetails,
     state: DetailsUiState.Content,
     skipConfig: com.shieldstream.tv.domain.ManualSkipRepository.Config,
+    onOpenSeriesWorks: (() -> Unit)? = null,
+    interactive: Boolean = true,
 ) {
     val item = details.item
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = 24.dp)) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.heightIn(min = 24.dp),
+    ) {
         item.rating?.takeIf { it > 0f }?.let {
             Text(
                 text = localizedStringResource(StringsR.string.details_rating, it),
                 color = Green,
                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
             )
-            Spacer(Modifier.width(14.dp))
         }
         item.year?.let {
             Text(it.toString(), color = Color.White, style = MaterialTheme.typography.bodyMedium)
-            Spacer(Modifier.width(14.dp))
         }
         val duration = when {
             state.isSeries && details.seasons.size > 1 ->
@@ -1598,14 +1594,30 @@ private fun MetaRow(
         }
         duration?.let {
             Text(it, color = Color.White, style = MaterialTheme.typography.bodyMedium)
-            Spacer(Modifier.width(14.dp))
+        }
+        if (onOpenSeriesWorks != null) {
+            val worksCount = (state.seriesWorks as? SeriesWorksState.Ready)?.items?.size ?: 0
+            Text(
+                text = if (worksCount >= 2) {
+                    localizedStringResource(StringsR.string.details_series_switcher_count, worksCount)
+                } else {
+                    localizedStringResource(StringsR.string.details_series_switcher)
+                },
+                color = Color.White,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.White.copy(alpha = 0.16f))
+                    .border(1.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(50))
+                    .tvClickable(enabled = interactive, onClick = onOpenSeriesWorks)
+                    .padding(horizontal = 10.dp, vertical = 3.dp),
+            )
         }
         (state.sources as? SourcesState.Ready)?.sources?.firstOrNull {
             !state.sourceExclusions.excludes(it) && (!state.spanishOnly || it.advertisesSpanishAudio)
         }?.let { best ->
             Badge(best.quality.label)
             if (best.hdrType != HdrType.SDR) {
-                Spacer(Modifier.width(8.dp))
                 Badge(best.hdrType.label)
             }
         }
@@ -1618,7 +1630,6 @@ private fun MetaRow(
                 }
             }
             if (skipLabel.isNotEmpty()) {
-                Spacer(Modifier.width(8.dp))
                 Badge(skipLabel)
             }
         }
@@ -1825,40 +1836,27 @@ private fun PhonePrimaryCacheButton(
 }
 
 @Composable
-private fun PhoneQuickActionTile(
+private fun PhoneTopCircleAction(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
     contentDescription: String,
-    enabled: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
     tint: Color = Color.White,
 ) {
-    val contentTint = if (enabled) tint else Color.White.copy(alpha = 0.35f)
-    val labelTint = if (enabled) Color.White.copy(alpha = 0.84f) else Color.White.copy(alpha = 0.35f)
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(Color.White.copy(alpha = 0.06f))
-            .tvClickable(enabled = enabled, onClick = onClick)
-            .padding(vertical = 8.dp, horizontal = 4.dp),
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.46f))
+            .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+            .focusProperties { canFocus = false }
+            .clickable(interactionSource = null, indication = null, onClick = onClick),
     ) {
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = contentTint,
-            modifier = Modifier.size(20.dp),
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = label,
-            color = labelTint,
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis,
+            tint = tint,
+            modifier = Modifier.size(19.dp),
         )
     }
 }

@@ -133,4 +133,6 @@
     <string name="details_all_sources">选源</string>
     <string name="details_series_short">系列</string>
     <string name="details_trailer_short">预告</string>
+    <string name="details_series_switcher">系列切换 ▾</string>
+    <string name="details_series_switcher_count">系列 %1$d部 ▾</string>
 </resources>

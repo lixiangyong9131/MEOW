@@ -132,4 +132,6 @@
     <string name="details_all_sources">Fuentes</string>
     <string name="details_series_short">Saga</string>
     <string name="details_trailer_short">Tráiler</string>
+    <string name="details_series_switcher">Temporadas ▾</string>
+    <string name="details_series_switcher_count">%1$d partes ▾</string>
 </resources>
