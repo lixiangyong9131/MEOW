@@ -26,7 +26,7 @@ concurrency:
 
 jobs:
   build-macos:
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 45
     steps:
       - name: Check out repository
@@ -44,7 +44,7 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x gradlew
 
-      - name: Configure CI repositories
+      - name: Configure CI plugin repositories
         shell: bash
         run: |
           python3 - <<'PY'
@@ -53,9 +53,14 @@ jobs:
 
           p = Path('settings.gradle.kts')
           text = p.read_text()
-          text = re.sub(r'^\s*maven\s*\{\s*url\s*=\s*uri\("https://maven\.aliyun\.com/[^"]+"\)\s*\}\s*\n', '', text, flags=re.M)
-          text = re.sub(r'google\s*\{\s*content\s*\{.*?\n\s*\}\s*\}', 'google()', text, count=1, flags=re.S)
-          p.write_text(text)
+          pm_start = text.find('pluginManagement')
+          pm_end = text.find('dependencyResolutionManagement')
+          head = text[:pm_start]
+          plugin_block = text[pm_start:pm_end]
+          tail = text[pm_end:]
+          plugin_block = re.sub(r'^\s*maven\s*\{\s*url\s*=\s*uri\("https://maven\.aliyun\.com/[^"]+"\)\s*\}\s*\n', '', plugin_block, flags=re.M)
+          plugin_block = re.sub(r'google\s*\{\s*content\s*\{.*?\n\s*\}\s*\}', 'google()', plugin_block, count=1, flags=re.S)
+          p.write_text(head + plugin_block + tail)
           PY
 
       - name: Run desktop unit tests and package macOS DMG
@@ -108,7 +113,7 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Configure CI repositories
+      - name: Configure CI plugin repositories
         shell: python
         run: |
           import re
@@ -116,9 +121,14 @@ jobs:
 
           p = Path('settings.gradle.kts')
           text = p.read_text(encoding='utf-8')
-          text = re.sub(r'^\s*maven\s*\{\s*url\s*=\s*uri\("https://maven\.aliyun\.com/[^"]+"\)\s*\}\s*\r?\n', '', text, flags=re.M)
-          text = re.sub(r'google\s*\{\s*content\s*\{.*?\r?\n\s*\}\s*\}', 'google()', text, count=1, flags=re.S)
-          p.write_text(text, encoding='utf-8')
+          pm_start = text.find('pluginManagement')
+          pm_end = text.find('dependencyResolutionManagement')
+          head = text[:pm_start]
+          plugin_block = text[pm_start:pm_end]
+          tail = text[pm_end:]
+          plugin_block = re.sub(r'^\s*maven\s*\{\s*url\s*=\s*uri\("https://maven\.aliyun\.com/[^"]+"\)\s*\}\s*\r?\n', '', plugin_block, flags=re.M)
+          plugin_block = re.sub(r'google\s*\{\s*content\s*\{.*?\r?\n\s*\}\s*\}', 'google()', plugin_block, count=1, flags=re.S)
+          p.write_text(head + plugin_block + tail, encoding='utf-8')
 
       - name: Run desktop unit tests and package Windows installers
         shell: cmd
