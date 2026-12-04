@@ -1,6 +1,5 @@
 package com.shieldstream.tv.network
 
-import android.util.Log
 import okhttp3.Call
 import okhttp3.Dns
 import okhttp3.EventListener
@@ -13,6 +12,9 @@ import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 
 object CloudflareFallbackDns : Dns {
+    @Volatile
+    var warnLogger: (String) -> Unit = {}
+
     private val failed = Collections.newSetFromMap(ConcurrentHashMap<InetAddress, Boolean>())
     @Volatile private var extras: List<InetAddress> = emptyList()
 
@@ -30,7 +32,9 @@ object CloudflareFallbackDns : Dns {
     val failureListener = object : EventListener() {
         override fun connectFailed(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy, protocol: Protocol?, ioe: java.io.IOException) {
             val ip = inetSocketAddress.address ?: return
-            if (isCloudflare(ip) && failed.add(ip)) Log.w("CfDns", "IP de Cloudflare bloqueada: ${ip.hostAddress} (${call.request().url.host})")
+            if (isCloudflare(ip) && failed.add(ip)) {
+                warnLogger("IP de Cloudflare bloqueada: ${ip.hostAddress} (${call.request().url.host})")
+            }
         }
     }
 

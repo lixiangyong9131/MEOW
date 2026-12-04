@@ -1,0 +1,184 @@
+name: Desktop Build & Release
+
+# Builds MEOW Desktop installers for macOS (Apple Silicon .dmg) and Windows (.exe setup + portable .zip).
+# - Runs on push to feat/desktop, tags desktop-v*, pull requests, or manually via Actions -> Run workflow.
+# - When triggered on a tag (desktop-v*) or with a `tag` input, uploads all desktop packages to that GitHub Release.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional Release tag to upload installers to (e.g. desktop-v1.0.14 or v1.0.14). Leave empty for artifacts only."
+        required: false
+        default: ""
+        type: string
+  push:
+    branches: [feat/desktop]
+    tags: ["desktop-v*"]
+  pull_request:
+    branches: [main, feat/desktop]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-${{ inputs.tag || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-macos:
+    runs-on: macos-14
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x gradlew
+
+      - name: Configure CI repositories
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+
+          p = Path('settings.gradle.kts')
+          text = p.read_text()
+          text = re.sub(r'^\s*maven\s*\{\s*url\s*=\s*uri\("https://maven\.aliyun\.com/[^"]+"\)\s*\}\s*\n', '', text, flags=re.M)
+          text = re.sub(r'google\s*\{\s*content\s*\{.*?\n\s*\}\s*\}', 'google()', text, count=1, flags=re.S)
+          p.write_text(text)
+          PY
+
+      - name: Run desktop unit tests and package macOS DMG
+        run: ./gradlew --no-daemon :desktop:test :desktop:packageDmg
+
+      - name: Collect macOS DMG
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/desktop-macos"
+          DMG_FILE=$(find desktop/build/compose/binaries/main/dmg -maxdepth 1 -name '*.dmg' | head -n 1)
+          test -s "$DMG_FILE"
+          cp "$DMG_FILE" "$RUNNER_TEMP/desktop-macos/MEOW-macos-arm64.dmg"
+          ls -lh "$RUNNER_TEMP/desktop-macos"
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MEOW-desktop-macos-arm64
+          path: ${{ runner.temp }}/desktop-macos/MEOW-macos-arm64.dmg
+          retention-days: 14
+
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Ensure WiX Toolset for EXE packaging
+        shell: powershell
+        run: |
+          $wixBin = "C:\Program Files (x86)\WiX Toolset v3.11\bin"
+          if (-not (Get-Command candle.exe -ErrorAction SilentlyContinue)) {
+            if (Test-Path $wixBin) {
+              "$wixBin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            } else {
+              choco install wixtoolset -y --no-progress
+              if (Test-Path $wixBin) {
+                "$wixBin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+              }
+            }
+          }
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Configure CI repositories
+        shell: python
+        run: |
+          import re
+          from pathlib import Path
+
+          p = Path('settings.gradle.kts')
+          text = p.read_text(encoding='utf-8')
+          text = re.sub(r'^\s*maven\s*\{\s*url\s*=\s*uri\("https://maven\.aliyun\.com/[^"]+"\)\s*\}\s*\r?\n', '', text, flags=re.M)
+          text = re.sub(r'google\s*\{\s*content\s*\{.*?\r?\n\s*\}\s*\}', 'google()', text, count=1, flags=re.S)
+          p.write_text(text, encoding='utf-8')
+
+      - name: Run desktop unit tests and package Windows installers
+        shell: cmd
+        run: gradlew.bat --no-daemon :desktop:test :desktop:packageExe :desktop:createDistributable
+
+      - name: Collect Windows EXE and portable ZIP
+        shell: powershell
+        run: |
+          $outDir = Join-Path $env:RUNNER_TEMP "desktop-windows"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+
+          $exeFile = Get-ChildItem -Path "desktop\build\compose\binaries\main\exe" -Filter "*.exe" | Select-Object -First 1
+          if (-not $exeFile) { throw "No Windows .exe generated" }
+          Copy-Item $exeFile.FullName (Join-Path $outDir "MEOW-windows-x64-setup.exe")
+
+          $appDir = "desktop\build\compose\binaries\main\app\MEOW"
+          if (-not (Test-Path $appDir)) { throw "Portable app dir missing: $appDir" }
+          Compress-Archive -Path $appDir -DestinationPath (Join-Path $outDir "MEOW-windows-x64-portable.zip") -Force
+
+          Get-ChildItem $outDir
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: MEOW-desktop-windows-x64
+          path: ${{ runner.temp }}/desktop-windows/*
+          retention-days: 14
+
+  publish-release:
+    needs: [build-macos, build-windows]
+    if: github.event_name != 'pull_request' && (startsWith(github.ref, 'refs/tags/desktop-v') || inputs.tag != '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      RELEASE_TAG: ${{ inputs.tag != '' && inputs.tag || github.ref_name }}
+    steps:
+      - name: Download macOS artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: MEOW-desktop-macos-arm64
+          path: ${{ runner.temp }}/release-assets
+
+      - name: Download Windows artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: MEOW-desktop-windows-x64
+          path: ${{ runner.temp }}/release-assets
+
+      - name: Upload desktop packages to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -lh "$RUNNER_TEMP/release-assets"
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$RUNNER_TEMP"/release-assets/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --clobber
+          else
+            gh release create "$RELEASE_TAG" "$RUNNER_TEMP"/release-assets/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "MEOW Desktop ${RELEASE_TAG}" \
+              --generate-notes
+          fi

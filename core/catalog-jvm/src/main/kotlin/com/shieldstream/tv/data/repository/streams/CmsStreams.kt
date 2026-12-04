@@ -1,5 +1,6 @@
 package com.shieldstream.tv.data.repository.streams
 
+import com.shieldstream.tv.data.AppLog
 import com.shieldstream.tv.domain.SettingsRepository
 import com.shieldstream.tv.model.CatalogItem
 import com.shieldstream.tv.model.CmsSource
@@ -60,10 +61,10 @@ class CmsStreams @Inject constructor(
     private val settings: SettingsRepository? = null,
 ) {
     companion object {
-        internal val SOURCES = CmsSources.DEFAULT_SOURCES.map { it.name to it.url }
+        val SOURCES = CmsSources.DEFAULT_SOURCES.map { it.name to it.url }
         private const val CACHE_TTL_MS = 10 * 60_000L
         private const val DNS_TTL_MS = 5 * 60_000L
-        internal const val SITE_COOLDOWN_MS = 45_000L
+        const val SITE_COOLDOWN_MS = 45_000L
 
         /**
          * System DNS first (0ms overhead for clean hosts), falling back to DoH only when system DNS
@@ -116,7 +117,7 @@ class CmsStreams @Inject constructor(
             .callTimeout(10_000, java.util.concurrent.TimeUnit.MILLISECONDS)
             .build()
 
-        internal data class TypeFlags(
+        data class TypeFlags(
             val isTrailer: Boolean,
             val isMicroDrama: Boolean,
             val isAnime: Boolean,
@@ -126,7 +127,7 @@ class CmsStreams @Inject constructor(
             val isNoise: Boolean get() = isTrailer || isMicroDrama
         }
 
-        internal fun classifyType(typeName: String, title: String = ""): TypeFlags {
+        fun classifyType(typeName: String, title: String = ""): TypeFlags {
             val isTrailer = typeName.contains("预告") || typeName.contains("花絮") ||
                 typeName.contains("解说") || typeName.contains("资讯") ||
                 typeName.contains("足球") || typeName.contains("体育") || typeName.contains("篮球") ||
@@ -152,7 +153,7 @@ class CmsStreams @Inject constructor(
     /** Debug self-test: logs whether CMS search can reach a source and parse results. */
     suspend fun selfTest() {
         val hits = runCatching { searchTitles("肖申克") }.getOrDefault(emptyList())
-        android.util.Log.i("CmsStream", "SELFTEST hits=${hits.size} first=${hits.firstOrNull()?.title}")
+        AppLog.i("CmsStream", "SELFTEST hits=${hits.size} first=${hits.firstOrNull()?.title}")
         if (hits.isNotEmpty()) {
             val item = com.shieldstream.tv.model.CatalogItem(
                 id = "selftest", imdbId = null, type = com.shieldstream.tv.model.MediaType.MOVIE,
@@ -160,7 +161,7 @@ class CmsStreams @Inject constructor(
                 year = null, rating = 0f, genres = emptyList(),
             )
             val sources = runCatching { find(item) }.getOrDefault(emptyList())
-            android.util.Log.i("CmsStream", "SELFTEST sources=${sources.size} url=${sources.firstOrNull()?.directUrl?.take(80)} spanish=${sources.firstOrNull()?.advertisesSpanishAudio} hash=${sources.firstOrNull()?.infoHash}")
+            AppLog.i("CmsStream", "SELFTEST sources=${sources.size} url=${sources.firstOrNull()?.directUrl?.take(80)} spanish=${sources.firstOrNull()?.advertisesSpanishAudio} hash=${sources.firstOrNull()?.infoHash}")
         }
     }
 
@@ -202,7 +203,7 @@ class CmsStreams @Inject constructor(
         data object Unavailable : SiteResponse
     }
 
-    internal fun isSiteCoolingDown(base: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+    fun isSiteCoolingDown(base: String, nowMs: Long = System.currentTimeMillis()): Boolean {
         val until = siteCooldownUntil[base] ?: return false
         if (nowMs >= until) {
             siteCooldownUntil.remove(base, until)
@@ -211,16 +212,16 @@ class CmsStreams @Inject constructor(
         return true
     }
 
-    internal fun markSiteUnavailable(base: String, nowMs: Long = System.currentTimeMillis()) {
+    fun markSiteUnavailable(base: String, nowMs: Long = System.currentTimeMillis()) {
         siteCooldownUntil[base] = nowMs + SITE_COOLDOWN_MS
     }
 
-    internal fun clearSiteFailures(base: String) {
+    fun clearSiteFailures(base: String) {
         siteTimeoutStreaks.remove(base)
         siteCooldownUntil.remove(base)
     }
 
-    internal fun recordSiteFailure(base: String, isTransientTimeout: Boolean, nowMs: Long = System.currentTimeMillis()) {
+    fun recordSiteFailure(base: String, isTransientTimeout: Boolean, nowMs: Long = System.currentTimeMillis()) {
         if (!isTransientTimeout) {
             markSiteUnavailable(base, nowMs)
             return
@@ -258,7 +259,7 @@ class CmsStreams @Inject constructor(
                 rows.size
             }
         }.onFailure { e ->
-            android.util.Log.w("CmsStream", "checkSite $normalized failed: ${e.javaClass.simpleName}: ${e.message}")
+            AppLog.w("CmsStream", "checkSite $normalized failed: ${e.javaClass.simpleName}: ${e.message}")
         }
     }
 
@@ -441,7 +442,7 @@ class CmsStreams @Inject constructor(
             .distinct()
     }
 
-    internal suspend fun fetchDetailForTitle(
+    suspend fun fetchDetailForTitle(
         base: String,
         rawTitle: String,
         hint: MatchHint = MatchHint(),
@@ -534,7 +535,7 @@ class CmsStreams @Inject constructor(
     fun findFlow(item: CatalogItem, episode: com.shieldstream.tv.model.Episode? = null): Flow<List<StreamSource>> = channelFlow {
         val rawTitle = item.title.trim()
         val hint = matchHintFor(item)
-        android.util.Log.i("CmsStream", "find(title=${item.title}, year=${hint.year}, tv=${hint.isTv}, anime=${hint.isAnime})")
+        AppLog.i("CmsStream", "find(title=${item.title}, year=${hint.year}, tv=${hint.isTv}, anime=${hint.isAnime})")
         if (rawTitle.isBlank()) return@channelFlow
         val active = activeSources()
         if (active.isEmpty()) return@channelFlow
@@ -550,7 +551,7 @@ class CmsStreams @Inject constructor(
                             runCatching { searchAndBuild(base, rawTitle, episode, label, hint) }.getOrDefault(emptyList())
                         }
                         val sources = probed.orEmpty()
-                        android.util.Log.i("CmsStream", "$label -> ${sources.size} sources")
+                        AppLog.i("CmsStream", "$label -> ${sources.size} sources")
                         if (sources.isNotEmpty()) {
                             val snapshot = lock.withLock {
                                 bySite[idx] = sources
@@ -590,7 +591,7 @@ class CmsStreams @Inject constructor(
         val vid = str(v, "vod_id")
         val urls = pickPlayUrls(v, episode?.number)
         if (urls.isEmpty()) return emptyList()
-        android.util.Log.i("CmsStream", "picked ${urls.size} urls (ep=${episode?.number}): ${urls.first().second.take(100)}")
+        AppLog.i("CmsStream", "picked ${urls.size} urls (ep=${episode?.number}): ${urls.first().second.take(100)}")
         val name = str(v, "vod_name").ifBlank { title }
         return urls.mapIndexed { idx, (lineLabel, url) ->
             val tag = if (urls.size > 1 && lineLabel.isNotBlank()) "$siteLabel · $lineLabel" else siteLabel
@@ -616,7 +617,7 @@ class CmsStreams @Inject constructor(
     }
 
     /** CMS V10: vod_play_from and vod_play_url are '$$$' separated groups. Expand all direct http m3u8/mp4 lines. */
-    internal fun pickPlayUrls(v: JsonObject, episodeNumber: Int? = null): List<Pair<String, String>> {
+    fun pickPlayUrls(v: JsonObject, episodeNumber: Int? = null): List<Pair<String, String>> {
         val from = str(v, "vod_play_from")
         val play = str(v, "vod_play_url")
         if (play.isBlank()) return emptyList()
@@ -673,7 +674,7 @@ class CmsStreams @Inject constructor(
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
                     if (!call.isCanceled()) {
-                        android.util.Log.w("CmsStream", "GET $url failed: ${e.javaClass.simpleName}: ${e.message}")
+                        AppLog.w("CmsStream", "GET $url failed: ${e.javaClass.simpleName}: ${e.message}")
                         recordSiteFailure(base, isTransientTimeout = e is InterruptedIOException)
                     }
                     if (cont.isActive) cont.resume(SiteResponse.Unavailable)
@@ -682,7 +683,7 @@ class CmsStreams @Inject constructor(
                 override fun onResponse(call: Call, response: Response) {
                     response.use { resp ->
                         val result = if (!resp.isSuccessful) {
-                            android.util.Log.w("CmsStream", "GET $url -> HTTP ${resp.code}")
+                            AppLog.w("CmsStream", "GET $url -> HTTP ${resp.code}")
                             if (resp.code >= 500 || resp.code == 403 || resp.code == 404) {
                                 markSiteUnavailable(base)
                             }
@@ -709,7 +710,7 @@ class CmsStreams @Inject constructor(
     private fun str(v: JsonObject, key: String): String =
         v[key]?.jsonPrimitive?.contentOrNull ?: ""
 
-    internal fun queryCandidates(rawTitle: String): List<String> {
+    fun queryCandidates(rawTitle: String): List<String> {
         val out = LinkedHashSet<String>()
         val noYear = rawTitle.replace(Regex("[（(].*?[)）]"), "").trim()
         val cjkOnly = clean(noYear)
@@ -721,13 +722,13 @@ class CmsStreams @Inject constructor(
         return out.toList()
     }
 
-    internal fun pickBestMatch(
+    fun pickBestMatch(
         rows: List<JsonObject>,
         rawTitle: String,
         hint: MatchHint = MatchHint(),
     ): JsonObject? = pickTopMatches(rows, rawTitle, hint, limit = 1).firstOrNull()
 
-    internal fun pickTopMatches(
+    fun pickTopMatches(
         rows: List<JsonObject>,
         rawTitle: String,
         hint: MatchHint = MatchHint(),
@@ -837,7 +838,7 @@ class CmsStreams @Inject constructor(
      * Verifies batch-fetched CMS detail rows against [MatchHint.year] and [MatchHint.cast]
      * (populated from `vod_year`, `vod_actor`, and `vod_director` in `?ac=detail`).
      */
-    internal fun verifyDetailMatch(
+    fun verifyDetailMatch(
         detailRows: List<JsonObject>,
         orderedCandidates: List<JsonObject>,
         hint: MatchHint,
@@ -883,7 +884,7 @@ class CmsStreams @Inject constructor(
             .lowercase()
             .replace(Regex("[·・.\\s]"), "")
 
-    internal fun matchHintFor(item: CatalogItem): MatchHint = MatchHint(
+    fun matchHintFor(item: CatalogItem): MatchHint = MatchHint(
         year = item.year,
         isTv = item.type == MediaType.TV,
         // Keep anime intent unknown (null) when genres haven't been populated yet rather than penalizing anime.

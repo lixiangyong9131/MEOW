@@ -9,7 +9,7 @@ import com.shieldstream.tv.network.dto.TmdbMovieDto
 import com.shieldstream.tv.network.dto.TmdbSearchResultDto
 import com.shieldstream.tv.network.dto.TmdbTvDto
 
-internal object TmdbImages {
+object TmdbImages {
     private const val ROOT = "https://image.tmdb.org/t/p"
 
     // Direct sources (Douban) provide full URLs; pass them through. Upgrade Douban's
@@ -42,7 +42,7 @@ internal object TmdbImages {
     }
 }
 
-internal fun TmdbMovieDto.toCatalogItem() = CatalogItem(
+fun TmdbMovieDto.toCatalogItem() = CatalogItem(
     id = id.toString(),
     imdbId = null,
     type = MediaType.MOVIE,
@@ -55,7 +55,7 @@ internal fun TmdbMovieDto.toCatalogItem() = CatalogItem(
     genres = genres.map(PythonBytesDecoder::decode),
 )
 
-internal fun TmdbTvDto.toCatalogItem() = CatalogItem(
+fun TmdbTvDto.toCatalogItem() = CatalogItem(
     id = id.toString(),
     imdbId = null,
     type = MediaType.TV,
@@ -68,7 +68,7 @@ internal fun TmdbTvDto.toCatalogItem() = CatalogItem(
     genres = genres.map(PythonBytesDecoder::decode),
 )
 
-internal fun TmdbSearchResultDto.toCatalogItemOrNull(): CatalogItem? {
+fun TmdbSearchResultDto.toCatalogItemOrNull(): CatalogItem? {
     val type = when (media_type) {
         "movie" -> MediaType.MOVIE
         "tv" -> MediaType.TV

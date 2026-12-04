@@ -24,12 +24,8 @@ android {
 }
 
 dependencies {
+    api(project(":core:network-jvm"))
     implementation(project(":core:model"))
-
-    api(libs.retrofit) // api: RealDebridApi expone retrofit2.Response a :core:data
-    implementation(libs.retrofit.kotlinx.serialization)
-    implementation(libs.okhttp)
-    implementation(libs.kotlinx.serialization.json)
 
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)

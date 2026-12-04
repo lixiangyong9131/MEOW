@@ -2,6 +2,8 @@
 agp = "9.5.0"
 kotlin = "2.1.21"
 ksp = "2.1.21-2.0.1"
+composeMultiplatform = "1.8.1"
+composeMediaPlayer = "0.7.10"
 hilt = "2.56.2"
 hiltNavigationCompose = "1.2.0"
 composeBom = "2025.06.01"
@@ -91,6 +93,7 @@ coil = { group = "io.coil-kt", name = "coil", version.ref = "coil" }
 androidx-security-crypto = { group = "androidx.security", name = "security-crypto", version.ref = "securityCrypto" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 tinypinyin = { group = "com.github.promeg", name = "tinypinyin", version = "2.0.0" }
+compose-mediaplayer = { group = "io.github.kdroidfilter", name = "composemediaplayer", version.ref = "composeMediaPlayer" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
@@ -98,6 +101,7 @@ android-library = { id = "com.android.library", version.ref = "agp" }
 kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+compose-multiplatform = { id = "org.jetbrains.compose", version.ref = "composeMultiplatform" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
 kotlin-ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 hilt = { id = "com.google.dagger.hilt.android", version.ref = "hilt" }

@@ -1,5 +1,6 @@
 package com.shieldstream.tv.media
 
+import com.shieldstream.tv.data.AppLog
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.Response
@@ -377,12 +378,10 @@ class HlsAdFilterInterceptor : Interceptor {
         val text = rawBytes.toString(Charsets.UTF_8)
         val filtered = HlsAdFilter.filter(text)
         if (filtered.strippedSegments > 0) {
-            runCatching {
-                android.util.Log.i(
-                    "HlsAdFilter",
-                    "Stripped ${filtered.strippedSegments} ad segment(s) (~${filtered.strippedSeconds.toInt()}s) from ${request.url.host}",
-                )
-            }
+            AppLog.i(
+                "HlsAdFilter",
+                "Stripped ${filtered.strippedSegments} ad segment(s) (~${filtered.strippedSeconds.toInt()}s) from ${request.url.host}",
+            )
             return response.newBuilder()
                 .removeHeader("Content-Length")
                 .body(filtered.content.toResponseBody(mediaType))

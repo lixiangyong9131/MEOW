@@ -24,6 +24,7 @@ android {
 }
 
 dependencies {
+    api(project(":core:catalog-jvm"))
     implementation(project(":core:model"))
     implementation(project(":core:strings"))
     implementation(project(":core:domain"))
