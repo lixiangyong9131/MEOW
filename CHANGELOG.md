@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.0.17] - MEOW
+
+- **紧急修复「全站暂无片源」问题：**
+  - **启用 IPv6 优先解析（RFC 8305 交错回退）**：修复 `CmsStreams.SmartDns` 强制禁用 IPv6 导致的晚间 IPv4 拥塞/丢包问题，启用 `doh.pub` IPv6 解析并在检测到全局 IPv6 时交错优先尝试 IPv6、失败立即回退 IPv4。
+  - **HTTP/1.1 多连接隔离**：将 `cmsClient` 切换为 `Protocol.HTTP_1_1` 并提高并发上限（`maxRequests = 32`、`maxRequestsPerHost = 12`），消除 4 个代理源共用 HTTP/2 连接导致的队头阻塞与 `StreamResetException: CANCEL`。
+  - **合理超时与详情骨架保护**：放宽请求超时至 `connect=5s / read=10s / write=5s / call=14s`、`findFlow=16s/18s`，并为 `getTitleBundle()` 增加 `12s` 总超时避免详情页骨架屏长时间卡住。
+  - 实测小米电视《以他人之名》《罗摩衍那：传奇崛起》从 0 源恢复为 4 源秒出（最快 `0.67s` 命中）。
+
 ## [1.0.16] - MEOW
 
 - **统一 Apple TV 磨砂玻璃聚焦主题（方案 B）：**

@@ -31,16 +31,20 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.Dispatcher
 import okhttp3.Dns
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.dnsoverhttps.DnsOverHttps
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.Inet4Address
+import java.net.Inet6Address
 import java.net.InetAddress
+import java.net.NetworkInterface
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
@@ -66,14 +70,48 @@ class CmsStreams @Inject constructor(
         internal const val SITE_COOLDOWN_MS = 12_000L
         private const val TRANSIENT_TIMEOUT_STREAK_LIMIT = 4
 
+        private const val IPV6_CHECK_TTL_MS = 60_000L
+
+        internal fun isGlobalIpv6(addr: InetAddress): Boolean =
+            addr is Inet6Address &&
+                !addr.isLoopbackAddress &&
+                !addr.isAnyLocalAddress &&
+                !addr.isLinkLocalAddress &&
+                !addr.isSiteLocalAddress &&
+                !addr.isMulticastAddress &&
+                (addr.address[0].toInt() and 0xE0) == 0x20
+
+        internal fun orderAddresses(addrs: List<InetAddress>, preferIpv6: Boolean): List<InetAddress> {
+            val filtered = addrs.filter { !it.isLoopbackAddress && !it.isAnyLocalAddress && !it.isLinkLocalAddress }
+            val v6 = filtered.filter(::isGlobalIpv6)
+            val v4 = filtered.filterIsInstance<Inet4Address>()
+            if (!preferIpv6) return v4.ifEmpty { v6 }
+            if (v6.isEmpty()) return v4
+            if (v4.isEmpty()) return v6
+            val out = ArrayList<InetAddress>(v6.size + v4.size)
+            val max = maxOf(v6.size, v4.size)
+            for (i in 0 until max) {
+                if (i < v6.size) out += v6[i]
+                if (i < v4.size) out += v4[i]
+            }
+            return out
+        }
+
         /**
          * DoH-first DNS (Tencent DNSPod `doh.pub`, cached 5 min) so DNS-poisoned CMS hosts such as
-         * `ffzy5.tv` resolve cleanly in China instead of hanging for seconds on bogus IPs.
-         * Falls back to system DNS if DoH is unreachable.
+         * `ffzy5.tv` resolve cleanly in China instead of hanging on bogus IPs.
+         * Keeps IPv6 enabled and interleaves global IPv6 ahead of IPv4 when the device has a
+         * global IPv6 address (RFC 8305 style), so overseas CDN edges like Netlify use fast IPv6
+         * routes with immediate IPv4 fallback.
          */
         private object SmartDns : Dns {
             private class Entry(val at: Long, val addrs: List<InetAddress>)
             private val cache = ConcurrentHashMap<String, Entry>()
+            @Volatile
+            private var ipv6CheckedAt = 0L
+            @Volatile
+            private var cachedHasGlobalIpv6 = false
+
             private val bootstrap = OkHttpClient.Builder()
                 .connectTimeout(1500, java.util.concurrent.TimeUnit.MILLISECONDS)
                 .readTimeout(1500, java.util.concurrent.TimeUnit.MILLISECONDS)
@@ -85,8 +123,28 @@ class CmsStreams @Inject constructor(
                     InetAddress.getByName("1.12.12.12"),
                     InetAddress.getByName("223.5.5.5"),
                 )
-                .includeIPv6(false)
+                .includeIPv6(true)
                 .build()
+
+            private fun hasGlobalIpv6(): Boolean {
+                val now = System.currentTimeMillis()
+                if (now - ipv6CheckedAt < IPV6_CHECK_TTL_MS) return cachedHasGlobalIpv6
+                val found = runCatching {
+                    val ifaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching false
+                    while (ifaces.hasMoreElements()) {
+                        val iface = ifaces.nextElement()
+                        if (!iface.isUp || iface.isLoopback) continue
+                        val addrs = iface.inetAddresses
+                        while (addrs.hasMoreElements()) {
+                            if (isGlobalIpv6(addrs.nextElement())) return@runCatching true
+                        }
+                    }
+                    false
+                }.getOrDefault(false)
+                cachedHasGlobalIpv6 = found
+                ipv6CheckedAt = now
+                return found
+            }
 
             override fun lookup(hostname: String): List<InetAddress> {
                 if (hostname == "127.0.0.1" || hostname == "localhost" || hostname.all { it.isDigit() || it == '.' }) {
@@ -94,15 +152,15 @@ class CmsStreams @Inject constructor(
                 }
                 val now = System.currentTimeMillis()
                 cache[hostname]?.takeIf { now - it.at < DNS_TTL_MS }?.let { return it.addrs }
-                val dohAddrs = runCatching { dohPub.lookup(hostname) }.getOrDefault(emptyList())
-                    .filter { !it.isLoopbackAddress && !it.isAnyLocalAddress && !it.isLinkLocalAddress }
+                val preferIpv6 = hasGlobalIpv6()
+                val rawDoh = runCatching { dohPub.lookup(hostname) }.getOrDefault(emptyList())
+                val dohAddrs = orderAddresses(rawDoh, preferIpv6)
                 if (dohAddrs.isNotEmpty()) {
                     cache[hostname] = Entry(now, dohAddrs)
                     return dohAddrs
                 }
                 val rawSys = runCatching { Dns.SYSTEM.lookup(hostname) }.getOrDefault(emptyList())
-                    .filter { !it.isLoopbackAddress && !it.isAnyLocalAddress && !it.isLinkLocalAddress }
-                val sys = rawSys.filterIsInstance<Inet4Address>().ifEmpty { rawSys }
+                val sys = orderAddresses(rawSys, preferIpv6)
                 if (sys.isNotEmpty()) {
                     cache[hostname] = Entry(now, sys)
                     return sys
@@ -111,13 +169,19 @@ class CmsStreams @Inject constructor(
             }
         }
 
-        // Tight, balanced timeouts so flaky mirrors fail fast without starving other sources.
+        // HTTP/1.1 isolates the 4 Netlify-proxied CMS sources onto separate sockets so one stalled
+        // upstream or packet loss cannot Head-of-Line block and cancel all sibling calls.
         private val cmsClient: OkHttpClient = OkHttpClient.Builder()
             .dns(SmartDns)
-            .connectTimeout(2_500, java.util.concurrent.TimeUnit.MILLISECONDS)
-            .readTimeout(5_500, java.util.concurrent.TimeUnit.MILLISECONDS)
-            .writeTimeout(3_000, java.util.concurrent.TimeUnit.MILLISECONDS)
-            .callTimeout(7_000, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .protocols(listOf(Protocol.HTTP_1_1))
+            .dispatcher(Dispatcher().apply {
+                maxRequests = 32
+                maxRequestsPerHost = 12
+            })
+            .connectTimeout(5_000, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .readTimeout(10_000, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .writeTimeout(5_000, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .callTimeout(14_000, java.util.concurrent.TimeUnit.MILLISECONDS)
             .build()
 
         internal data class TypeFlags(
@@ -423,10 +487,12 @@ class CmsStreams @Inject constructor(
                         if (candidateEps.size > eps.size) eps = candidateEps
                     }
                 }
-                probeSources(searchUrls.take(2))
-                // Fall back to remaining fast search sources when the primary two lack episode lists.
-                if (desc.isBlank() || eps.isEmpty()) {
-                    probeSources(searchUrls.drop(2))
+                withTimeoutOrNull(12_000L) {
+                    probeSources(searchUrls.take(2))
+                    // Fall back to remaining fast search sources when the primary two lack episode lists.
+                    if (desc.isBlank() || eps.isEmpty()) {
+                        probeSources(searchUrls.drop(2))
+                    }
                 }
                 TitleBundle(System.currentTimeMillis(), desc, eps, actors, directors)
             }
@@ -549,12 +615,12 @@ class CmsStreams @Inject constructor(
         val lock = Mutex()
         val bySite = arrayOfNulls<List<StreamSource>>(active.size)
         withContext(Dispatchers.IO) {
-            withTimeoutOrNull(11_500L) {
+            withTimeoutOrNull(18_000L) {
                 active.mapIndexed { idx, cmsSource ->
                     val label = cmsSource.name
                     val base = cmsSource.url
                     launch {
-                        val probed = withTimeoutOrNull(10_000L) {
+                        val probed = withTimeoutOrNull(16_000L) {
                             runCatching { searchAndBuild(base, rawTitle, episode, label, hint) }.getOrDefault(emptyList())
                         }
                         val sources = probed.orEmpty()

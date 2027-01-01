@@ -351,4 +351,25 @@ class CmsStreamsTest {
             server.close()
         }
     }
+
+    @Test
+    fun `orderAddresses interleaves global IPv6 and IPv4 when preferred and filters non-global addresses`() {
+        val v6a = java.net.InetAddress.getByName("2406:da18:b3d:e201::259")
+        val v6b = java.net.InetAddress.getByName("2406:da18:b3d:e201::258")
+        val v4a = java.net.InetAddress.getByName("52.74.6.109")
+        val v4b = java.net.InetAddress.getByName("13.215.239.219")
+        val linkLocal = java.net.InetAddress.getByName("fe80::1")
+        val ula = java.net.InetAddress.getByName("fd00::1")
+        val loopback = java.net.InetAddress.getByName("127.0.0.1")
+
+        val mixed = listOf(loopback, linkLocal, ula, v4a, v4b, v6a, v6b)
+        assertEquals(
+            listOf(v6a, v4a, v6b, v4b),
+            CmsStreams.orderAddresses(mixed, preferIpv6 = true),
+        )
+        assertEquals(
+            listOf(v4a, v4b),
+            CmsStreams.orderAddresses(mixed, preferIpv6 = false),
+        )
+    }
 }
