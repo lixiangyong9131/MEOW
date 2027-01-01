@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.0.15] - MEOW
+
+- **TV 渲染性能大幅优化（实测小米电视 `MiTV-ASTP0` / Mali-G31）：**
+  - 新增背景烘培 `BakedHeroBackdropImage`（`1280×720 RGB_565 + DITHER`，背景模糊降为 `160×90 r=9`），将首页与详情页多层 `Offscreen` FBO + `BlendMode.DstIn` + 多层 scrim 合并为单层不透明绘制，GPU `QueueBufferDuration` 从 18–23ms 降至 <1ms。
+  - 重构 `NavRail` 为静态宽度滑动 + 复用同一次模糊生成的预羽化条带（`HeroBackdropSync`），彻底消除 `GradientCache` 抖动（1,048KB → 32–57KB）与侧边栏/主图分批加载割裂；展开/收起侧栏 P50 从 `69ms` 降至 `17ms`，横向切卡片 P50 从 `36ms` 降至 `15ms`。
+  - 优化 `HomeRows` 减少方向键移动时的全屏重组，API < 31 跳过逐卡 `leftRailBlurModifier`；`PosterCard` 焦点缩放改为 `onFocusChanged` 驱动 `Animatable`。
+- **详情页查源提速与片源体验修复：**
+  - 电视剧进入详情页 `t=0ms` 立即与详情/剧集并行预取片源（实测 `sources_ready` 从 16–21s 降至 ~2s）；跳过直连 CMS 源的多余 Real-Debrid 缓存检查。
+  - `CmsStreams` 改为腾讯 DoH（`doh.pub`）优先解析以绕过 `ffzy5.tv` 等域名 DNS 污染，放宽瞬时超时拉黑阈值并避免全站冷却误报“暂无片源”。
+  - 测速未通过但已找到片源时回退展示可点击线路卡片；默认/上次播放源新增高亮选中态与「当前」角标。
+- **TV 视觉与字体清晰度：**
+  - 去掉聚焦 `TvButton` 与 `ProbeCard` 的 `1.03×` 非整数缩放并将字重收敛为 `SemiBold`/`Medium`，解决白底黑粗体模糊问题。
+  - 左侧边栏聚焦态改为红色强调风格（半透明红底 + 红色图标与字体）；首页大图输入解码改为 `640×960` 并加 `WeakReference` 缓存实现回看同帧切换，海报解码提升至 `320×480`。
+
 ## [1.0.14] - MEOW
 
 - **TV 遥控与导航优化：**

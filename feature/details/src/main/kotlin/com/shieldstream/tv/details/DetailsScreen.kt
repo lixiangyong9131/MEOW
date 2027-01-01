@@ -102,6 +102,7 @@ import com.shieldstream.tv.strings.localizedCode
 import com.shieldstream.tv.model.HdrType
 import com.shieldstream.tv.model.WatchProgress
 import com.shieldstream.tv.ui.component.AmbientBackdropImage
+import com.shieldstream.tv.ui.component.BakedHeroBackdropImage
 import com.shieldstream.tv.ui.component.FeatheredBackdropStage
 import com.shieldstream.tv.ui.component.AnimatedCachingCloudIcon
 import com.shieldstream.tv.ui.component.AppIcons
@@ -336,45 +337,60 @@ private fun DetailsContent(
     Box(Modifier.fillMaxSize().onBackKey(enabled = panelOpen && !actionsOpen && !seriesOpen) { panelOpen = false }) {
         val artworkUrl = item.posterUrl ?: item.backdropUrl
         if (artworkUrl != null) {
-            AmbientBackdropImage(
-                url = artworkUrl,
-                modifier = Modifier.fillMaxSize(),
-            )
+            if (adaptive.isTv) {
+                BakedHeroBackdropImage(
+                    url = artworkUrl,
+                    stageHeightFraction = 0.96f,
+                    heroWidthFraction = 0.43f,
+                    topPaddingFraction = 0.030f,
+                    endPaddingFraction = 0.075f,
+                    verticalBias = -0.05f,
+                    leftScrimAlpha = 0.78f,
+                    leftScrimMidAlpha = 0.32f,
+                    bottomScrimAlpha = 0.74f,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                AmbientBackdropImage(
+                    url = artworkUrl,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                FeatheredBackdropStage(
+                    heroUrl = artworkUrl,
+                    ambientUrl = null,
+                    stageHeight = if (adaptive.useBottomNav) 360.dp else 520.dp,
+                    heroWidthFraction = if (adaptive.useBottomNav) 0.58f else 0.43f,
+                    leftScrimAlpha = 0f,
+                    topPadding = if (adaptive.isPhone) 8.dp else 16.dp,
+                    endPadding = when {
+                        adaptive.isPhone -> 12.dp
+                        adaptive.isTablet -> 36.dp
+                        else -> 72.dp
+                    },
+                    verticalBias = -0.05f,
+                    fadeBottomToBlack = false,
+                    modifier = Modifier.align(Alignment.TopCenter),
+                )
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.horizontalGradient(
+                            0f to Color.Black.copy(alpha = 0.78f),
+                            0.32f to Color.Black.copy(alpha = 0.32f),
+                            0.56f to Color.Transparent,
+                        ),
+                    ),
+                )
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(
+                            0f to Color.Black.copy(alpha = 0.14f),
+                            0.52f to Color.Black.copy(alpha = 0.44f),
+                            1f to Color.Black.copy(alpha = 0.74f),
+                        ),
+                    ),
+                )
+            }
         }
-        FeatheredBackdropStage(
-            heroUrl = artworkUrl,
-            ambientUrl = null,
-            stageHeight = if (adaptive.useBottomNav) 360.dp else 520.dp,
-            heroWidthFraction = if (adaptive.useBottomNav) 0.58f else 0.43f,
-            leftScrimAlpha = 0f,
-            topPadding = if (adaptive.isPhone) 8.dp else 16.dp,
-            endPadding = when {
-                adaptive.isPhone -> 12.dp
-                adaptive.isTablet -> 36.dp
-                else -> 72.dp
-            },
-            verticalBias = -0.05f,
-            fadeBottomToBlack = false,
-            modifier = Modifier.align(Alignment.TopCenter),
-        )
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.horizontalGradient(
-                    0f to Color.Black.copy(alpha = 0.78f),
-                    0.32f to Color.Black.copy(alpha = 0.32f),
-                    0.56f to Color.Transparent,
-                ),
-            ),
-        )
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(
-                    0f to Color.Black.copy(alpha = 0.14f),
-                    0.52f to Color.Black.copy(alpha = 0.44f),
-                    1f to Color.Black.copy(alpha = 0.74f),
-                ),
-            ),
-        )
 
         val pageScroll = rememberScrollState()
         val pageScope = rememberCoroutineScope()
@@ -1216,8 +1232,21 @@ private fun InfoBlock(
                 }
             }
         }
-        val probedSources = sourcesReady?.sources.orEmpty()
-            .filter { state.sourceProbes[it.id]?.ok == true }
+        val eligibleSourcesList = remember(sourcesReady, state.sourceExclusions, state.brokenSources, state.spanishOnly) {
+            if (sourcesReady != null) state.eligibleSources(sourcesReady.sources) else emptyList()
+        }
+        val probedSources = remember(sourcesReady, state.sourceProbes) {
+            sourcesReady?.sources.orEmpty().filter { state.sourceProbes[it.id]?.ok == true }
+        }
+        val showUnprobedFallback = state.probingDone && probedSources.isEmpty() && eligibleSourcesList.isNotEmpty()
+        val displaySources = if (probedSources.isNotEmpty()) probedSources else if (showUnprobedFallback) eligibleSourcesList else emptyList()
+        val savedSourceId = state.mainProgress?.sourceId
+        val defaultSourceId = remember(displaySources, eligibleSourcesList, savedSourceId) {
+            displaySources.firstOrNull { it.id == savedSourceId }?.id
+                ?: eligibleSourcesList.firstOrNull { it.id == savedSourceId }?.id
+                ?: displaySources.firstOrNull()?.id
+                ?: eligibleSourcesList.firstOrNull()?.id
+        }
         val probingInFlight = sourcesLoading ||
             (sourcesReady != null && !state.probingDone && probedSources.isEmpty() && eligibleCount > 0)
         Column(Modifier.fillMaxWidth().heightIn(min = 96.dp)) {
@@ -1232,6 +1261,7 @@ private fun InfoBlock(
                         probedSources.isNotEmpty() ->
                             localizedStringResource(StringsR.string.details_probed_sources_ready) +
                                 if (!state.probingDone) localizedStringResource(StringsR.string.details_probed_sources_checking_suffix) else ""
+                        showUnprobedFallback -> localizedStringResource(StringsR.string.details_unprobed_sources_ready)
                         isLocallyCached -> localizedStringResource(StringsR.string.downloads_local_ready)
                         probingInFlight -> localizedStringResource(StringsR.string.details_probing_sources)
                         else -> localizedStringResource(StringsR.string.details_no_sources)
@@ -1244,9 +1274,9 @@ private fun InfoBlock(
             }
             Spacer(Modifier.height(8.dp))
             when {
-                probedSources.isNotEmpty() -> {
+                displaySources.isNotEmpty() -> {
                     val sourcesRowState = androidx.compose.foundation.lazy.rememberLazyListState()
-                    val firstSourceId = probedSources.firstOrNull()?.id
+                    val firstSourceId = displaySources.firstOrNull()?.id
                     LaunchedEffect(state.details.item.key, state.selectedEpisode?.season, state.selectedEpisode?.number, firstSourceId) {
                         if (!sourcesRowState.isScrollInProgress) {
                             sourcesRowState.scrollToItem(0)
@@ -1258,18 +1288,19 @@ private fun InfoBlock(
                         contentPadding = PaddingValues(vertical = 4.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        items(probedSources.size, key = { i -> probedSources[i].id }) { i ->
-                            val src = probedSources[i]
+                        items(displaySources.size, key = { i -> displaySources[i].id }) { i ->
+                            val src = displaySources[i]
                             val probe = state.sourceProbes[src.id]
                             ProbeCard(
                                 label = src.title,
-                                detail = probe?.summary.orEmpty(),
+                                detail = probe?.summary?.takeIf { it.isNotBlank() } ?: src.provider.orEmpty(),
                                 ok = probe?.ok == true,
                                 pingMs = probe?.pingMs,
+                                isSelected = src.id == defaultSourceId,
                                 onClick = { onPlaySource(src) },
                                 modifier = Modifier.horizontalRowBoundary(
                                     stopLeft = i == 0,
-                                    stopRight = i == probedSources.lastIndex,
+                                    stopRight = i == displaySources.lastIndex,
                                 ),
                             )
                         }
@@ -1279,7 +1310,7 @@ private fun InfoBlock(
                     repeat(if (adaptive.isPhone) 2 else 3) {
                         Column(
                             Modifier
-                                .width(if (adaptive.isPhone) 156.dp else 190.dp)
+                                .width(if (adaptive.isPhone) 156.dp else 228.dp)
                                 .height(58.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(skeletonSecondary)
@@ -1651,12 +1682,12 @@ private fun ProbeCard(
     detail: String,
     ok: Boolean,
     pingMs: Long? = null,
+    isSelected: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val cardWidth = if (LocalAdaptiveLayout.current.isPhone) 156.dp else 190.dp
-    val scale by animateFloatAsState(if (focused) 1.03f else 1f, tween(110), label = "probeScale")
+    val cardWidth = if (LocalAdaptiveLayout.current.isPhone) 156.dp else 228.dp
     val shape = RoundedCornerShape(10.dp)
     val dotColor = when {
         !ok -> Color.White.copy(alpha = 0.28f)
@@ -1664,21 +1695,31 @@ private fun ProbeCard(
         pingMs != null && pingMs <= 900L -> AppColors.Warning
         else -> AppColors.Success
     }
+    val bgColor = when {
+        focused -> Color.White
+        isSelected -> AppColors.Accent.copy(alpha = 0.16f)
+        else -> Color.White.copy(alpha = 0.09f)
+    }
+    val borderWidth = when {
+        focused -> 2.dp
+        isSelected -> 1.5.dp
+        else -> 1.dp
+    }
+    val borderColor = when {
+        focused -> Color.White
+        isSelected -> AppColors.Accent
+        else -> Color.White.copy(alpha = 0.14f)
+    }
     Column(
         modifier = modifier
             .width(cardWidth)
             .zIndex(if (focused) 1f else 0f)
             .onFocusChanged { focused = it.isFocused }
             .tvClickable(onClick = onClick)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .clip(shape)
-            .background(if (focused) Color.White else Color.White.copy(alpha = 0.09f))
+            .background(bgColor, shape)
             .border(
-                width = if (focused) 2.dp else 1.dp,
-                color = if (focused) Color.White else Color.White.copy(alpha = 0.14f),
+                width = borderWidth,
+                color = borderColor,
                 shape = shape,
             )
             .padding(horizontal = 14.dp, vertical = 10.dp),
@@ -1693,10 +1734,29 @@ private fun ProbeCard(
             Text(
                 text = label,
                 color = if (focused) Color.Black else Color.White,
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
+            if (isSelected) {
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = localizedStringResource(StringsR.string.details_source_default_badge),
+                    color = if (focused) Color.White else Color.White,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    maxLines = 1,
+                    modifier = Modifier
+                        .background(
+                            color = if (focused) AppColors.Accent else AppColors.Accent.copy(alpha = 0.85f),
+                            shape = RoundedCornerShape(4.dp),
+                        )
+                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                )
+            }
         }
         Spacer(Modifier.height(4.dp))
         Text(

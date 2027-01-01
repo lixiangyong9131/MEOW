@@ -4,16 +4,10 @@ import androidx.annotation.StringRes
 import com.shieldstream.tv.strings.localizedStringResource
 import com.shieldstream.tv.strings.R as StringsR
 import com.shieldstream.tv.ui.theme.AppColors
-import com.shieldstream.tv.ui.theme.LocalAdaptiveLayout
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
@@ -27,7 +21,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -37,6 +30,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,16 +39,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
@@ -62,7 +55,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -107,51 +100,53 @@ fun NavRail(
     backdropUrl: String? = null,
     matchEmptyCanvas: Boolean = false,
     modalDimAlpha: Float = 0f,
+    modalDimAlphaProvider: (() -> Float)? = null,
     onLogoClick: (() -> Unit)? = null,
     onFocusChange: (Boolean) -> Unit = {},
     @Suppress("UNUSED_PARAMETER") peekExpanded: Boolean = false,
     onRightExit: (() -> Unit)? = null,
 ) {
     var hasFocus by remember { mutableStateOf(false) }
-    val screenWidth = LocalConfiguration.current.screenWidthDp.dp
-    val railWidth by animateDpAsState(
-        targetValue = if (expanded) RailExpandedWidth else RailCollapsedWidth,
-        animationSpec = tween(180),
-        label = "railWidth",
-    )
-    val featherStart by animateDpAsState(
-        targetValue = if (expanded) RailExpandedFeatherStart else RailCollapsedFeatherStart,
-        animationSpec = tween(180),
-        label = "railFeatherStart",
-    )
-    val featherEnd by animateDpAsState(
-        targetValue = if (expanded) RailExpandedFeatherEnd else RailCollapsedFeatherEnd,
-        animationSpec = tween(180),
-        label = "railFeatherEnd",
-    )
-    var backdropReady by remember { mutableStateOf(false) }
-    if (backdropUrl == null && backdropReady) backdropReady = false
-    val frostPeakAlpha by animateFloatAsState(
-        targetValue = when {
-            expanded -> 0.10f
-            backdropUrl != null && backdropReady -> 0.08f
-            else -> 0f
-        },
-        animationSpec = tween(180),
-        label = "railFrostPeak",
-    )
+    val density = LocalDensity.current
+    val openProgress = remember { Animatable(if (expanded) 1f else 0f) }
+    var showExpandedChrome by remember { mutableStateOf(expanded) }
+    LaunchedEffect(expanded) {
+        if (expanded) {
+            showExpandedChrome = true
+            openProgress.animateTo(1f, tween(160))
+        } else {
+            openProgress.animateTo(0f, tween(140))
+            showExpandedChrome = false
+        }
+    }
+    val slideOffsetPx = with(density) { (RailExpandedWidth - RailCollapsedWidth).toPx() }
     val mainDestinations = remember { RailDestination.entries.filter { it != RailDestination.SETTINGS } }
     val selectedMainIndex = mainDestinations.indexOf(selected)
-    val indicatorY by animateDpAsState(
-        targetValue = ((selectedMainIndex.coerceAtLeast(0)) * 50 + 12).dp,
-        animationSpec = tween(220),
-        label = "railIndicatorY",
-    )
+    val indicatorStepPx = with(density) { 50.dp.toPx() }
+    val indicatorBasePx = with(density) { 12.dp.toPx() }
+    val indicatorYAnim = remember {
+        Animatable(indicatorBasePx + selectedMainIndex.coerceAtLeast(0) * indicatorStepPx)
+    }
+    LaunchedEffect(selectedMainIndex, indicatorBasePx, indicatorStepPx) {
+        indicatorYAnim.animateTo(
+            indicatorBasePx + selectedMainIndex.coerceAtLeast(0) * indicatorStepPx,
+            tween(180),
+        )
+    }
+    val emptyCanvasColor = when {
+        backdropUrl != null -> Color(0xFF070709)
+        matchEmptyCanvas -> Color(0xFF070709)
+        expanded -> Color(0xFF0D0E12)
+        else -> Color.Black
+    }
+    val dimAlphaRead: () -> Float = modalDimAlphaProvider ?: { modalDimAlpha }
+    val syncedHeroStrip by HeroBackdropSync.current.collectAsState()
+    val railStrips = if (backdropUrl != null) syncedHeroStrip?.second else null
 
     Box(
         modifier = modifier
             .fillMaxHeight()
-            .width(railWidth)
+            .width(if (expanded) RailExpandedWidth else RailCollapsedWidth)
             .focusProperties { canFocus = expanded }
             .onFocusChanged {
                 hasFocus = it.hasFocus
@@ -167,174 +162,168 @@ fun NavRail(
             }
             .focusGroup(),
     ) {
-        // Opaque frosted backdrop aligned to the live desktop wallpaper, feathering outward past the content edge.
-        Box(
+        // Static-width background feather layers (zero Offscreen FBO, zero BlendMode.DstIn, zero
+        // GradientCache thrash during open/close animation).
+        if (!showExpandedChrome) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .fillMaxHeight()
+                    .wrapContentWidth(align = Alignment.Start, unbounded = true)
+                    .width(RailCollapsedFeatherEnd)
+                    .drawWithCache {
+                        val startFrac = (RailCollapsedFeatherStart.toPx() / size.width.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        val brush = railFeatheredBrush(emptyCanvasColor, 0.90f, 0.68f, startFrac, size.width)
+                        onDrawBehind {
+                            drawRect(brush = brush)
+                        }
+                    },
+            ) {
+                if (railStrips != null) {
+                    Image(
+                        bitmap = railStrips.collapsed,
+                        contentDescription = null,
+                        contentScale = ContentScale.FillBounds,
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .width(RailCollapsedFeatherEnd),
+                    )
+                }
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .fillMaxHeight()
+                    .wrapContentWidth(align = Alignment.Start, unbounded = true)
+                    .width(RailExpandedFeatherEnd)
+                    .graphicsLayer {
+                        val p = openProgress.value
+                        translationX = -slideOffsetPx * (1f - p)
+                        alpha = p.coerceIn(0f, 1f)
+                    }
+                    .drawWithCache {
+                        val startFrac = (RailExpandedFeatherStart.toPx() / size.width.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        val brush = railFeatheredBrush(emptyCanvasColor, 0.96f, 0.90f, startFrac, size.width)
+                        onDrawBehind {
+                            drawRect(brush = brush)
+                        }
+                    },
+            ) {
+                if (railStrips != null) {
+                    Image(
+                        bitmap = railStrips.expanded,
+                        contentDescription = null,
+                        contentScale = ContentScale.FillBounds,
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .width(RailExpandedFeatherEnd),
+                    )
+                }
+            }
+        }
+
+        Column(
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .fillMaxHeight()
-                .wrapContentWidth(align = Alignment.Start, unbounded = true)
-                .width(featherEnd)
-                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                .drawWithContent {
-                    drawContent()
-                    val endPx = size.width
-                    if (endPx > 0f) {
-                        val startFrac = (featherStart.toPx() / endPx).coerceIn(0f, 1f)
-                        drawRect(
-                            brush = railFeatheredBrush(Color.Black, 1f, 1f, startFrac, endPx),
-                            blendMode = BlendMode.DstIn,
+                .width(if (showExpandedChrome) RailExpandedWidth else RailCollapsedWidth)
+                .padding(horizontal = 10.dp, vertical = 24.dp),
+            verticalArrangement = Arrangement.Top,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .padding(start = 8.dp)
+                    .then(
+                        if (onLogoClick != null) {
+                            Modifier
+                                .focusProperties { canFocus = false }
+                                .clickable(interactionSource = null, indication = null, onClick = onLogoClick)
+                        } else {
+                            Modifier
+                        },
+                    ),
+            ) {
+                Image(
+                    painter = painterResource(UiR.drawable.blackcat_logo),
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(RoundedCornerShape(6.dp)),
+                )
+                if (showExpandedChrome) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.graphicsLayer { alpha = openProgress.value },
+                    ) {
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = "MEOW",
+                            color = Color.White,
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 1.5.sp,
+                            ),
+                            maxLines = 1,
                         )
                     }
-                },
-        ) {
-            val emptyCanvasColor = when {
-                backdropUrl != null -> Color(0xFF070709)
-                matchEmptyCanvas -> Color(0xFF070709)
-                expanded -> Color(0xFF0D0E12)
-                else -> Color.Black
-            }
-            Box(
-                Modifier
-                    .fillMaxHeight()
-                    .width(featherEnd)
-                    .background(emptyCanvasColor),
-            )
-            if (backdropUrl != null) {
-                Box(
-                    Modifier
-                        .fillMaxHeight()
-                        .width(featherEnd)
-                        .clipToBounds(),
-                ) {
-                    AmbientBackdropImage(
-                        url = backdropUrl,
-                        onSuccess = { backdropReady = true },
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .wrapContentWidth(align = Alignment.Start, unbounded = true)
-                            .width(screenWidth),
-                    )
                 }
-                if (backdropReady) {
+            }
+            Spacer(Modifier.weight(1f))
+            Box {
+                Column {
+                    mainDestinations.forEach { dest ->
+                        RailItem(
+                            destination = dest,
+                            selected = dest == selected,
+                            showLabel = showExpandedChrome,
+                            labelAlpha = { openProgress.value },
+                            focusable = expanded,
+                            showStaticIndicator = false,
+                            onClick = { onSelect(dest) },
+                            modifier = if (dest == selected) Modifier.focusRequester(selectedRequester) else Modifier,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                    }
+                }
+                if (selectedMainIndex >= 0) {
                     Box(
                         Modifier
-                            .fillMaxHeight()
-                            .width(featherEnd)
-                            .background(
-                                Brush.verticalGradient(
-                                    0f to Color.Black.copy(alpha = 0.14f),
-                                    0.52f to Color.Black.copy(alpha = 0.44f),
-                                    1f to Color.Black.copy(alpha = 0.72f),
-                                ),
-                            ),
+                            .padding(start = 8.dp)
+                            .graphicsLayer { translationY = indicatorYAnim.value }
+                            .width(3.dp)
+                            .height(20.dp)
+                            .background(AppColors.Accent, RoundedCornerShape(2.dp)),
                     )
                 }
             }
-            if (frostPeakAlpha > 0.001f) {
-                Box(
-                    Modifier
-                        .fillMaxHeight()
-                        .width(featherEnd)
-                        .background(
-                            Brush.horizontalGradient(
-                                0f to Color.White.copy(alpha = frostPeakAlpha),
-                                0.65f to Color.White.copy(alpha = frostPeakAlpha * 0.5f),
-                                1f to Color.Transparent,
-                            ),
-                        ),
-                )
-            }
-            Column(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .width(railWidth)
-                    .padding(horizontal = 10.dp, vertical = 24.dp),
-                verticalArrangement = Arrangement.Top,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .padding(start = 8.dp)
-                        .then(
-                            if (onLogoClick != null) {
-                                Modifier
-                                    .focusProperties { canFocus = false }
-                                    .clickable(interactionSource = null, indication = null, onClick = onLogoClick)
-                            } else {
-                                Modifier
-                            },
-                        ),
-                ) {
-                    Image(
-                        painter = painterResource(UiR.drawable.blackcat_logo),
-                        contentDescription = null,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .size(30.dp)
-                            .clip(RoundedCornerShape(6.dp)),
-                    )
-                    AnimatedVisibility(visible = expanded, enter = fadeIn(tween(120)), exit = fadeOut(tween(100))) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Spacer(Modifier.width(12.dp))
-                            Text(
-                                text = "MEOW",
-                                color = Color.White,
-                                style = MaterialTheme.typography.titleLarge.copy(
-                                    fontWeight = FontWeight.ExtraBold,
-                                    letterSpacing = 1.5.sp,
-                                ),
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.weight(1f))
-                Box {
-                    Column {
-                        mainDestinations.forEach { dest ->
-                            RailItem(
-                                destination = dest,
-                                selected = dest == selected,
-                                expanded = expanded,
-                                focusable = expanded,
-                                showStaticIndicator = false,
-                                onClick = { onSelect(dest) },
-                                modifier = if (dest == selected) Modifier.focusRequester(selectedRequester) else Modifier,
-                            )
-                            Spacer(Modifier.height(6.dp))
-                        }
-                    }
-                    if (selectedMainIndex >= 0) {
-                        Box(
-                            Modifier
-                                .offset(x = 8.dp, y = indicatorY)
-                                .width(3.dp)
-                                .height(20.dp)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(AppColors.Accent),
-                        )
-                    }
-                }
-                Spacer(Modifier.weight(1f))
-                RailItem(
-                    destination = RailDestination.SETTINGS,
-                    selected = selected == RailDestination.SETTINGS,
-                    expanded = expanded,
-                    focusable = expanded,
-                    showStaticIndicator = true,
-                    onClick = { onSelect(RailDestination.SETTINGS) },
-                    modifier = if (selected == RailDestination.SETTINGS) Modifier.focusRequester(selectedRequester) else Modifier,
-                )
-            }
-            if (modalDimAlpha > 0.001f) {
-                Box(
-                    Modifier
-                        .fillMaxHeight()
-                        .width(featherEnd)
-                        .background(Color.Black.copy(alpha = modalDimAlpha)),
-                )
-            }
+            Spacer(Modifier.weight(1f))
+            RailItem(
+                destination = RailDestination.SETTINGS,
+                selected = selected == RailDestination.SETTINGS,
+                showLabel = showExpandedChrome,
+                labelAlpha = { openProgress.value },
+                focusable = expanded,
+                showStaticIndicator = true,
+                onClick = { onSelect(RailDestination.SETTINGS) },
+                modifier = if (selected == RailDestination.SETTINGS) Modifier.focusRequester(selectedRequester) else Modifier,
+            )
         }
+        Box(
+            Modifier
+                .align(Alignment.CenterStart)
+                .fillMaxHeight()
+                .wrapContentWidth(align = Alignment.Start, unbounded = true)
+                .width(if (showExpandedChrome) RailExpandedFeatherEnd else RailCollapsedFeatherEnd)
+                .drawBehind {
+                    val a = dimAlphaRead()
+                    if (a > 0.001f) {
+                        drawRect(Color.Black.copy(alpha = a))
+                    }
+                },
+        )
     }
 }
 
@@ -425,7 +414,8 @@ fun MobileBottomBar(
 private fun RailItem(
     destination: RailDestination,
     selected: Boolean,
-    expanded: Boolean,
+    showLabel: Boolean,
+    labelAlpha: () -> Float,
     focusable: Boolean,
     showStaticIndicator: Boolean,
     onClick: () -> Unit,
@@ -434,13 +424,13 @@ private fun RailItem(
     var focused by remember { mutableStateOf(false) }
     val label = localizedStringResource(destination.labelResource)
     val tint = when {
-        focused -> Color.Black
+        focused -> AppColors.Accent
         selected -> Color.White
-        else -> Color.White.copy(alpha = 0.58f)
+        else -> Color.White.copy(alpha = 0.60f)
     }
     val rowBg = when {
-        focused -> Color.White
-        selected && expanded -> Color.White.copy(alpha = 0.14f)
+        focused -> AppColors.Accent.copy(alpha = 0.18f)
+        selected && showLabel -> Color.White.copy(alpha = 0.08f)
         else -> Color.Transparent
     }
     Row(
@@ -449,8 +439,7 @@ private fun RailItem(
             .height(44.dp)
             .focusProperties { canFocus = focusable }
             .onFocusChanged { focused = it.isFocused }
-            .clip(RoundedCornerShape(8.dp))
-            .background(rowBg)
+            .background(rowBg, RoundedCornerShape(8.dp))
             .tvClickable(onClick = onClick)
             .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -459,21 +448,31 @@ private fun RailItem(
             Modifier
                 .width(3.dp)
                 .height(20.dp)
-                .clip(RoundedCornerShape(2.dp))
-                .background(if (showStaticIndicator && selected && !focused) AppColors.Accent else Color.Transparent),
+                .background(
+                    if (showStaticIndicator && (selected || focused)) AppColors.Accent else Color.Transparent,
+                    RoundedCornerShape(2.dp),
+                ),
         )
         Spacer(Modifier.width(7.dp))
         Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
             Icon(destination.icon, contentDescription = label, tint = tint, modifier = Modifier.size(22.dp))
         }
-        AnimatedVisibility(visible = expanded, enter = fadeIn(tween(120)), exit = fadeOut(tween(100))) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        if (showLabel) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.graphicsLayer { alpha = labelAlpha() },
+            ) {
                 Spacer(Modifier.width(14.dp))
                 Text(
                     text = label,
                     color = tint,
                     style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Normal,
+                        // SemiBold maps cleanly to native CJK weight without faux-bold blur on dark TV panels.
+                        fontWeight = when {
+                            focused -> FontWeight.SemiBold
+                            selected -> FontWeight.Medium
+                            else -> FontWeight.Normal
+                        },
                     ),
                     maxLines = 1,
                 )

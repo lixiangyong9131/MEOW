@@ -299,7 +299,7 @@ fun MainScreen(
                 expanded = railOpen,
                 backdropUrl = if (searchOpen) null else heroBackdropUrl,
                 matchEmptyCanvas = !searchOpen && heroBackdropUrl == null,
-                modalDimAlpha = modalScrimAlpha.floatValue,
+                modalDimAlphaProvider = { modalScrimAlpha.floatValue },
                 onLogoClick = { if (railOpen) closeRailToContent() else openRail() },
                 onSelect = onSelectDestination,
                 selectedRequester = railRequester,

@@ -52,6 +52,7 @@ import com.shieldstream.tv.model.Category
 import com.shieldstream.tv.model.FeaturedItem
 import com.shieldstream.tv.model.MediaType
 import com.shieldstream.tv.ui.component.AmbientBackdropImage
+import com.shieldstream.tv.ui.component.BakedHeroBackdropImage
 import com.shieldstream.tv.ui.component.FeatheredBackdropStage
 import com.shieldstream.tv.ui.component.onBackKey
 import com.shieldstream.tv.ui.component.requestFocusWithRetry
@@ -166,13 +167,29 @@ internal fun HeroBackdrop(item: CatalogItem, stageScrollOffset: (() -> Float)? =
 @Composable
 private fun HeroBackdropContent(artworkUrl: String?, stageScrollOffset: (() -> Float)? = null) {
     val adaptive = LocalAdaptiveLayout.current
+    if (artworkUrl == null) return
+    if (adaptive.isTv && stageScrollOffset == null) {
+        // Single flat opaque baked bitmap: zero Offscreen FBO, zero BlendMode.DstIn, zero scrim overdraw.
+        BakedHeroBackdropImage(
+            url = artworkUrl,
+            stageHeightFraction = if (adaptive.isCompactHeight) 0.52f else 0.78f,
+            heroWidthFraction = 0.40f,
+            topPaddingFraction = 0.022f,
+            endPaddingFraction = 0.075f,
+            verticalBias = -0.05f,
+            leftScrimAlpha = 0.26f,
+            leftScrimMidAlpha = 0.12f,
+            bottomScrimAlpha = 0.72f,
+            publishForRail = true,
+            modifier = Modifier.fillMaxSize(),
+        )
+        return
+    }
     Box(Modifier.fillMaxSize()) {
-        if (artworkUrl != null) {
-            AmbientBackdropImage(
-                url = artworkUrl,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
+        AmbientBackdropImage(
+            url = artworkUrl,
+            modifier = Modifier.fillMaxSize(),
+        )
         FeatheredBackdropStage(
             heroUrl = artworkUrl,
             ambientUrl = null,

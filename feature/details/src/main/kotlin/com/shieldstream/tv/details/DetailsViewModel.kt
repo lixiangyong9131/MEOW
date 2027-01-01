@@ -161,6 +161,7 @@ class DetailsViewModel @Inject constructor(
     private var pendingNext: NextEpisode? = null
     private var requestedAtNs = 0L
     private var detailsLoaded = false
+    private var prefetchedSourceTarget: Pair<Int, Int>? = null
 
     init {
         load()
@@ -374,6 +375,7 @@ class DetailsViewModel @Inject constructor(
         val item = request.item
         requestedAtNs = request.requestedAtNs
         detailsLoaded = false
+        prefetchedSourceTarget = null
         trace("details_opened")
         val prefetchAutoplay = request.playImmediately &&
             (item.type == MediaType.MOVIE || request.target != null)
@@ -420,6 +422,18 @@ class DetailsViewModel @Inject constructor(
                 earlyUnfinishedSeason(item) ?: offlineSeasonsFor(item).firstOrNull()?.number ?: 1
             } else {
                 null
+            }
+            // Start TV source lookup immediately at t=0 in parallel with details/episodes so we
+            // don't waste 5–18 seconds waiting for metadata before searching CMS sources.
+            val earlyEpisodeTarget = if (item.type == MediaType.TV && !prefetchAutoplay && !localAutoplayStarted) {
+                request.target?.let { it.season to it.number } ?: earlyContinueOrFirstTarget(item)
+            } else {
+                null
+            }
+            if (earlyEpisodeTarget != null) {
+                prefetchedSourceTarget = earlyEpisodeTarget
+                trace("source_prefetch_started", "s=${earlyEpisodeTarget.first} e=${earlyEpisodeTarget.second}")
+                loadSources(Episode(earlyEpisodeTarget.first, earlyEpisodeTarget.second, "", "", null, null))
             }
             val (rawDetails, prefs, earlyEpisodes) = coroutineScope {
                 val detailsJob = async { runCatching { catalogRepository.getDetails(item) }.getOrElse { CatalogDetails(item) } }
@@ -500,7 +514,12 @@ class DetailsViewModel @Inject constructor(
                             )
                         }
                         if (selected != null) {
-                            loadSources(selected)
+                            val alreadyPrefetched = prefetchedSourceTarget == (season to selected.number) &&
+                                content()?.sources != SourcesState.Idle &&
+                                content()?.sources !is SourcesState.Error
+                            if (!alreadyPrefetched) {
+                                loadSources(selected)
+                            }
                         } else {
                             updateContent { c ->
                                 c.copy(
@@ -510,7 +529,15 @@ class DetailsViewModel @Inject constructor(
                             }
                         }
                     } else {
-                        selectSeason(season, preferredEpisode = episode, playImmediately = playImmediately)
+                        val matchesPrefetch = episode != null && prefetchedSourceTarget == (season to episode) &&
+                            content()?.sources != SourcesState.Idle &&
+                            content()?.sources !is SourcesState.Error
+                        selectSeason(
+                            season,
+                            preferredEpisode = episode,
+                            playImmediately = playImmediately,
+                            prefetchSources = matchesPrefetch,
+                        )
                     }
                 } else {
                     updateContent {
@@ -534,6 +561,23 @@ class DetailsViewModel @Inject constructor(
             .maxByOrNull { it.value.updatedAt } ?: return null
         val season = last.key.removePrefix(prefix).split(':').getOrNull(0)?.toIntOrNull() ?: return null
         return if (!last.value.isWatched) season else null
+    }
+
+    private fun earlyContinueOrFirstTarget(item: com.shieldstream.tv.model.CatalogItem): Pair<Int, Int> {
+        val prefix = WatchProgress.showPrefix(item.id)
+        val last = watchProgress.progress.value
+            .filterKeys { it.startsWith(prefix) }
+            .maxByOrNull { it.value.updatedAt }
+        if (last != null) {
+            val parts = last.key.removePrefix(prefix).split(':')
+            val s = parts.getOrNull(0)?.toIntOrNull()
+            val e = parts.getOrNull(1)?.toIntOrNull()
+            if (s != null && e != null) {
+                return if (!last.value.isWatched) s to e else s to (e + 1)
+            }
+        }
+        val firstOfflineSeason = offlineSeasonsFor(item).firstOrNull()?.number ?: 1
+        return firstOfflineSeason to 1
     }
 
     private fun continueTarget(details: CatalogDetails): Pair<Int, Int>? {
@@ -560,19 +604,26 @@ class DetailsViewModel @Inject constructor(
     ) {
         val content = content() ?: return
         if (preferredEpisode == null && content.selectedSeason == season && content.episodes is EpisodesState.Ready) return
+        val keepPrefetched = prefetchSources && preferredEpisode != null &&
+            prefetchedSourceTarget == (season to preferredEpisode) &&
+            content.sources != SourcesState.Idle &&
+            content.sources !is SourcesState.Error
         playbackRequested = false
         episodesJob?.cancel()
-        sourcesJob?.cancel()
+        if (!keepPrefetched) {
+            sourcesJob?.cancel()
+        }
         updateContent {
             it.copy(
                 selectedSeason = season,
                 episodes = EpisodesState.Loading,
                 selectedEpisode = null,
-                sources = SourcesState.Idle,
+                sources = if (keepPrefetched) it.sources else SourcesState.Idle,
                 pendingPlay = false,
             )
         }
-        if (prefetchSources && preferredEpisode != null) {
+        if (prefetchSources && preferredEpisode != null && !keepPrefetched) {
+            prefetchedSourceTarget = season to preferredEpisode
             trace("source_prefetch_started")
             loadSources(Episode(season, preferredEpisode, "", "", null, null))
         }
@@ -608,7 +659,9 @@ class DetailsViewModel @Inject constructor(
                     if (episodeToPlay == null && selectedNow != null &&
                         content()?.sources == SourcesState.Idle && !prefetchSources) {
                         loadSources(selectedNow)
-                    } else if (selectedNow == null && content()?.sources == SourcesState.Idle && !prefetchSources) {
+                    } else if (selectedNow == null) {
+                        sourcesJob?.cancel()
+                        prefetchedSourceTarget = null
                         updateContent { it.copy(sources = SourcesState.Ready(emptyList()), probingDone = true) }
                     }
                     episodeToPlay?.let { episode ->
@@ -841,7 +894,9 @@ class DetailsViewModel @Inject constructor(
             val debridCached = HashSet<String>()
             catalogRepository.getStreams(c.details.item, episode)
                 .map { result ->
-                    val unchecked = result.sources.filter { it.resolveUrl == null }.map { it.infoHash.lowercase() }
+                    val unchecked = result.sources
+                        .filter { it.resolveUrl == null && it.directUrl == null && !it.infoHash.startsWith("cms-") }
+                        .map { it.infoHash.lowercase() }
                         .filter { it !in checkedHashes }.distinct()
                     if (unchecked.isNotEmpty()) {
                         checkedHashes += unchecked

@@ -353,8 +353,8 @@ internal fun RowsBrowser(
     LaunchedEffect(rows) {
         snapshotFlow { savedFocus.value }.collectLatest { key ->
             val target = findByKey(rows, validKey(key)) ?: return@collectLatest
-            // Debounce rapid D-pad sweeps so holding keys skips intermediate hero image loads.
-            delay(220)
+            // Short debounce keeps held D-pad sweeps fast while updating title + hero promptly on stops.
+            delay(120)
             heroState.value = target
         }
     }
@@ -470,7 +470,6 @@ internal fun RowsBrowser(
         val targetKey = keyOf(targetEntry.row, targetSlot)
         savedRowSlots[targetStorageKey] = targetSlot
         savedFocus.value = targetKey
-        restoreKey = targetKey
         focusedSection = targetEntry.section
         onActiveSectionChange(targetEntry.section)
         onEnterImmersive()
@@ -590,10 +589,11 @@ internal fun RowsBrowser(
         }
     }
 
+    val lightweight = LocalLightweightUi.current
     Box(
         Modifier
             .fillMaxSize()
-            .background(RowBackground)
+            .then(if (lightweight) Modifier.background(RowBackground) else Modifier)
             .focusProperties { canFocus = !menuOpen }
             .onPreviewKeyEvent { e ->
                 val vertical = e.key == Key.DirectionDown || e.key == Key.DirectionUp
@@ -603,7 +603,6 @@ internal fun RowsBrowser(
             },
     ) {
         val adaptive = LocalAdaptiveLayout.current
-        val lightweight = LocalLightweightUi.current
         if (!lightweight) {
             Box(Modifier.fillMaxSize().graphicsLayer {}) {
                 HeroBackdropSlot(
@@ -622,41 +621,10 @@ internal fun RowsBrowser(
                 )
             }
         }
-        // Performance critical: NEVER allocate a full-screen Offscreen FBO during normal vertical/horizontal
-        // browsing (!railFocused). Only apply the rail feather mask while the expanded NavRail overlay is open.
-        val applyRailMask = railFocused && !lightweight && !adaptive.useBottomNav
+        // The expanded NavRail already draws its own frosted/dimmed feathered panel over the rows,
+        // so avoid allocating a full-screen 1920x1080 Offscreen FBO + BlendMode.DstIn pass.
         val statusTop = if (adaptive.isTv) 0.dp else WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-        Column(
-            Modifier
-                .fillMaxSize()
-                .then(
-                    if (applyRailMask) {
-                        Modifier
-                            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                            .drawWithContent {
-                                drawContent()
-                                if (size.width > 0f) {
-                                    val s = (172.dp.toPx() / size.width).coerceIn(0f, 1f)
-                                    val e = (288.dp.toPx() / size.width).coerceIn(s, 1f)
-                                    val span = (e - s).coerceAtLeast(0.001f)
-                                    drawRect(
-                                        brush = Brush.horizontalGradient(
-                                            0f to Color.Transparent,
-                                            s to Color.Transparent,
-                                            (s + span * 0.25f) to Color.Black.copy(alpha = 0.14f),
-                                            (s + span * 0.55f) to Color.Black.copy(alpha = 0.48f),
-                                            (s + span * 0.82f) to Color.Black.copy(alpha = 0.84f),
-                                            e to Color.Black,
-                                        ),
-                                        blendMode = BlendMode.DstIn,
-                                    )
-                                }
-                            }
-                    } else {
-                        Modifier
-                    },
-                ),
-        ) {
+        Column(Modifier.fillMaxSize()) {
             topBar(
                 Modifier.onPreviewKeyEvent { event ->
                     if (topBarFocused && event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown && rows.isNotEmpty()) {
@@ -763,7 +731,6 @@ internal fun RowsBrowser(
                                 savedRowSlots[storageKey] = virtual
                                 val key = keyOf(row, virtual)
                                 savedFocus.value = key
-                                restoreKey = key
                                 focusedSection = entry.section
                                 onActiveSectionChange(entry.section)
                             }
@@ -1761,23 +1728,28 @@ private fun CatalogRowView(
 }
 
 /**
- * Fades and (on API 31+) blurs individual poster cards only when they scroll left past the 51.dp
- * pivot resting position into the collapsed left-rail zone, without adding any screen-wide scrim or FBO.
+ * Fades and blurs individual poster cards only when they scroll left past the 51.dp pivot resting
+ * position into the collapsed left-rail zone on API 31+ devices (where hardware RenderEffect is
+ * available). On API < 31 (e.g. Android 9 TVs with Mali-G31), skip the per-card graphicsLayer and
+ * layoutInfo scan completely to avoid UI-thread overhead on every scroll frame.
  */
 private fun Modifier.leftRailBlurModifier(
     rowState: LazyListState,
     slot: Int,
-): Modifier = graphicsLayer {
-    val layoutInfo = rowState.layoutInfo
-    val itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == slot } ?: return@graphicsLayer
-    val leftEdgePx = itemInfo.offset + layoutInfo.beforeContentPadding
-    val thresholdPx = 44.dp.toPx()
-    if (leftEdgePx < thresholdPx) {
-        val overlap = ((thresholdPx - leftEdgePx) / 64.dp.toPx()).coerceIn(0f, 1f)
-        alpha = 1f - overlap * 0.78f
-        if (Build.VERSION.SDK_INT >= 31 && overlap > 0.04f) {
-            val radius = overlap * 18f
-            renderEffect = BlurEffect(radius, radius, TileMode.Decal)
+): Modifier {
+    if (Build.VERSION.SDK_INT < 31) return this
+    return graphicsLayer {
+        val layoutInfo = rowState.layoutInfo
+        val itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == slot } ?: return@graphicsLayer
+        val leftEdgePx = itemInfo.offset + layoutInfo.beforeContentPadding
+        val thresholdPx = 44.dp.toPx()
+        if (leftEdgePx < thresholdPx) {
+            val overlap = ((thresholdPx - leftEdgePx) / 64.dp.toPx()).coerceIn(0f, 1f)
+            alpha = 1f - overlap * 0.78f
+            if (overlap > 0.04f) {
+                val radius = overlap * 18f
+                renderEffect = BlurEffect(radius, radius, TileMode.Decal)
+            }
         }
     }
 }

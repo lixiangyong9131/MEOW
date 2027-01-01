@@ -63,11 +63,13 @@ class CmsStreams @Inject constructor(
         internal val SOURCES = CmsSources.DEFAULT_SOURCES.map { it.name to it.url }
         private const val CACHE_TTL_MS = 10 * 60_000L
         private const val DNS_TTL_MS = 5 * 60_000L
-        internal const val SITE_COOLDOWN_MS = 45_000L
+        internal const val SITE_COOLDOWN_MS = 12_000L
+        private const val TRANSIENT_TIMEOUT_STREAK_LIMIT = 4
 
         /**
-         * System DNS first (0ms overhead for clean hosts), falling back to DoH only when system DNS
-         * fails or resolves to a poisoned loopback/unspecified address.
+         * DoH-first DNS (Tencent DNSPod `doh.pub`, cached 5 min) so DNS-poisoned CMS hosts such as
+         * `ffzy5.tv` resolve cleanly in China instead of hanging for seconds on bogus IPs.
+         * Falls back to system DNS if DoH is unreachable.
          */
         private object SmartDns : Dns {
             private class Entry(val at: Long, val addrs: List<InetAddress>)
@@ -87,8 +89,17 @@ class CmsStreams @Inject constructor(
                 .build()
 
             override fun lookup(hostname: String): List<InetAddress> {
+                if (hostname == "127.0.0.1" || hostname == "localhost" || hostname.all { it.isDigit() || it == '.' }) {
+                    return Dns.SYSTEM.lookup(hostname)
+                }
                 val now = System.currentTimeMillis()
                 cache[hostname]?.takeIf { now - it.at < DNS_TTL_MS }?.let { return it.addrs }
+                val dohAddrs = runCatching { dohPub.lookup(hostname) }.getOrDefault(emptyList())
+                    .filter { !it.isLoopbackAddress && !it.isAnyLocalAddress && !it.isLinkLocalAddress }
+                if (dohAddrs.isNotEmpty()) {
+                    cache[hostname] = Entry(now, dohAddrs)
+                    return dohAddrs
+                }
                 val rawSys = runCatching { Dns.SYSTEM.lookup(hostname) }.getOrDefault(emptyList())
                     .filter { !it.isLoopbackAddress && !it.isAnyLocalAddress && !it.isLinkLocalAddress }
                 val sys = rawSys.filterIsInstance<Inet4Address>().ifEmpty { rawSys }
@@ -96,24 +107,17 @@ class CmsStreams @Inject constructor(
                     cache[hostname] = Entry(now, sys)
                     return sys
                 }
-                val dohAddrs = runCatching { dohPub.lookup(hostname) }.getOrDefault(emptyList())
-                    .filter { !it.isLoopbackAddress && !it.isAnyLocalAddress && !it.isLinkLocalAddress }
-                if (dohAddrs.isNotEmpty()) {
-                    cache[hostname] = Entry(now, dohAddrs)
-                    return dohAddrs
-                }
                 return Dns.SYSTEM.lookup(hostname)
             }
         }
 
-        // Balanced timeouts so proxied overseas CMS endpoints have enough margin for TLS + cold start
-        // without hanging forever when a mirror is actually dead.
+        // Tight, balanced timeouts so flaky mirrors fail fast without starving other sources.
         private val cmsClient: OkHttpClient = OkHttpClient.Builder()
             .dns(SmartDns)
-            .connectTimeout(4_000, java.util.concurrent.TimeUnit.MILLISECONDS)
-            .readTimeout(8_000, java.util.concurrent.TimeUnit.MILLISECONDS)
-            .writeTimeout(4_000, java.util.concurrent.TimeUnit.MILLISECONDS)
-            .callTimeout(10_000, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .connectTimeout(2_500, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .readTimeout(5_500, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .writeTimeout(3_000, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .callTimeout(7_000, java.util.concurrent.TimeUnit.MILLISECONDS)
             .build()
 
         internal data class TypeFlags(
@@ -227,7 +231,7 @@ class CmsStreams @Inject constructor(
         }
         val streak = (siteTimeoutStreaks[base] ?: 0) + 1
         siteTimeoutStreaks[base] = streak
-        if (streak >= 2) {
+        if (streak >= TRANSIENT_TIMEOUT_STREAK_LIMIT) {
             markSiteUnavailable(base, nowMs)
         }
     }
@@ -538,6 +542,10 @@ class CmsStreams @Inject constructor(
         if (rawTitle.isBlank()) return@channelFlow
         val active = activeSources()
         if (active.isEmpty()) return@channelFlow
+        // Never skip every single source at once due to a transient cooldown burst.
+        if (active.all { isSiteCoolingDown(it.url) }) {
+            active.forEach { clearSiteFailures(it.url) }
+        }
         val lock = Mutex()
         val bySite = arrayOfNulls<List<StreamSource>>(active.size)
         withContext(Dispatchers.IO) {
@@ -944,7 +952,7 @@ class CmsStreams @Inject constructor(
 }
 
 private const val MAX_SEARCH_PAGES = 3
-private const val MAX_DETAIL_SEARCH_PAGES = 6
+private const val MAX_DETAIL_SEARCH_PAGES = 3
 private const val PAGE_CONTINUATION_THRESHOLD = 15
 private const val DETAIL_CANDIDATE_LIMIT = 4
 private val YEAR_4_REGEX = Regex("(19\\d{2}|20\\d{2})")

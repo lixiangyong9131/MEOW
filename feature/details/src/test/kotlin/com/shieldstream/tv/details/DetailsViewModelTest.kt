@@ -430,6 +430,7 @@ class DetailsViewModelTest {
             seasons = listOf(Season(1, "Season 1", 0)),
         )
         coEvery { catalog.getEpisodes(item, 1) } returns emptyList()
+        every { catalog.getStreams(item, match { it?.season == 1 && it.number == 1 }) } returns kotlinx.coroutines.flow.emptyFlow()
         val viewModel = viewModel(catalog, SelectedContentHolder().apply { selectItem(item) })
         testScheduler.advanceUntilIdle()
 
@@ -487,7 +488,7 @@ class DetailsViewModelTest {
             episodeCalls++
             if (episodeCalls == 1) emptyList() else listOf(ep1)
         }
-        every { catalog.getStreams(item, ep1) } returns flowOf(StreamResults(sources = listOf(source(ep1))))
+        every { catalog.getStreams(item, match { it?.season == 1 && it.number == 1 }) } returns flowOf(StreamResults(sources = listOf(source(ep1))))
 
         val viewModel = viewModel(catalog, SelectedContentHolder().apply { selectItem(item) })
         testScheduler.advanceUntilIdle()

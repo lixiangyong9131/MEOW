@@ -3,7 +3,7 @@ package com.shieldstream.tv.ui.component
 import com.shieldstream.tv.ui.theme.AppColors
 import com.shieldstream.tv.ui.theme.LocalAdaptiveLayout
 import com.shieldstream.tv.ui.theme.LocalLightweightUi
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,7 +25,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,15 +55,12 @@ import com.shieldstream.tv.strings.localizedStringResource
 
 val PosterWidth: Dp = 124.dp
 private val CardShape = RoundedCornerShape(6.dp)
-
-/** Escala al enfocar como en Bambi (animada, salvo con la interfaz ligera). */
-@Composable
-private fun focusScale(focused: Boolean, target: Float): Float =
-    if (LocalLightweightUi.current) {
-        if (focused) target else 1f
-    } else {
-        animateFloatAsState(if (focused) target else 1f, tween(90), label = "posterScale").value
-    }
+private val RatingBadgeShape = RoundedCornerShape(4.dp)
+private val CardPlaceholderColor = Color(0xFF232327)
+private val RatingBadgeScrim = Color(0xB8000000)
+private val FocusYearScrim = Color(0xC7000000)
+private val RatingGold = Color(0xFFFFC145)
+private val FocusScaleSpec = tween<Float>(90)
 
 /**
  * Póster 2:3 con foco estilo Netflix TV: escala + borde blanco. Sin ripple.
@@ -82,14 +82,19 @@ fun PosterCard(
     overlay: @Composable BoxScope.() -> Unit = {},
 ) {
     val isTv = LocalAdaptiveLayout.current.isTv
+    val lightweight = LocalLightweightUi.current
     var focused by remember { mutableStateOf(false) }
-    val scale = if (isTv) focusScale(focused, 1.05f) else 1f
+    // Imperative Animatable driven from onFocusChanged: zero LaunchedEffect coroutines on newly
+    // composed unfocused cards and zero recompositions during the 90ms scale animation.
+    val scaleAnim = if (isTv) remember { Animatable(1f) } else null
+    val scaleScope = if (isTv) rememberCoroutineScope() else null
+    var scaleJob by remember { mutableStateOf<Job?>(null) }
     val context = LocalContext.current
     val posterRequest = remember(item.posterUrl, context) {
         item.posterUrl?.let { url ->
             ImageRequest.Builder(context)
                 .data(url)
-                .size(260, 390)
+                .size(320, 480)
                 .crossfade(false)
                 .build()
         }
@@ -105,8 +110,20 @@ fun PosterCard(
             .then(
                 if (isTv) {
                     Modifier.onFocusChanged {
-                        focused = it.isFocused
-                        if (it.isFocused) onFocused()
+                        val isNowFocused = it.isFocused
+                        if (focused != isNowFocused) {
+                            focused = isNowFocused
+                            val target = if (isNowFocused) 1.05f else 1f
+                            scaleJob?.cancel()
+                            if (lightweight) {
+                                scaleScope?.launch { scaleAnim?.snapTo(target) }
+                            } else {
+                                scaleJob = scaleScope?.launch {
+                                    scaleAnim?.animateTo(target, FocusScaleSpec)
+                                }
+                            }
+                        }
+                        if (isNowFocused) onFocused()
                     }
                 } else {
                     Modifier
@@ -114,17 +131,18 @@ fun PosterCard(
             )
             .tvClickable(onLongClick = onLongClick, onClick = onClick)
             .then(
-                if (isTv) {
+                if (scaleAnim != null) {
                     Modifier.graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
+                        val s = scaleAnim.value
+                        scaleX = s
+                        scaleY = s
                     }
                 } else {
                     Modifier
                 },
             )
             .clip(CardShape)
-            .background(Color(0xFF232327))
+            .background(CardPlaceholderColor)
             .then(if (isTv && focused) Modifier.border(2.dp, Color.White, CardShape) else Modifier),
     ) {
         if (posterRequest != null) {
@@ -155,24 +173,20 @@ fun PosterCard(
             )
         } else {
             val ratingText = remember(item.rating) {
-                item.rating?.takeIf { it > 0f }?.let { String.format(java.util.Locale.US, "%.1f", it) }
+                item.rating?.takeIf { it > 0f }?.let { String.format(java.util.Locale.US, "★ %.1f", it) }
             }
             if (ratingText != null) {
-                Box(
+                Text(
+                    text = ratingText,
+                    color = RatingGold,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(6.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(Color.Black.copy(alpha = 0.72f))
+                        .background(RatingBadgeScrim, RatingBadgeShape)
                         .padding(horizontal = 5.dp, vertical = 2.dp),
-                ) {
-                    Text(
-                        text = "★ $ratingText",
-                        color = Color(0xFFFFC145),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
+                )
             }
         }
         val focusYear = remember(item.year) { item.year?.toString() }
@@ -185,8 +199,7 @@ fun PosterCard(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(6.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(Color.Black.copy(alpha = 0.78f))
+                    .background(FocusYearScrim, RatingBadgeShape)
                     .padding(horizontal = 6.dp, vertical = 2.dp),
             )
         }

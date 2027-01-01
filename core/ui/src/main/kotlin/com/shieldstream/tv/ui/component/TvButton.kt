@@ -4,7 +4,6 @@ import com.shieldstream.tv.ui.theme.AppShapes
 import com.shieldstream.tv.ui.theme.LocalAdaptiveLayout
 import com.shieldstream.tv.ui.theme.LocalLightweightUi
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -71,21 +70,12 @@ fun TvButton(
     }
     val background by animateColorAsState(targetBg, tween(duration), label = "buttonBackground")
     val content by animateColorAsState(targetFg, tween(duration), label = "buttonContent")
-    val scale = if (lightweight) {
-        if (focused) 1.03f else 1f
-    } else {
-        animateFloatAsState(if (focused) 1.03f else 1f, tween(110), label = "buttonFocusScale").value
-    }
     val shape = RoundedCornerShape(8.dp)
 
     Row(
         modifier = modifier
             .onFocusChanged { focused = it.isFocused }
             .tvClickable(enabled = enabled, onClick = onClick)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
             .clip(shape)
             .background(background)
             .then(
@@ -120,7 +110,8 @@ fun TvButton(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.titleMedium.copy(
-                fontWeight = if (emphasis == TvButtonEmphasis.Primary || focused) FontWeight.Bold else FontWeight.SemiBold,
+                // SemiBold maps cleanly to native CJK weights (no faux-bold) and unscaled 1.0x keeps glyphs razor sharp.
+                fontWeight = if (emphasis == TvButtonEmphasis.Primary || focused) FontWeight.SemiBold else FontWeight.Medium,
             ),
         )
     }
