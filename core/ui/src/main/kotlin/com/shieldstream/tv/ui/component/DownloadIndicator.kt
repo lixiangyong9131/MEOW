@@ -103,9 +103,9 @@ val DownloadIndicatorState.busy: Boolean get() = active > 0 || preparing != null
 @Composable
 fun DownloadIndicator(state: DownloadIndicatorState, onClick: (() -> Unit)?, modifier: Modifier = Modifier) {
     var focused by remember { mutableStateOf(false) }
-    val fg = if (focused) Color.Black else Color.White
+    val fg = Color.White
     val iconTint = when {
-        focused -> Color.Black
+        focused -> Color.White
         state.busy -> AppColors.Accent
         else -> Color.White.copy(alpha = 0.9f)
     }
@@ -115,13 +115,13 @@ fun DownloadIndicator(state: DownloadIndicatorState, onClick: (() -> Unit)?, mod
         modifier = modifier
             .onFocusChanged { focused = it.isFocused }
             .clip(shape)
-            .background(if (focused) Color.White else Color(0xD9141418))
+            .background(if (focused) Color.White.copy(alpha = 0.16f) else Color(0xD9141418))
             .border(
                 1.dp,
                 when {
-                    focused -> Color.Transparent
+                    focused -> Color.White.copy(alpha = 0.28f)
                     state.busy -> AppColors.Accent.copy(alpha = 0.45f)
-                    else -> Color.White.copy(alpha = 0.16f)
+                    else -> Color.White.copy(alpha = 0.14f)
                 },
                 shape,
             )
@@ -136,7 +136,7 @@ fun DownloadIndicator(state: DownloadIndicatorState, onClick: (() -> Unit)?, mod
                     .clip(RoundedCornerShape(50))
                     .background(
                         when {
-                            focused -> Color.Black.copy(alpha = 0.10f)
+                            focused -> Color.White.copy(alpha = 0.18f)
                             state.busy -> AppColors.Accent.copy(alpha = 0.18f)
                             else -> Color.White.copy(alpha = 0.12f)
                         },
@@ -145,7 +145,7 @@ fun DownloadIndicator(state: DownloadIndicatorState, onClick: (() -> Unit)?, mod
                 if (state.busy) {
                     AnimatedCachingCloudIcon(
                         modifier = Modifier.size(16.dp),
-                        cloudColor = if (focused) Color.Black else Color.White.copy(alpha = 0.94f),
+                        cloudColor = Color.White.copy(alpha = 0.94f),
                     )
                 } else {
                     CloudDoneCheckIcon(
@@ -166,7 +166,7 @@ fun DownloadIndicator(state: DownloadIndicatorState, onClick: (() -> Unit)?, mod
                 }
                 if (state.active > 1) append(" · ${state.active}")
             }
-            Text(text, color = fg, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text(text, color = fg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
         state.percent?.let { p ->
             Spacer(Modifier.height(4.dp))
@@ -182,7 +182,7 @@ fun DownloadIndicator(state: DownloadIndicatorState, onClick: (() -> Unit)?, mod
                         .fillMaxWidth(p / 100f)
                         .height(2.5.dp)
                         .clip(RoundedCornerShape(50))
-                        .background(if (focused) Color.Black else AppColors.Accent),
+                        .background(AppColors.Accent),
                 )
             }
         }

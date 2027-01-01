@@ -19,6 +19,8 @@ import com.shieldstream.tv.model.StreamSource
 import com.shieldstream.tv.model.WatchProgress
 import com.shieldstream.tv.strings.R as StringsR
 import com.shieldstream.tv.strings.Texts
+import com.shieldstream.tv.strings.episodeLabel
+import com.shieldstream.tv.strings.mediaEpisodeLabel
 import com.shieldstream.tv.strings.shortEpisodeCode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -77,7 +79,7 @@ class NextEpisodeResolver @Inject constructor(
 
         val item = context.item
         val progressKey = WatchProgress.episodeKey(item.id, episode.season, episode.number)
-        val label = "${item.title} · ${texts.shortEpisodeCode(episode)} · ${episode.title}"
+        val label = texts.mediaEpisodeLabel(item.title, episode)
         val media = PlaybackMedia(
             type = item.type,
             imdbId = item.imdbId,
@@ -209,7 +211,7 @@ class NextEpisodeResolver @Inject constructor(
         val showId = context.item.id
         val index = eps.indexOfFirst { it.season == episode.season && it.number == episode.number }
         eps.getOrNull(index + 1)?.takeIf { index >= 0 }?.let {
-            return NextEpisode(showId, it.season, it.number, "${texts.shortEpisodeCode(it)} · ${it.title}")
+            return NextEpisode(showId, it.season, it.number, texts.episodeLabel(it))
         }
         val nextSeason = context.seasons.map { it.number }.filter { it > episode.season }.minOrNull() ?: return null
         return NextEpisode(showId, nextSeason, 1, texts.get(StringsR.string.details_next_episode_label, nextSeason))

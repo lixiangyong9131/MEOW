@@ -13,10 +13,14 @@ internal object TmdbImages {
     private const val ROOT = "https://image.tmdb.org/t/p"
 
     // Direct sources (Douban) provide full URLs; pass them through. Upgrade Douban's
-    // small/medium poster (s_ratio_poster / m_ratio_poster) to the large variant (l_ratio_poster).
+    // smaller poster variants to the large variant (l_ratio_poster / /view/subject/l/).
     private fun full(path: String): String? = if (path.startsWith("http"))
         path.replace("s_ratio_poster", "l_ratio_poster")
             .replace("m_ratio_poster", "l_ratio_poster")
+            .replace("p_ratio_poster", "l_ratio_poster")
+            .replace("q_ratio_poster", "l_ratio_poster")
+            .replace("/view/subject/s/", "/view/subject/l/")
+            .replace("/view/subject/m/", "/view/subject/l/")
     else null
 
     fun poster(path: String) = full(path) ?: "$ROOT/w342$path"

@@ -101,6 +101,9 @@ fun Episode.localizedShortCode(): String = if (season == 1) {
     localizedCode()
 }
 
+@Composable
+fun Episode.localizedLabel(): String = listOfNotNull(localizedShortCode(), distinctTitle()).joinToString(" · ")
+
 fun Texts.episodeCode(episode: Episode): String = get(R.string.episode_code, episode.season, episode.number)
 
 fun Texts.shortEpisodeCode(episode: Episode): String = if (episode.season == 1) {
@@ -108,6 +111,11 @@ fun Texts.shortEpisodeCode(episode: Episode): String = if (episode.season == 1) 
 } else {
     episodeCode(episode)
 }
+
+fun Texts.episodeLabel(episode: Episode): String = listOfNotNull(shortEpisodeCode(episode), episode.distinctTitle()).joinToString(" · ")
+
+fun Texts.mediaEpisodeLabel(showTitle: String, episode: Episode): String =
+    listOfNotNull(showTitle.trim().takeIf { it.isNotEmpty() }, shortEpisodeCode(episode), episode.distinctTitle()).joinToString(" · ")
 
 @Composable
 fun localizedSubtitleLanguage(code: String): String = subtitleLanguageResource(code)?.let {

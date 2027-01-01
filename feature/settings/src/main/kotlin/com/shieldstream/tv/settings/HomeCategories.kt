@@ -41,6 +41,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.shieldstream.tv.model.Category
 import com.shieldstream.tv.strings.localizedTitle
 import com.shieldstream.tv.ui.component.tvClickable
+import com.shieldstream.tv.ui.theme.AppColors
 import kotlinx.coroutines.delay
 
 private val Panel = Color(0xFF141416)
@@ -143,13 +144,17 @@ private fun CategoryToggle(category: Category, shown: Boolean, onClick: () -> Un
 @Composable
 private fun DialogButton(text: String, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(10.dp)
     Text(
         text,
-        color = if (focused) Color.Black else Color.White,
+        color = Color.White,
         fontSize = 17.sp,
-        fontWeight = FontWeight.Bold,
+        fontWeight = FontWeight.SemiBold,
         modifier = Modifier
-            .background(if (focused) Color.White else Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
+            .background(if (focused) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.08f), shape)
+            .then(
+                if (focused) Modifier.border(1.dp, Color.White.copy(alpha = 0.28f), shape) else Modifier,
+            )
             .onFocusChanged { focused = it.isFocused }
             .tvClickable(onClick = onClick)
             .padding(horizontal = 22.dp, vertical = 12.dp),

@@ -78,7 +78,7 @@ internal fun SectionTitle(text: String) {
             Modifier
                 .width(3.dp)
                 .height(15.dp)
-                .background(SettingsRed, RoundedCornerShape(2.dp)),
+                .background(Color.White.copy(alpha = 0.75f), RoundedCornerShape(2.dp)),
         )
         Spacer(Modifier.width(10.dp))
         Text(
@@ -110,32 +110,23 @@ internal fun FocusCard(
     content: @Composable (focused: Boolean) -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
-        targetValue = if (focused) 1.015f else 1f,
-        animationSpec = tween(140),
-        label = "settingsCardScale",
-    )
     val bgColor by animateColorAsState(
-        targetValue = if (focused) CardFocused else CardColor,
+        targetValue = if (focused) Color.White.copy(alpha = 0.11f) else CardColor,
         animationSpec = tween(140),
         label = "settingsCardBg",
     )
     val borderColor by animateColorAsState(
-        targetValue = if (focused) Color.White else Color.White.copy(alpha = 0.08f),
+        targetValue = if (focused) Color.White.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.08f),
         animationSpec = tween(140),
         label = "settingsCardBorder",
     )
     Box(
         modifier
             .fillMaxWidth()
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
             .clip(CardShape)
             .background(bgColor, CardShape)
             .border(
-                width = if (focused) 2.dp else 1.dp,
+                width = 1.dp,
                 color = borderColor,
                 shape = CardShape,
             )
@@ -174,7 +165,7 @@ internal fun OnOffCard(title: String, summary: String, enabled: Boolean, onChang
             Spacer(Modifier.width(24.dp))
             Row(
                 Modifier
-                    .background(Color.White.copy(alpha = 0.06f), RoundedCornerShape(6.dp))
+                    .background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(50))
                     .padding(3.dp),
             ) {
                 SegmentOption(localizedStringResource(StringsR.string.settings_on), selected = enabled)
@@ -186,12 +177,18 @@ internal fun OnOffCard(title: String, summary: String, enabled: Boolean, onChang
 
 @Composable
 internal fun SegmentOption(text: String, selected: Boolean) {
+    val shape = RoundedCornerShape(50)
     Text(
         text,
-        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-        color = if (selected) Color.Black else Color.White.copy(alpha = 0.68f),
+        style = MaterialTheme.typography.labelMedium.copy(
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+        ),
+        color = if (selected) Color.White else Color.White.copy(alpha = 0.55f),
         modifier = Modifier
-            .background(if (selected) Color.White else Color.Transparent, RoundedCornerShape(5.dp))
+            .background(if (selected) Color.White.copy(alpha = 0.16f) else Color.Transparent, shape)
+            .then(
+                if (selected) Modifier.border(1.dp, Color.White.copy(alpha = 0.28f), shape) else Modifier,
+            )
             .padding(horizontal = 12.dp, vertical = 6.dp),
     )
 }

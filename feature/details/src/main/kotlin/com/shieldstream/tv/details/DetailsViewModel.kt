@@ -29,6 +29,8 @@ import com.shieldstream.tv.model.Season
 import com.shieldstream.tv.model.StreamSource
 import com.shieldstream.tv.model.WatchProgress
 import com.shieldstream.tv.strings.Texts
+import com.shieldstream.tv.strings.episodeLabel
+import com.shieldstream.tv.strings.mediaEpisodeLabel
 import com.shieldstream.tv.strings.shortEpisodeCode
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
@@ -852,7 +854,7 @@ class DetailsViewModel @Inject constructor(
         val eps = (c.episodes as? EpisodesState.Ready)?.episodes.orEmpty()
         val index = eps.indexOfFirst { it.season == episode.season && it.number == episode.number }
         val show = c.details.item.id
-        eps.getOrNull(index + 1)?.takeIf { index >= 0 }?.let { return NextEpisode(show, it.season, it.number, "${texts.shortEpisodeCode(it)} · ${it.title}") }
+        eps.getOrNull(index + 1)?.takeIf { index >= 0 }?.let { return NextEpisode(show, it.season, it.number, texts.episodeLabel(it)) }
         val nextSeason = c.details.seasons.map { it.number }.filter { it > episode.season }.minOrNull() ?: return null
         return NextEpisode(show, nextSeason, 1, texts.get(StringsR.string.details_next_episode_label, nextSeason))
     }
@@ -1195,7 +1197,7 @@ class DetailsViewModel @Inject constructor(
         manualPick: Boolean = false,
     ) {
         val item = c.details.item
-        val label = episode?.let { "${item.title} · ${texts.shortEpisodeCode(it)} · ${it.title}" } ?: item.title
+        val label = episode?.let { texts.mediaEpisodeLabel(item.title, it) } ?: item.title
         val media = PlaybackMedia(
             type = item.type,
             imdbId = item.imdbId,

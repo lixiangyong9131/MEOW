@@ -397,10 +397,10 @@ private fun ActionTile(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .clip(CardShape)
-            .background(if (focused) CardFocused else CardColor, CardShape)
+            .background(if (focused) Color.White.copy(alpha = 0.11f) else CardColor, CardShape)
             .border(
-                width = if (focused) 2.dp else 1.dp,
-                color = if (focused) Color.White else Color.White.copy(alpha = 0.08f),
+                width = 1.dp,
+                color = if (focused) Color.White.copy(alpha = 0.32f) else Color.White.copy(alpha = 0.08f),
                 shape = CardShape,
             )
             .onFocusChanged { focused = it.isFocused }
@@ -412,7 +412,7 @@ private fun ActionTile(
             modifier = Modifier
                 .size(38.dp)
                 .background(
-                    if (focused) AppColors.Accent else Color.White.copy(alpha = 0.10f),
+                    if (focused) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.10f),
                     RoundedCornerShape(8.dp),
                 ),
         ) {

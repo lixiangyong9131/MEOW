@@ -449,7 +449,7 @@ internal fun DeviceOptimizationCard(
 @Composable
 internal fun SeekModeCard(thumbnails: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
     FocusCard(
-        onClick = { if (enabled) onChange(!thumbnails) },
+        onClick = { onChange(!thumbnails) },
     ) { _ ->
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -459,9 +459,7 @@ internal fun SeekModeCard(thumbnails: Boolean, enabled: Boolean, onChange: (Bool
                     color = Color.White,
                 )
                 Text(
-                    if (!enabled) {
-                        localizedStringResource(StringsR.string.settings_chosen_automatically_for_this_device)
-                    } else if (thumbnails) {
+                    if (thumbnails) {
                         localizedStringResource(StringsR.string.settings_pause_and_show_thumbnails_of_the_chosen)
                     } else {
                         localizedStringResource(StringsR.string.settings_skip_forward_or_back_10_s_instantly)
@@ -494,9 +492,15 @@ internal fun qualityLabel(quality: Quality): String = if (quality == Quality.UNK
 internal fun BufferCard(seconds: Int, enabled: Boolean, onChange: (Int) -> Unit) {
     FocusCard(
         onClick = {
-            if (enabled) {
-                val delta = if (seconds >= MAX_BUFFER) MIN_BUFFER - seconds else 10
-                onChange(delta)
+            val delta = if (seconds >= MAX_BUFFER) MIN_BUFFER - seconds else 10
+            onChange(delta)
+        },
+        modifier = Modifier.onPreviewKeyEvent { event ->
+            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            when (event.key) {
+                Key.DirectionLeft -> if (seconds > MIN_BUFFER) { onChange(-10); true } else false
+                Key.DirectionRight -> if (seconds < MAX_BUFFER) { onChange(10); true } else false
+                else -> false
             }
         },
     ) { focused ->
@@ -520,7 +524,7 @@ internal fun BufferCard(seconds: Int, enabled: Boolean, onChange: (Int) -> Unit)
             Spacer(Modifier.width(16.dp))
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Arrow("◀", enabled = enabled && focused && seconds > MIN_BUFFER)
+                    Arrow("◀", enabled = focused && seconds > MIN_BUFFER)
                     Text(
                         "$seconds s",
                         fontFamily = DisplayFont,
@@ -528,7 +532,7 @@ internal fun BufferCard(seconds: Int, enabled: Boolean, onChange: (Int) -> Unit)
                         color = Color.White,
                         modifier = Modifier.padding(horizontal = 10.dp),
                     )
-                    Arrow("▶", enabled = enabled && focused && seconds < MAX_BUFFER)
+                    Arrow("▶", enabled = focused && seconds < MAX_BUFFER)
                 }
                 Spacer(Modifier.height(6.dp))
                 if (enabled) {

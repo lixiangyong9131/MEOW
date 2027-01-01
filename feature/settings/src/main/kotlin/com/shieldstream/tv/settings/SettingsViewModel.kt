@@ -416,15 +416,33 @@ class SettingsViewModel @Inject constructor(
 
     fun setSeekThumbnails(enabled: Boolean) {
         viewModelScope.launch {
-            if (settings.deviceOptimization.first() == DeviceOptimization.AUTOMATIC) return@launch
+            if (settings.deviceOptimization.first() == DeviceOptimization.AUTOMATIC) {
+                val policy = playbackPolicies.resolve(
+                    DeviceOptimization.AUTOMATIC,
+                    settings.maxBufferSeconds.first(),
+                    settings.seekThumbnails.first(),
+                )
+                settings.setMaxBufferSeconds(policy.maxBufferSeconds)
+                settings.setDeviceOptimization(DeviceOptimization.CUSTOM)
+            }
             settings.setSeekThumbnails(enabled)
         }
     }
 
     fun changeBuffer(deltaSeconds: Int) {
         viewModelScope.launch {
-            if (settings.deviceOptimization.first() == DeviceOptimization.AUTOMATIC) return@launch
-            val now = settings.maxBufferSeconds.first()
+            val now = if (settings.deviceOptimization.first() == DeviceOptimization.AUTOMATIC) {
+                val policy = playbackPolicies.resolve(
+                    DeviceOptimization.AUTOMATIC,
+                    settings.maxBufferSeconds.first(),
+                    settings.seekThumbnails.first(),
+                )
+                settings.setSeekThumbnails(policy.seekThumbnails)
+                settings.setDeviceOptimization(DeviceOptimization.CUSTOM)
+                policy.maxBufferSeconds
+            } else {
+                settings.maxBufferSeconds.first()
+            }
             settings.setMaxBufferSeconds(now + deltaSeconds)
         }
     }

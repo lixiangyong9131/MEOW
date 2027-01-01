@@ -57,7 +57,7 @@ import com.shieldstream.tv.strings.R as StringsR
 import com.shieldstream.tv.strings.localizedStringResource
 import com.shieldstream.tv.ui.component.AppIcons
 import com.shieldstream.tv.ui.component.LineIcons
-import com.shieldstream.tv.ui.component.ProvidePivotScroll
+import com.shieldstream.tv.ui.component.ProvideCenterPivotScroll
 import com.shieldstream.tv.ui.component.tvClickable
 import com.shieldstream.tv.ui.theme.AppColors
 
@@ -199,7 +199,7 @@ internal fun EpisodePickerOverlay(
                         color = Color.White.copy(alpha = 0.6f),
                     )
                 }
-                else -> ProvidePivotScroll(leading = 52.dp) {
+                else -> ProvideCenterPivotScroll(leading = 52.dp) {
                     LazyRow(
                         state = episodeListState,
                         contentPadding = PaddingValues(horizontal = 52.dp, vertical = 6.dp),
@@ -234,8 +234,8 @@ private fun PickerSeasonChip(
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .clip(RoundedCornerShape(4.dp))
-            .background(if (focused) Color.White else Color.Transparent)
+            .background(if (focused) Color.White.copy(alpha = 0.16f) else Color.Transparent, RoundedCornerShape(6.dp))
+            .border(if (focused) 1.dp else 0.dp, if (focused) Color.White.copy(alpha = 0.26f) else Color.Transparent, RoundedCornerShape(6.dp))
             .onFocusChanged { focused = it.isFocused }
             .tvClickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 6.dp),
@@ -243,12 +243,11 @@ private fun PickerSeasonChip(
         Text(
             text = label,
             color = when {
-                focused -> Color.Black
-                selected -> Color.White
+                focused || selected -> Color.White
                 else -> Color.White.copy(alpha = 0.55f)
             },
             style = MaterialTheme.typography.titleSmall.copy(
-                fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.SemiBold,
+                fontWeight = if (selected || focused) FontWeight.SemiBold else FontWeight.Medium,
             ),
         )
         if (selected && !focused) {
@@ -257,7 +256,7 @@ private fun PickerSeasonChip(
                 Modifier
                     .width(28.dp)
                     .height(3.dp)
-                    .background(AppColors.Accent),
+                    .background(Color.White),
             )
         }
     }
@@ -276,19 +275,14 @@ private fun PickerEpisodeCard(
     Column(
         modifier = modifier
             .width(248.dp)
-            .graphicsLayer {
-                val s = if (focused) 1.03f else 1f
-                scaleX = s
-                scaleY = s
-            }
             .clip(shape)
-            .background(if (focused) Color(0xFF23252C) else Color(0xEB1C1D22))
+            .background(if (focused) Color.White.copy(alpha = 0.16f) else Color(0xEB1C1D22))
             .border(
-                width = if (focused) 2.dp else if (playingNow) 1.5.dp else 1.dp,
+                width = if (focused) 1.5.dp else 1.dp,
                 color = when {
-                    focused -> Color.White
-                    playingNow -> AppColors.Accent
-                    else -> Color.White.copy(alpha = 0.12f)
+                    focused -> Color.White.copy(alpha = 0.42f)
+                    playingNow -> Color.White.copy(alpha = 0.26f)
+                    else -> Color.White.copy(alpha = 0.10f)
                 },
                 shape = shape,
             )
@@ -324,7 +318,7 @@ private fun PickerEpisodeCard(
                         .align(Alignment.TopStart)
                         .padding(8.dp)
                         .clip(RoundedCornerShape(4.dp))
-                        .background(AppColors.Accent)
+                        .background(Color.White.copy(alpha = 0.22f))
                         .padding(horizontal = 8.dp, vertical = 3.dp),
                 ) {
                     Icon(AppIcons.Play, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
@@ -371,7 +365,8 @@ private fun PickerEpisodeCard(
         Column(Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = "${episode.number}. ${episode.title.ifBlank { "第 ${episode.number} 集" }}",
+                    text = episode.distinctTitle()?.let { "${episode.number}. $it" }
+                        ?: localizedStringResource(StringsR.string.details_more_episode, episode.number),
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = Color.White,
                     maxLines = 1,

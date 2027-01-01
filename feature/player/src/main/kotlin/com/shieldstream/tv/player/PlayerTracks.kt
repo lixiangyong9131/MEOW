@@ -605,7 +605,7 @@ internal fun OptionRow(
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val fg = if (focused) Color.Black else Color.White
+    val fg = Color.White
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -613,16 +613,16 @@ internal fun OptionRow(
                 focused = it.isFocused
                 if (it.isFocused) onFocused()
             }
-            .clip(RoundedCornerShape(6.dp))
-            .background(if (focused) Color.White else Color.Transparent)
+            .background(if (focused) Color.White.copy(alpha = 0.16f) else Color.Transparent, RoundedCornerShape(6.dp))
+            .border(if (focused) 1.dp else 0.dp, if (focused) Color.White.copy(alpha = 0.26f) else Color.Transparent, RoundedCornerShape(6.dp))
             .tvClickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = if (option.selected) "✓" else "",
-            color = if (focused) Color.Black else AppColors.Accent,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            color = Color.White,
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
             modifier = Modifier.width(24.dp),
         )
         Column(Modifier.weight(1f)) {
@@ -630,7 +630,7 @@ internal fun OptionRow(
                 text = option.title,
                 color = fg,
                 style = MaterialTheme.typography.titleMedium.copy(
-                    fontWeight = if (option.selected) FontWeight.Bold else FontWeight.Normal,
+                    fontWeight = if (focused || option.selected) FontWeight.SemiBold else FontWeight.Normal,
                 ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -638,7 +638,7 @@ internal fun OptionRow(
             if (option.detail.isNotBlank()) {
                 Text(
                     text = option.detail,
-                    color = if (focused) Color.Black.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.55f),
+                    color = if (focused) Color.White.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.55f),
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,

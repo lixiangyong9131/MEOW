@@ -89,6 +89,8 @@ import com.shieldstream.tv.model.DownloadQuality
 import com.shieldstream.tv.model.DownloadStatus
 import com.shieldstream.tv.model.Download
 import com.shieldstream.tv.strings.localizedCode
+import com.shieldstream.tv.strings.localizedLabel
+import com.shieldstream.tv.strings.localizedShortCode
 import com.shieldstream.tv.model.WatchProgress
 import com.shieldstream.tv.ui.component.ActionMenuDialog
 import com.shieldstream.tv.ui.component.ActionMenuItem
@@ -126,7 +128,7 @@ internal fun DetailsActions(
     var downloadMenu by remember(initialDownloadMenu) { mutableStateOf(allowDownloads && initialDownloadMenu) }
     MoreSidePanel(
         title = state.details.item.title,
-        subtitle = state.selectedEpisode?.takeIf { state.isSeries }?.let { "${it.localizedCode()} · ${it.title}" },
+        subtitle = state.selectedEpisode?.takeIf { state.isSeries }?.localizedLabel(),
         onBack = { if (downloadMenu && !initialDownloadMenu) downloadMenu = false else onDismiss() },
     ) {
         if (downloadMenu) {
@@ -145,7 +147,7 @@ internal fun DetailsActions(
 
         if (state.isSeries) {
             if (episode != null) {
-                MoreSectionHeader(localizedStringResource(StringsR.string.details_more_episode, episode.localizedCode()))
+                MoreSectionHeader(episode.localizedShortCode())
                 val watched = state.progressOf(episode)?.isWatched == true
                 MoreRow(
                     text = episodeWatchedLabel(episode, watched),
@@ -465,7 +467,7 @@ internal fun MoreRow(
     onShift: ((Int) -> Unit)? = null,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val fg = if (focused) Color.Black else Color.White
+    val fg = Color.White
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
@@ -486,8 +488,8 @@ internal fun MoreRow(
                 },
             )
             .padding(vertical = 2.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(if (focused) Color.White else Color.White.copy(alpha = 0.04f))
+            .background(if (focused) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.04f), RoundedCornerShape(6.dp))
+            .border(if (focused) 1.dp else 0.dp, if (focused) Color.White.copy(alpha = 0.28f) else Color.Transparent, RoundedCornerShape(6.dp))
             .tvClickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
@@ -495,7 +497,7 @@ internal fun MoreRow(
             Icon(
                 icon,
                 contentDescription = null,
-                tint = if (highlighted && !focused) AppColors.Accent else fg,
+                tint = Color.White,
                 modifier = Modifier.size(20.dp),
             )
             Spacer(Modifier.width(14.dp))
@@ -505,7 +507,7 @@ internal fun MoreRow(
                 text,
                 color = fg,
                 style = MaterialTheme.typography.titleSmall.copy(
-                    fontWeight = if (focused || highlighted) FontWeight.Bold else FontWeight.SemiBold,
+                    fontWeight = if (focused || highlighted) FontWeight.SemiBold else FontWeight.Medium,
                 ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -513,7 +515,7 @@ internal fun MoreRow(
             detail?.takeIf { it.isNotBlank() }?.let {
                 Text(
                     it,
-                    color = if (focused) Color.Black.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.58f),
+                    color = if (focused) Color.White.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.58f),
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -521,8 +523,8 @@ internal fun MoreRow(
             }
             progress?.let { p ->
                 Spacer(Modifier.height(5.dp))
-                Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(fg.copy(alpha = 0.2f))) {
-                    Box(Modifier.fillMaxWidth(p).height(3.dp).background(if (focused) Color.Black else AppColors.Accent))
+                Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.2f))) {
+                    Box(Modifier.fillMaxWidth(p).height(3.dp).background(AppColors.Accent))
                 }
             }
         }
@@ -532,7 +534,7 @@ internal fun MoreRow(
                 Modifier
                     .size(7.dp)
                     .background(
-                        if (focused) Color.Black else AppColors.Accent,
+                        AppColors.Accent,
                         androidx.compose.foundation.shape.CircleShape,
                     ),
             )
@@ -597,7 +599,7 @@ internal fun EpisodeActions(
         )
     }
     ActionMenuDialog(
-        title = listOf(episode.localizedCode(), episode.title).filter { it.isNotBlank() }.joinToString(" · "),
+        title = episode.localizedLabel(),
         onDismiss = onDismiss,
         scrimAlpha = 0.88f,
         consumeOpeningKeyRelease = true,
@@ -678,11 +680,11 @@ internal fun EpisodeCachePickerDialog(
                     val active = s.number == state.selectedSeason
                     Text(
                         text = localizedStringResource(StringsR.string.details_season_number, s.number),
-                        color = if (active) Color.Black else Color.White,
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                         modifier = Modifier
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(if (active) Color.White else Color.White.copy(alpha = 0.12f))
+                            .background(if (active) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
+                            .border(if (active) 1.dp else 0.dp, if (active) Color.White.copy(alpha = 0.28f) else Color.Transparent, RoundedCornerShape(16.dp))
                             .tvClickable { onSelectSeason(s.number) }
                             .padding(horizontal = 14.dp, vertical = 6.dp),
                     )
@@ -783,14 +785,14 @@ internal fun EpisodeCachePickerDialog(
                                 val bg = when {
                                     isDone -> Color(0xFF28181B)
                                     isActive || isPaused -> Color(0xFF3A191D)
-                                    checked -> Color.White
-                                    else -> Color.White.copy(alpha = 0.08f)
+                                    checked -> Color.White.copy(alpha = 0.18f)
+                                    else -> Color.White.copy(alpha = 0.06f)
                                 }
                                 val borderColor = when {
                                     isDone -> AppColors.Accent.copy(alpha = 0.72f)
                                     isActive -> AppColors.Accent
-                                    checked -> Color.White
-                                    else -> Color.White.copy(alpha = 0.16f)
+                                    checked -> Color.White.copy(alpha = 0.34f)
+                                    else -> Color.White.copy(alpha = 0.12f)
                                 }
                                 Box(
                                     modifier = Modifier
@@ -806,12 +808,12 @@ internal fun EpisodeCachePickerDialog(
                                     Text(
                                         text = "${ep.number}",
                                         color = when {
-                                            checked -> Color.Black
+                                            checked -> Color.White
                                             isDone -> Color.White.copy(alpha = 0.88f)
                                             canPick -> Color.White
                                             else -> Color.White.copy(alpha = 0.55f)
                                         },
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                         modifier = Modifier.align(Alignment.Center),
                                     )
                                     if (isDone) {
@@ -841,12 +843,12 @@ internal fun EpisodeCachePickerDialog(
                                             Text(
                                                 text = cornerText,
                                                 color = when {
-                                                    checked -> Color.Black
+                                                    checked -> Color.White
                                                     isActive -> Color(0xFFFF8A80)
                                                     else -> Color.White.copy(alpha = 0.7f)
                                                 },
                                                 fontSize = 9.sp,
-                                                fontWeight = FontWeight.Bold,
+                                                fontWeight = FontWeight.SemiBold,
                                                 maxLines = 1,
                                                 modifier = Modifier
                                                     .align(Alignment.TopEnd)
@@ -897,14 +899,14 @@ internal fun EpisodeCachePickerDialog(
                                     val bg = when {
                                         isDone -> Color(0xFF28181B)
                                         isActive || isPaused -> Color(0xFF3A191D)
-                                        checked -> Color.White
-                                        else -> Color.White.copy(alpha = 0.08f)
+                                        checked -> Color.White.copy(alpha = 0.18f)
+                                        else -> Color.White.copy(alpha = 0.06f)
                                     }
                                     val borderColor = when {
                                         isDone -> AppColors.Accent.copy(alpha = 0.72f)
                                         isActive -> AppColors.Accent
-                                        checked -> Color.White
-                                        else -> Color.White.copy(alpha = 0.16f)
+                                        checked -> Color.White.copy(alpha = 0.34f)
+                                        else -> Color.White.copy(alpha = 0.12f)
                                     }
                                     Box(
                                         modifier = Modifier
@@ -920,12 +922,12 @@ internal fun EpisodeCachePickerDialog(
                                         Text(
                                             text = "${ep.number}",
                                             color = when {
-                                                checked -> Color.Black
+                                                checked -> Color.White
                                                 isDone -> Color.White.copy(alpha = 0.90f)
                                                 canPick -> Color.White
                                                 else -> Color.White.copy(alpha = 0.55f)
                                             },
-                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                             modifier = Modifier.align(Alignment.Center),
                                         )
                                         val cornerText = when {
@@ -939,13 +941,13 @@ internal fun EpisodeCachePickerDialog(
                                             Text(
                                                 text = cornerText,
                                                 color = when {
-                                                    checked -> Color.Black
+                                                    checked -> Color.White
                                                     isDone -> AppColors.Accent
                                                     isActive -> Color(0xFFFF8A80)
                                                     else -> Color.White.copy(alpha = 0.7f)
                                                 },
                                                 fontSize = 9.sp,
-                                                fontWeight = FontWeight.Bold,
+                                                fontWeight = FontWeight.SemiBold,
                                                 maxLines = 1,
                                                 modifier = Modifier
                                                     .align(Alignment.TopEnd)
@@ -1019,11 +1021,14 @@ internal fun EpisodeCachePickerDialog(
                         .weight(1f)
                         .height(44.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(if (startEnabled) Color.White else Color.White.copy(alpha = 0.14f))
+                        .background(if (startEnabled) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.08f))
+                        .then(
+                            if (startEnabled) Modifier.border(1.dp, Color.White.copy(alpha = 0.30f), RoundedCornerShape(12.dp)) else Modifier,
+                        )
                         .tvClickable(enabled = startEnabled) { onStartCache(selectedEpisodes, quality) }
                         .padding(horizontal = 12.dp),
                 ) {
-                    val fg = if (startEnabled) Color.Black else Color.White.copy(alpha = 0.4f)
+                    val fg = if (startEnabled) Color.White else Color.White.copy(alpha = 0.4f)
                     Icon(
                         LineIcons.Download,
                         contentDescription = null,
@@ -1034,7 +1039,7 @@ internal fun EpisodeCachePickerDialog(
                     Text(
                         text = localizedStringResource(StringsR.string.downloads_picker_start_button),
                         color = fg,
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -1409,8 +1414,8 @@ private fun SeriesWorkRow(
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val fg = if (focused) Color.Black else Color.White
-    val subColor = if (focused) Color.Black.copy(alpha = 0.68f) else Color.White.copy(alpha = 0.62f)
+    val fg = Color.White
+    val subColor = if (focused) Color.White.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.62f)
     val meta = buildList {
         item.year?.let { add(it.toString()) }
         item.rating?.takeIf { it > 0f }?.let { add(String.format(Locale.US, "豆瓣 %.1f", it)) }
@@ -1423,8 +1428,8 @@ private fun SeriesWorkRow(
             .fillMaxWidth()
             .onFocusChanged { focused = it.isFocused }
             .padding(vertical = 3.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(if (focused) Color.White else Color.White.copy(alpha = 0.04f))
+            .background(if (focused) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.04f), RoundedCornerShape(6.dp))
+            .border(if (focused) 1.dp else 0.dp, if (focused) Color.White.copy(alpha = 0.28f) else Color.Transparent, RoundedCornerShape(6.dp))
             .tvClickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
@@ -1446,7 +1451,7 @@ private fun SeriesWorkRow(
                 text = item.title,
                 color = fg,
                 style = MaterialTheme.typography.titleSmall.copy(
-                    fontWeight = if (focused || isCurrent) FontWeight.Bold else FontWeight.SemiBold,
+                    fontWeight = if (focused || isCurrent) FontWeight.SemiBold else FontWeight.Medium,
                 ),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -1468,7 +1473,7 @@ private fun SeriesWorkRow(
                 Modifier
                     .size(7.dp)
                     .background(
-                        if (focused) Color.Black else AppColors.Accent,
+                        AppColors.Accent,
                         androidx.compose.foundation.shape.CircleShape,
                     ),
             )

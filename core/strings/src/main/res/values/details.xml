@@ -47,7 +47,7 @@
     <string name="details_rating">★ %1$.1f</string>
     <string name="details_rate_movie">给电影评分</string>
     <string name="details_rate_show">给剧集评分</string>
-    <string name="details_rate_episode">给第 %1$s 集评分</string>
+    <string name="details_rate_episode">给 %1$s 评分</string>
     <string name="details_rating_picker_help">左右键选择 · OK 保存</string>
     <string name="details_rating_value">%1$d / 10</string>
     <string name="details_remove_rating">移除评分</string>

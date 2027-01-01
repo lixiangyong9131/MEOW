@@ -143,7 +143,15 @@ fun PosterCard(
             )
             .clip(CardShape)
             .background(CardPlaceholderColor)
-            .then(if (isTv && focused) Modifier.border(2.dp, Color.White, CardShape) else Modifier),
+            .then(
+                if (isTv && focused) {
+                    Modifier
+                        .border(2.dp, Color.White, CardShape)
+                        .border(3.dp, Color.Black.copy(alpha = 0.45f), CardShape)
+                } else {
+                    Modifier
+                },
+            ),
     ) {
         if (posterRequest != null) {
             AsyncImage(

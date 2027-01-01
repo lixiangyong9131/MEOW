@@ -105,7 +105,45 @@ data class Episode(
     val stillUrl: String?,
     val runtimeMinutes: Int?,
     val airDate: String? = null,
-)
+) {
+    /**
+     * Returns the episode title only when it adds information beyond the episode number.
+     * Strips redundant prefixes such as "第15集 决战" -> "决战" and suppresses generic
+     * placeholders like "第15集" / "EP15" / "S01E15" / "15" -> null.
+     */
+    fun distinctTitle(): String? {
+        val trimmed = title.trim()
+        if (trimmed.isEmpty()) return null
+        for (pattern in GENERIC_EPISODE_PATTERNS) {
+            val match = pattern.matchEntire(trimmed)
+            if (match != null) {
+                val parsed = match.groupValues[1].toIntOrNull()
+                if (parsed == number) return null
+            }
+        }
+        val prefixMatch = EPISODE_PREFIX_PATTERN.matchEntire(trimmed)
+        if (prefixMatch != null) {
+            val parsed = (prefixMatch.groupValues[1].ifEmpty { prefixMatch.groupValues[2] }).toIntOrNull()
+            if (parsed == number) {
+                return prefixMatch.groupValues[3].trim().takeIf { it.isNotEmpty() }
+            }
+        }
+        return trimmed
+    }
+
+    private companion object {
+        val GENERIC_EPISODE_PATTERNS = listOf(
+            Regex("""^(?:第\s*\d+\s*季\s*)?第\s*0*(\d+)\s*[集话期回]$"""),
+            Regex("""^(?:S\s*\d+\s*[-_.\s]*)?(?:EP?|Episode|Episodio)\.?\s*0*(\d+)$""", RegexOption.IGNORE_CASE),
+            Regex("""^\d+\s*[xX]\s*0*(\d+)$"""),
+            Regex("""^0*(\d+)$"""),
+        )
+        val EPISODE_PREFIX_PATTERN = Regex(
+            """^(?:(?:第\s*\d+\s*季\s*)?第\s*0*(\d+)\s*[集话期回]|(?:S\s*\d+\s*[-_.\s]*)?(?:EP?|Episode|Episodio)\.?\s*0*(\d+))\s*[-_:：·.\s]+\s*(.+)$""",
+            RegexOption.IGNORE_CASE,
+        )
+    }
+}
 
 enum class HomeFilter { ALL, MOVIES, TV, ANIME }
 

@@ -346,12 +346,12 @@ fun UpdateCard(
 
     val badgeColor = when (state) {
         is UpdateState.Available, is UpdateState.Downloading -> AppColors.Accent
-        is UpdateState.ReadyToInstall, is UpdateState.NeedsPermission -> Green
+        is UpdateState.ReadyToInstall, is UpdateState.NeedsPermission -> Green.copy(alpha = 0.22f)
         else -> Color.White.copy(alpha = 0.10f)
     }
     val badgeTextColor = when (state) {
         is UpdateState.Available, is UpdateState.Downloading -> Color.White
-        is UpdateState.ReadyToInstall, is UpdateState.NeedsPermission -> Color.Black
+        is UpdateState.ReadyToInstall, is UpdateState.NeedsPermission -> Green
         else -> Color.White.copy(alpha = 0.72f)
     }
 
@@ -359,10 +359,10 @@ fun UpdateCard(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
-            .background(if (focused) Color(0xFF232327) else Panel, RoundedCornerShape(8.dp))
+            .background(if (focused) Color.White.copy(alpha = 0.11f) else Panel, RoundedCornerShape(8.dp))
             .border(
-                width = if (focused) 2.dp else 1.dp,
-                color = if (focused) Color.White else Color.White.copy(alpha = 0.08f),
+                width = 1.dp,
+                color = if (focused) Color.White.copy(alpha = 0.32f) else Color.White.copy(alpha = 0.08f),
                 shape = RoundedCornerShape(8.dp),
             )
             .onFocusChanged { focused = it.isFocused }

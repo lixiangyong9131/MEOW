@@ -40,6 +40,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.shieldstream.tv.model.ProfilePin
 import com.shieldstream.tv.ui.component.AppIcons
 import com.shieldstream.tv.ui.component.tvClickable
+import com.shieldstream.tv.ui.theme.AppColors
 import kotlinx.coroutines.delay
 
 @Composable
@@ -136,14 +137,18 @@ fun PinDialog(
 @Composable
 private fun PinKey(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(10.dp)
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size(width = 64.dp, height = 46.dp)
-            .background(if (focused) Color.White else Color.White.copy(alpha = 0.08f), RoundedCornerShape(10.dp))
+            .background(if (focused) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.08f), shape)
+            .then(
+                if (focused) Modifier.border(1.dp, Color.White.copy(alpha = 0.28f), shape) else Modifier,
+            )
             .onFocusChanged { focused = it.isFocused }
             .tvClickable(onClick = onClick),
     ) {
-        Text(label, color = if (focused) Color.Black else Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Text(label, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
     }
 }

@@ -10,6 +10,8 @@ import com.shieldstream.tv.model.SubtitleEdge
 import com.shieldstream.tv.model.SubtitleFont
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import com.shieldstream.tv.ui.theme.AppColors
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -57,7 +59,7 @@ private fun AppearanceControlRow(
     onShift: (Int) -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val foreground = if (focused) Color.Black else Color.White
+    val foreground = Color.White
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
@@ -71,8 +73,8 @@ private fun AppearanceControlRow(
                     else -> false
                 }
             }
-            .clip(RoundedCornerShape(6.dp))
-            .background(if (focused) Color.White else Color.Transparent)
+            .background(if (focused) Color.White.copy(alpha = 0.16f) else Color.Transparent, RoundedCornerShape(6.dp))
+            .border(if (focused) 1.dp else 0.dp, if (focused) Color.White.copy(alpha = 0.26f) else Color.Transparent, RoundedCornerShape(6.dp))
             .tvClickable(onClick = { onShift(1) })
             .padding(horizontal = 14.dp, vertical = 6.dp),
     ) {
@@ -82,15 +84,15 @@ private fun AppearanceControlRow(
             style = MaterialTheme.typography.bodyLarge,
             modifier = Modifier.weight(1f),
         )
-        Text(text = "‹", color = foreground.copy(alpha = 0.65f), style = MaterialTheme.typography.titleMedium)
+        Text(text = "‹", color = foreground.copy(alpha = 0.75f), style = MaterialTheme.typography.titleMedium)
         Text(
             text = value,
             color = foreground,
-            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
+            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
             maxLines = 1,
             modifier = Modifier.padding(horizontal = 8.dp),
         )
-        Text(text = "›", color = foreground.copy(alpha = 0.65f), style = MaterialTheme.typography.titleMedium)
+        Text(text = "›", color = foreground.copy(alpha = 0.75f), style = MaterialTheme.typography.titleMedium)
     }
 }
 

@@ -37,8 +37,8 @@ internal fun BrokenSourcesCard(count: Int, onRestore: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .background(if (focused) CardFocused else CardColor, CardShape)
-            .border(if (focused) 2.dp else 1.dp, if (focused) Color.White else Color.White.copy(alpha = 0.08f), CardShape)
+            .background(if (focused) Color.White.copy(alpha = 0.11f) else CardColor, CardShape)
+            .border(1.dp, if (focused) Color.White.copy(alpha = 0.32f) else Color.White.copy(alpha = 0.08f), CardShape)
             .onFocusChanged { focused = it.isFocused }
             .tvClickable(onClick = onRestore)
             .padding(horizontal = 24.dp, vertical = 18.dp),

@@ -133,6 +133,7 @@ import com.shieldstream.tv.ui.component.ContinueCard
 import com.shieldstream.tv.ui.component.LineIcons
 import com.shieldstream.tv.ui.component.NewEpisodeCard
 import com.shieldstream.tv.ui.component.CatalogPosterCard
+import com.shieldstream.tv.ui.component.ProvideCenterPivotScroll
 import com.shieldstream.tv.ui.component.ProvideMinimalScroll
 import com.shieldstream.tv.ui.component.ProvidePivotScroll
 import com.shieldstream.tv.ui.component.RailDestination
@@ -1258,7 +1259,7 @@ private fun CatalogRowView(
         val focusManager = LocalFocusManager.current
         val isTouchMode = inputModeManager.inputMode == InputMode.Touch
         val provideRowScroll: @Composable (@Composable () -> Unit) -> Unit = { content ->
-            if (isTouchMode) ProvideMinimalScroll(content = content) else ProvidePivotScroll(leading = startPadding + 6.dp, content = content)
+            if (isTouchMode) ProvideMinimalScroll(content = content) else ProvideCenterPivotScroll(leading = startPadding, content = content)
         }
         key(loops) {
             provideRowScroll {
@@ -1285,6 +1286,14 @@ private fun CatalogRowView(
                 var pendingRestoreSlot by remember { mutableStateOf(-1) }
                 var lastSizeSeen by remember { mutableStateOf(row.items.size) }
                 val paginationRestoreRequester = remember { FocusRequester() }
+
+                fun centerScrollOffset(target: Int): Int {
+                    if (target <= 0) return 0
+                    val layout = rowState.layoutInfo
+                    val itemSize = layout.visibleItemsInfo.firstOrNull()?.size ?: return 0
+                    val available = layout.viewportSize.width - layout.beforeContentPadding - itemSize
+                    return -(available / 2).coerceAtLeast(0)
+                }
 
                 DisposableEffect(storageKey, rowState, loops, row.items.size, focusKey) {
                     val cancelHorizontal = {
@@ -1329,7 +1338,7 @@ private fun CatalogRowView(
                                     info.offset >= 0 &&
                                     info.offset + info.size <= layout.viewportEndOffset
                                 if (!fullyVisible) {
-                                    rowState.scrollToItem(target)
+                                    rowState.scrollToItem(target, centerScrollOffset(target))
                                     withFrameNanos { }
                                 }
                                 var focused = false
@@ -1347,7 +1356,7 @@ private fun CatalogRowView(
                                         break
                                     }
                                     if (attempt == 2) {
-                                        rowState.scrollToItem(target)
+                                        rowState.scrollToItem(target, centerScrollOffset(target))
                                     }
                                     withFrameNanos { }
                                 }
@@ -1436,7 +1445,7 @@ private fun CatalogRowView(
                     fastScrollJob = rowScope.launch {
                         while (tracker.pendingSlot >= 0) {
                             val target = tracker.pendingSlot
-                            rowState.scrollToItem(target)
+                            rowState.scrollToItem(target, centerScrollOffset(target))
                             var focused = false
                             for (attempt in 0 until 8) {
                                 withFrameNanos { }

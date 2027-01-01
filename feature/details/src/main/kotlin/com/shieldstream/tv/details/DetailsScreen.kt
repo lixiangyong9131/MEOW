@@ -56,6 +56,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,14 +66,20 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -492,7 +499,7 @@ private fun DetailsContent(
                         onOpenSourcesPanel = { panelOpen = true },
                         // Al volver a los botones desde abajo, la página sube del todo: si no, la sinopsis quedaba cortada.
                         modifier = Modifier
-                            .weight(1f)
+                            .weight(1f, fill = false)
                             .onFocusChanged { if (adaptive.isTv && it.hasFocus && pageScroll.value > 0) pageScope.launch { pageScroll.scrollToTopFirmly() } },
                     )
                     DoubanRatingCard(
@@ -1048,12 +1055,19 @@ private fun InfoBlock(
                 )
                 Text(
                     text = localizedStringResource(if (expanded) StringsR.string.details_collapse else StringsR.string.details_expand),
-                    color = if (synopsisFocused) Color.Black else Color.White.copy(alpha = 0.82f),
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = if (synopsisFocused) Color.White else Color.White.copy(alpha = 0.82f),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                     modifier = Modifier
                         .padding(top = 6.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(if (synopsisFocused) Color.White else Color.White.copy(alpha = 0.14f))
+                        .background(
+                            if (synopsisFocused) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.08f),
+                            RoundedCornerShape(6.dp),
+                        )
+                        .border(
+                            if (synopsisFocused) 1.dp else 0.dp,
+                            if (synopsisFocused) Color.White.copy(alpha = 0.30f) else Color.Transparent,
+                            RoundedCornerShape(6.dp),
+                        )
                         .onFocusChanged { synopsisFocused = it.isFocused }
                         .horizontalRowBoundary(stopLeft = true, stopRight = true)
                         .tvClickable(enabled = interactive) { expanded = !expanded }
@@ -1124,15 +1138,22 @@ private fun InfoBlock(
                     modifier = Modifier
                         .weight(1f)
                         .height(46.dp)
-                        .clip(primaryShape)
-                        .background(if (interactive) Color.White else Color.White.copy(alpha = 0.45f))
+                        .background(
+                            if (interactive) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.10f),
+                            primaryShape,
+                        )
+                        .border(
+                            1.dp,
+                            if (interactive) Color.White.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.14f),
+                            primaryShape,
+                        )
                         .focusRequester(playRequester)
                         .tvClickable(enabled = interactive, onClick = onPlay)
                         .padding(horizontal = 14.dp),
                 ) {
                     if (playLoading) {
                         CircularProgressIndicator(
-                            color = Color.Black,
+                            color = Color.White,
                             strokeWidth = 2.dp,
                             modifier = Modifier.size(18.dp),
                         )
@@ -1140,15 +1161,15 @@ private fun InfoBlock(
                         Icon(
                             imageVector = AppIcons.Play,
                             contentDescription = null,
-                            tint = Color.Black,
+                            tint = Color.White,
                             modifier = Modifier.size(20.dp),
                         )
                     }
                     Spacer(Modifier.width(7.dp))
                     Text(
                         text = playLabel,
-                        color = Color.Black,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -1277,6 +1298,8 @@ private fun InfoBlock(
                 displaySources.isNotEmpty() -> {
                     val sourcesRowState = androidx.compose.foundation.lazy.rememberLazyListState()
                     val firstSourceId = displaySources.firstOrNull()?.id
+                    val fadeLeft by remember(sourcesRowState) { derivedStateOf { sourcesRowState.canScrollBackward } }
+                    val fadeRight by remember(sourcesRowState) { derivedStateOf { sourcesRowState.canScrollForward } }
                     LaunchedEffect(state.details.item.key, state.selectedEpisode?.season, state.selectedEpisode?.number, firstSourceId) {
                         if (!sourcesRowState.isScrollInProgress) {
                             sourcesRowState.scrollToItem(0)
@@ -1285,15 +1308,56 @@ private fun InfoBlock(
                     androidx.compose.foundation.lazy.LazyRow(
                         state = sourcesRowState,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(vertical = 4.dp),
-                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(top = 4.dp, bottom = 4.dp, end = 4.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                            .drawWithContent {
+                                drawContent()
+                                if (fadeLeft) {
+                                    val w = 48.dp.toPx().coerceAtMost(size.width * 0.25f)
+                                    drawRect(
+                                        brush = Brush.horizontalGradient(
+                                            colors = listOf(
+                                                Color.Transparent,
+                                                Color.Black.copy(alpha = 0.25f),
+                                                Color.Black.copy(alpha = 0.78f),
+                                                Color.Black,
+                                            ),
+                                            startX = 0f,
+                                            endX = w,
+                                        ),
+                                        topLeft = Offset.Zero,
+                                        size = Size(w, size.height),
+                                        blendMode = BlendMode.DstIn,
+                                    )
+                                }
+                                if (fadeRight) {
+                                    val w = 56.dp.toPx().coerceAtMost(size.width * 0.25f)
+                                    drawRect(
+                                        brush = Brush.horizontalGradient(
+                                            colors = listOf(
+                                                Color.Black,
+                                                Color.Black.copy(alpha = 0.75f),
+                                                Color.Black.copy(alpha = 0.22f),
+                                                Color.Transparent,
+                                            ),
+                                            startX = size.width - w,
+                                            endX = size.width,
+                                        ),
+                                        topLeft = Offset(size.width - w, 0f),
+                                        size = Size(w, size.height),
+                                        blendMode = BlendMode.DstIn,
+                                    )
+                                }
+                            },
                     ) {
                         items(displaySources.size, key = { i -> displaySources[i].id }) { i ->
                             val src = displaySources[i]
                             val probe = state.sourceProbes[src.id]
                             ProbeCard(
-                                label = src.title,
-                                detail = probe?.summary?.takeIf { it.isNotBlank() } ?: src.provider.orEmpty(),
+                                label = probeSourceDisplayName(src, item.title),
+                                detail = probe?.summary?.takeIf { it.isNotBlank() } ?: src.quality.label,
                                 ok = probe?.ok == true,
                                 pingMs = probe?.pingMs,
                                 isSelected = src.id == defaultSourceId,
@@ -1310,11 +1374,11 @@ private fun InfoBlock(
                     repeat(if (adaptive.isPhone) 2 else 3) {
                         Column(
                             Modifier
-                                .width(if (adaptive.isPhone) 156.dp else 228.dp)
+                                .width(if (adaptive.isPhone) 156.dp else 184.dp)
                                 .height(58.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(skeletonSecondary)
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalArrangement = Arrangement.Center,
                         ) {
                             Box(Modifier.width(96.dp).height(12.dp).clip(RoundedCornerShape(3.dp)).background(skeletonPrimary))
@@ -1676,6 +1740,28 @@ private fun Badge(text: String) {
     )
 }
 
+internal fun probeSourceDisplayName(
+    source: com.shieldstream.tv.model.StreamSource,
+    mediaTitle: String = "",
+): String {
+    val providerName = source.provider.removePrefix("CMS·").trim()
+    val isCms = source.provider.startsWith("CMS")
+    if (!isCms && providerName.isNotEmpty()) return providerName
+    val rawTitle = source.title.trim()
+    val fileSuffix = source.fileName?.trim()?.takeIf { it.isNotEmpty() }
+    val titleSuffix = mediaTitle.trim().takeIf { it.isNotEmpty() }
+    val stripped = listOfNotNull(fileSuffix, titleSuffix).firstNotNullOfOrNull { suffix ->
+        when {
+            rawTitle.endsWith(" · $suffix") -> rawTitle.removeSuffix(" · $suffix").trim()
+            rawTitle == suffix -> ""
+            else -> null
+        }
+    }
+    return stripped?.takeIf { it.isNotEmpty() }
+        ?: providerName.takeIf { it.isNotEmpty() }
+        ?: rawTitle
+}
+
 @Composable
 private fun ProbeCard(
     label: String,
@@ -1687,7 +1773,7 @@ private fun ProbeCard(
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val cardWidth = if (LocalAdaptiveLayout.current.isPhone) 156.dp else 228.dp
+    val cardWidth = if (LocalAdaptiveLayout.current.isPhone) 156.dp else 184.dp
     val shape = RoundedCornerShape(10.dp)
     val dotColor = when {
         !ok -> Color.White.copy(alpha = 0.28f)
@@ -1696,19 +1782,15 @@ private fun ProbeCard(
         else -> AppColors.Success
     }
     val bgColor = when {
-        focused -> Color.White
-        isSelected -> AppColors.Accent.copy(alpha = 0.16f)
-        else -> Color.White.copy(alpha = 0.09f)
+        focused -> Color.White.copy(alpha = 0.18f)
+        isSelected -> Color.White.copy(alpha = 0.10f)
+        else -> Color.White.copy(alpha = 0.05f)
     }
-    val borderWidth = when {
-        focused -> 2.dp
-        isSelected -> 1.5.dp
-        else -> 1.dp
-    }
+    val borderWidth = if (focused) 1.5.dp else 1.dp
     val borderColor = when {
-        focused -> Color.White
-        isSelected -> AppColors.Accent
-        else -> Color.White.copy(alpha = 0.14f)
+        focused -> Color.White.copy(alpha = 0.42f)
+        isSelected -> Color.White.copy(alpha = 0.24f)
+        else -> Color.White.copy(alpha = 0.10f)
     }
     Column(
         modifier = modifier
@@ -1722,7 +1804,7 @@ private fun ProbeCard(
                 color = borderColor,
                 shape = shape,
             )
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -1733,8 +1815,8 @@ private fun ProbeCard(
             Spacer(Modifier.width(7.dp))
             Text(
                 text = label,
-                color = if (focused) Color.Black else Color.White,
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = Color.White,
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
@@ -1743,17 +1825,18 @@ private fun ProbeCard(
                 Spacer(Modifier.width(6.dp))
                 Text(
                     text = localizedStringResource(StringsR.string.details_source_default_badge),
-                    color = if (focused) Color.White else Color.White,
+                    color = Color.White,
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                     ),
                     maxLines = 1,
                     modifier = Modifier
                         .background(
-                            color = if (focused) AppColors.Accent else AppColors.Accent.copy(alpha = 0.85f),
+                            color = Color.White.copy(alpha = 0.20f),
                             shape = RoundedCornerShape(4.dp),
                         )
+                        .border(0.8.dp, Color.White.copy(alpha = 0.34f), RoundedCornerShape(4.dp))
                         .padding(horizontal = 5.dp, vertical = 1.dp),
                 )
             }
@@ -1762,13 +1845,12 @@ private fun ProbeCard(
         Text(
             text = detail,
             color = when {
-                focused && ok -> Color(0xFF0A6940)
-                focused -> Color.Black.copy(alpha = 0.65f)
                 ok -> Color(0xFF7EC8E3)
+                focused -> Color.White.copy(alpha = 0.78f)
                 else -> Color.White.copy(alpha = 0.5f)
             },
             style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Normal,
+                fontWeight = if (focused) FontWeight.Medium else FontWeight.Normal,
             ),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

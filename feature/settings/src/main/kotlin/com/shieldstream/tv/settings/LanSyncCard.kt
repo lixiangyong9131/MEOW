@@ -233,12 +233,12 @@ internal fun LanSyncCard(
     }
     val badgeBg = when {
         !adaptive.isTv -> AppColors.Accent
-        receiverEnabled -> SettingsGreen
+        receiverEnabled -> SettingsGreen.copy(alpha = 0.22f)
         else -> Color.White.copy(alpha = 0.10f)
     }
     val badgeFg = when {
         !adaptive.isTv -> Color.White
-        receiverEnabled -> Color.Black
+        receiverEnabled -> SettingsGreen
         else -> Color.White.copy(alpha = 0.72f)
     }
 
@@ -246,10 +246,10 @@ internal fun LanSyncCard(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
-            .background(if (focused) Color(0xFF232327) else Color(0xFF141416), RoundedCornerShape(8.dp))
+            .background(if (focused) Color.White.copy(alpha = 0.11f) else Color(0xFF141416), RoundedCornerShape(8.dp))
             .border(
-                width = if (focused) 2.dp else 1.dp,
-                color = if (focused) Color.White else Color.White.copy(alpha = 0.08f),
+                width = 1.dp,
+                color = if (focused) Color.White.copy(alpha = 0.32f) else Color.White.copy(alpha = 0.08f),
                 shape = RoundedCornerShape(8.dp),
             )
             .onFocusChanged { focused = it.isFocused }

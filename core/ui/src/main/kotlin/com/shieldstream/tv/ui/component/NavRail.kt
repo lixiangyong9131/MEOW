@@ -8,6 +8,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
@@ -65,10 +66,10 @@ import com.shieldstream.tv.ui.R as UiR
 
 val RailCollapsedWidth: Dp = 64.dp
 private val RailExpandedWidth: Dp = 216.dp
-private val RailCollapsedFeatherStart: Dp = 54.dp
-private val RailCollapsedFeatherEnd: Dp = 136.dp
-private val RailExpandedFeatherStart: Dp = 216.dp
-private val RailExpandedFeatherEnd: Dp = 316.dp
+private val RailCollapsedFeatherStart: Dp = 40.dp
+private val RailCollapsedFeatherEnd: Dp = 168.dp
+private val RailExpandedFeatherStart: Dp = 196.dp
+private val RailExpandedFeatherEnd: Dp = 400.dp
 
 enum class RailDestination(val icon: ImageVector) {
     SEARCH(AppIcons.Search),
@@ -110,11 +111,14 @@ fun NavRail(
     val density = LocalDensity.current
     val openProgress = remember { Animatable(if (expanded) 1f else 0f) }
     var showExpandedChrome by remember { mutableStateOf(expanded) }
+    var hideCollapsedStrip by remember { mutableStateOf(expanded) }
     LaunchedEffect(expanded) {
         if (expanded) {
             showExpandedChrome = true
             openProgress.animateTo(1f, tween(160))
+            hideCollapsedStrip = true
         } else {
+            hideCollapsedStrip = false
             openProgress.animateTo(0f, tween(140))
             showExpandedChrome = false
         }
@@ -162,64 +166,66 @@ fun NavRail(
             }
             .focusGroup(),
     ) {
-        // Static-width background feather layers (zero Offscreen FBO, zero BlendMode.DstIn, zero
-        // GradientCache thrash during open/close animation).
-        if (!showExpandedChrome) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .fillMaxHeight()
-                    .wrapContentWidth(align = Alignment.Start, unbounded = true)
-                    .width(RailCollapsedFeatherEnd)
-                    .drawWithCache {
-                        val startFrac = (RailCollapsedFeatherStart.toPx() / size.width.coerceAtLeast(1f)).coerceIn(0f, 1f)
-                        val brush = railFeatheredBrush(emptyCanvasColor, 0.90f, 0.68f, startFrac, size.width)
-                        onDrawBehind {
-                            drawRect(brush = brush)
-                        }
-                    },
-            ) {
-                if (railStrips != null) {
-                    Image(
-                        bitmap = railStrips.collapsed,
-                        contentDescription = null,
-                        contentScale = ContentScale.FillBounds,
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .width(RailCollapsedFeatherEnd),
-                    )
-                }
+        // Frosted blurred ambient strip with quintic smootherstep edge feather (zero underlying
+        // black brush double-darkening, zero vertical divider seam). Keep the collapsed strip
+        // mounted underneath while expanding/collapsing so left-edge cards never flash through.
+        if (!hideCollapsedStrip) {
+            if (railStrips != null) {
+                Image(
+                    bitmap = railStrips.collapsed,
+                    contentDescription = null,
+                    contentScale = ContentScale.FillBounds,
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .fillMaxHeight()
+                        .wrapContentWidth(align = Alignment.Start, unbounded = true)
+                        .width(RailCollapsedFeatherEnd),
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .fillMaxHeight()
+                        .wrapContentWidth(align = Alignment.Start, unbounded = true)
+                        .width(RailCollapsedFeatherEnd)
+                        .drawWithCache {
+                            val startFrac = (RailCollapsedFeatherStart.toPx() / size.width.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                            val brush = railFeatheredBrush(emptyCanvasColor, 0.92f, 0.72f, startFrac, size.width)
+                            onDrawBehind {
+                                drawRect(brush = brush)
+                            }
+                        },
+                )
             }
-        } else {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .fillMaxHeight()
-                    .wrapContentWidth(align = Alignment.Start, unbounded = true)
-                    .width(RailExpandedFeatherEnd)
-                    .graphicsLayer {
-                        val p = openProgress.value
-                        translationX = -slideOffsetPx * (1f - p)
-                        alpha = p.coerceIn(0f, 1f)
-                    }
-                    .drawWithCache {
+        }
+        if (showExpandedChrome) {
+            val expandedModifier = Modifier
+                .align(Alignment.CenterStart)
+                .fillMaxHeight()
+                .wrapContentWidth(align = Alignment.Start, unbounded = true)
+                .width(RailExpandedFeatherEnd)
+                .graphicsLayer {
+                    val p = openProgress.value
+                    translationX = -slideOffsetPx * (1f - p)
+                    alpha = p.coerceIn(0f, 1f)
+                }
+            if (railStrips != null) {
+                Image(
+                    bitmap = railStrips.expanded,
+                    contentDescription = null,
+                    contentScale = ContentScale.FillBounds,
+                    modifier = expandedModifier,
+                )
+            } else {
+                Box(
+                    modifier = expandedModifier.drawWithCache {
                         val startFrac = (RailExpandedFeatherStart.toPx() / size.width.coerceAtLeast(1f)).coerceIn(0f, 1f)
-                        val brush = railFeatheredBrush(emptyCanvasColor, 0.96f, 0.90f, startFrac, size.width)
+                        val brush = railFeatheredBrush(emptyCanvasColor, 0.96f, 0.88f, startFrac, size.width)
                         onDrawBehind {
                             drawRect(brush = brush)
                         }
                     },
-            ) {
-                if (railStrips != null) {
-                    Image(
-                        bitmap = railStrips.expanded,
-                        contentDescription = null,
-                        contentScale = ContentScale.FillBounds,
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .width(RailExpandedFeatherEnd),
-                    )
-                }
+                )
             }
         }
 
@@ -295,7 +301,7 @@ fun NavRail(
                             .graphicsLayer { translationY = indicatorYAnim.value }
                             .width(3.dp)
                             .height(20.dp)
-                            .background(AppColors.Accent, RoundedCornerShape(2.dp)),
+                            .background(Color.White, RoundedCornerShape(2.dp)),
                     )
                 }
             }
@@ -386,13 +392,13 @@ fun MobileBottomBar(
                                 Modifier
                                     .width(36.dp)
                                     .height(26.dp)
-                                    .background(AppColors.Accent.copy(alpha = 0.22f), RoundedCornerShape(50)),
+                                    .background(Color.White.copy(alpha = 0.16f), RoundedCornerShape(50)),
                             )
                         }
                         Icon(
                             imageVector = dest.icon,
                             contentDescription = label,
-                            tint = if (isSelected) AppColors.Accent else tint,
+                            tint = if (isSelected) Color.White else tint,
                             modifier = Modifier.size(20.dp),
                         )
                     }
@@ -424,22 +430,28 @@ private fun RailItem(
     var focused by remember { mutableStateOf(false) }
     val label = localizedStringResource(destination.labelResource)
     val tint = when {
-        focused -> AppColors.Accent
-        selected -> Color.White
-        else -> Color.White.copy(alpha = 0.60f)
+        focused -> Color.White
+        selected -> Color.White.copy(alpha = 0.88f)
+        else -> Color.White.copy(alpha = 0.56f)
     }
     val rowBg = when {
-        focused -> AppColors.Accent.copy(alpha = 0.18f)
-        selected && showLabel -> Color.White.copy(alpha = 0.08f)
+        focused -> Color.White.copy(alpha = 0.16f)
+        selected && showLabel -> Color.White.copy(alpha = 0.06f)
         else -> Color.Transparent
     }
+    val rowShape = RoundedCornerShape(8.dp)
     Row(
         modifier = modifier
             .fillMaxWidth()
             .height(44.dp)
             .focusProperties { canFocus = focusable }
             .onFocusChanged { focused = it.isFocused }
-            .background(rowBg, RoundedCornerShape(8.dp))
+            .background(rowBg, rowShape)
+            .border(
+                width = if (focused) 1.dp else 0.dp,
+                color = if (focused) Color.White.copy(alpha = 0.24f) else Color.Transparent,
+                shape = rowShape,
+            )
             .tvClickable(onClick = onClick)
             .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -449,7 +461,7 @@ private fun RailItem(
                 .width(3.dp)
                 .height(20.dp)
                 .background(
-                    if (showStaticIndicator && (selected || focused)) AppColors.Accent else Color.Transparent,
+                    if (showStaticIndicator && (selected || focused)) Color.White else Color.Transparent,
                     RoundedCornerShape(2.dp),
                 ),
         )

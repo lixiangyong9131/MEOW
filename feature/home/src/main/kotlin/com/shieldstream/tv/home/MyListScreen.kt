@@ -3,6 +3,7 @@ package com.shieldstream.tv.home
 import com.shieldstream.tv.strings.R as StringsR
 import com.shieldstream.tv.strings.localizedStringResource
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -251,11 +252,16 @@ private fun FilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
         Modifier
             .background(
                 when {
-                    focused -> Color.White
-                    selected -> Color.White.copy(alpha = 0.22f)
-                    else -> Color.White.copy(alpha = 0.08f)
+                    focused -> Color.White.copy(alpha = 0.16f)
+                    selected -> Color.White.copy(alpha = 0.12f)
+                    else -> Color.White.copy(alpha = 0.06f)
                 },
                 RoundedCornerShape(50),
+            )
+            .border(
+                width = if (focused || selected) 1.dp else 0.dp,
+                color = if (focused) Color.White.copy(alpha = 0.28f) else if (selected) Color.White.copy(alpha = 0.20f) else Color.Transparent,
+                shape = RoundedCornerShape(50),
             )
             .onFocusChanged { focused = it.isFocused }
             .tvClickable(onClick = onClick)
@@ -263,8 +269,8 @@ private fun FilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
     ) {
         Text(
             label,
-            color = if (focused) Color.Black else Color.White,
-            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+            color = if (focused || selected) Color.White else Color.White.copy(alpha = 0.80f),
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
         )
     }
 }

@@ -289,14 +289,14 @@ private fun NetflixActionMenuRow(
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val contentColor = if (focused) Color.Black else Color.White.copy(alpha = 0.90f)
+    val contentColor = if (focused) Color.White else Color.White.copy(alpha = 0.85f)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
             .onFocusChanged { focused = it.isFocused }
-            .clip(ActionRowShape)
-            .background(if (focused) Color.White else Color.White.copy(alpha = 0.05f))
+            .background(if (focused) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.05f), ActionRowShape)
+            .border(if (focused) 1.dp else 0.dp, if (focused) Color.White.copy(alpha = 0.28f) else Color.Transparent, ActionRowShape)
             .tvClickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
@@ -308,7 +308,7 @@ private fun NetflixActionMenuRow(
             text = text,
             color = contentColor,
             style = MaterialTheme.typography.titleSmall.copy(
-                fontWeight = if (focused) FontWeight.Bold else FontWeight.SemiBold,
+                fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Medium,
             ),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -327,12 +327,7 @@ fun ActionDockCard(
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val scale = if (LocalLightweightUi.current) {
-        if (focused) 1.05f else 1f
-    } else {
-        animateFloatAsState(if (focused) 1.05f else 1f, tween(110), label = "actionCardScale").value
-    }
-    val content = if (focused) Color.Black else Color.White
+    val content = Color.White
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -340,10 +335,8 @@ fun ActionDockCard(
             .width(156.dp)
             .height(96.dp)
             .onFocusChanged { focused = it.isFocused }
-            .graphicsLayer { scaleX = scale; scaleY = scale }
-            .clip(ActionRowShape)
-            .background(if (focused) Color.White else Color.White.copy(alpha = 0.08f))
-            .border(1.dp, if (focused) Color.Transparent else Color.White.copy(alpha = 0.14f), ActionRowShape)
+            .background(if (focused) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.06f), ActionRowShape)
+            .border(1.dp, if (focused) Color.White.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.12f), ActionRowShape)
             .tvClickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
@@ -356,7 +349,7 @@ fun ActionDockCard(
             color = content,
             fontSize = 14.sp,
             lineHeight = 17.sp,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.SemiBold,
             textAlign = TextAlign.Center,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,

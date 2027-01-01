@@ -621,7 +621,7 @@ private fun ConfiguredRow(service: ApiService, maskedKey: String?, detail: Strin
             .padding(horizontal = 18.dp, vertical = 14.dp),
     ) {
         Box(contentAlignment = Alignment.Center, modifier = Modifier.size(28.dp).background(Green, CircleShape)) {
-            Text("✓", color = Color.Black, fontWeight = FontWeight.Bold)
+            Text("✓", color = Color.White, fontWeight = FontWeight.Bold)
         }
         Spacer(Modifier.width(14.dp))
         Column {
@@ -791,7 +791,7 @@ private fun ColumnScope.DoneStep(state: SetupUiState.Ready, onFinish: () -> Unit
         modifier = Modifier.fillMaxWidth().weight(1f),
     ) {
         Box(contentAlignment = Alignment.Center, modifier = Modifier.size(84.dp).background(Green, CircleShape)) {
-            Text("✓", color = Color.Black, fontSize = 44.sp, fontWeight = FontWeight.Bold)
+            Text("✓", color = Color.White, fontSize = 44.sp, fontWeight = FontWeight.Bold)
         }
         Spacer(Modifier.height(16.dp))
         Text(localizedStringResource(SR.setup_all_set), fontFamily = DisplayFont, fontSize = 48.sp, color = Color.White)

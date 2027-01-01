@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -649,8 +650,8 @@ private fun DownloadRow(
     val adaptive = LocalAdaptiveLayout.current
     val touchLayout = adaptive.showTouchControls
     var focused by remember { mutableStateOf(false) }
-    val fg = if (focused) Color.Black else Color.White
-    val sub = if (focused) Color.Black.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.6f)
+    val fg = Color.White
+    val sub = if (focused) Color.White.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.6f)
     val scope = rememberCoroutineScope()
     val revealWidthPx = with(LocalDensity.current) { 78.dp.toPx() }
     val offsetX = remember(download.id) { Animatable(0f) }
@@ -661,8 +662,8 @@ private fun DownloadRow(
             modifier = rowMod
                 .fillMaxWidth()
                 .onFocusChanged { focused = it.isFocused }
-                .clip(RoundedCornerShape(10.dp))
-                .background(if (focused) Color.White else Color(0xFF121214))
+                .background(if (focused) Color.White.copy(alpha = 0.16f) else Color(0xFF121214), RoundedCornerShape(10.dp))
+                .border(if (focused) 1.dp else 0.dp, if (focused) Color.White.copy(alpha = 0.28f) else Color.Transparent, RoundedCornerShape(10.dp))
                 .tvClickable(
                     onClick = {
                         if (offsetX.value < -10f) {
@@ -711,7 +712,7 @@ private fun DownloadRow(
                 Text(
                     download.title,
                     color = fg,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -751,13 +752,13 @@ private fun DownloadRow(
                             .fillMaxWidth()
                             .height(4.dp)
                             .clip(RoundedCornerShape(2.dp))
-                            .background(if (focused) Color.Black.copy(alpha = 0.15f) else Color.White.copy(alpha = 0.15f)),
+                            .background(Color.White.copy(alpha = 0.15f)),
                     ) {
                         Box(
                             Modifier
                                 .fillMaxWidth(download.progress)
                                 .height(4.dp)
-                                .background(if (focused) Color.Black else AppColors.Accent),
+                                .background(AppColors.Accent),
                         )
                     }
                 }

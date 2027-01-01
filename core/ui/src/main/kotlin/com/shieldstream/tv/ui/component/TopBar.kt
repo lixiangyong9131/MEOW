@@ -160,30 +160,20 @@ private fun TopBarItem(
     badgeCount: Int = 0,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val scale = if (LocalLightweightUi.current) {
-        if (focused) 1.06f else 1f
-    } else {
-        animateFloatAsState(if (focused) 1.06f else 1f, tween(110), label = "topBarScale").value
-    }
-    // Como en Bambi: pastilla blanca al enfocar y gris translúcida en la pestaña activa.
     val background = when {
-        focused -> Color.White
-        selected -> Color.White.copy(alpha = 0.18f)
+        focused -> Color.White.copy(alpha = 0.16f)
+        selected -> Color.White.copy(alpha = 0.10f)
         else -> Color.Transparent
     }
     val foreground = when {
-        focused -> Color.Black
-        selected -> Color.White
-        else -> Color.White.copy(alpha = 0.75f)
+        focused -> Color.White
+        selected -> Color.White.copy(alpha = 0.90f)
+        else -> Color.White.copy(alpha = 0.70f)
     }
     Box(
         modifier = modifier
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            // Fondo dibujado ya redondeado (sin clip): en la Shield el clip de una capa escalada se perdía.
             .background(background, RoundedCornerShape(50))
+            .border(if (focused) 1.dp else 0.dp, if (focused) Color.White.copy(alpha = 0.28f) else Color.Transparent, RoundedCornerShape(50))
             .onFocusChanged { focused = it.isFocused }
             .tvClickable(onClick = onClick)
             .padding(horizontal = if (label != null) 18.dp else 10.dp, vertical = 7.dp),
@@ -197,7 +187,7 @@ private fun TopBarItem(
                     text = label,
                     color = foreground,
                     style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
+                        fontWeight = if (selected || focused) FontWeight.SemiBold else FontWeight.Medium,
                     ),
                 )
                 // Hay novedades: un punto rojo, sin número (como en Netflix).

@@ -1440,11 +1440,11 @@ private fun PlayerPill(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .clip(shape)
-            .background(if (isSkipButton) Color.White.copy(alpha = 0.95f) else Color.Black.copy(alpha = 0.62f))
+            .background(if (isSkipButton) Color(0xB818181E) else Color.Black.copy(alpha = 0.62f))
             .drawBehind {
                 if (fill != null && fill > 0f) drawRect(Color.White.copy(alpha = 0.28f), size = size.copy(width = size.width * fill))
             }
-            .then(if (isSkipButton) Modifier else Modifier.border(1.5.dp, Color.White.copy(alpha = 0.9f), shape))
+            .border(if (isSkipButton) 1.dp else 1.5.dp, if (isSkipButton) Color.White.copy(alpha = 0.34f) else Color.White.copy(alpha = 0.9f), shape)
             .then(
                 if (onClick != null) {
                     Modifier
@@ -1468,11 +1468,11 @@ private fun PlayerPill(
         if (showOkBadge) {
             Text(
                 text = "OK",
-                color = if (isSkipButton) Color.White else Color.Black,
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                 modifier = Modifier
                     .background(
-                        if (isSkipButton) Color.Black.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.92f),
+                        Color.White.copy(alpha = 0.20f),
                         RoundedCornerShape(4.dp),
                     )
                     .padding(horizontal = 5.dp, vertical = 1.dp),
@@ -1481,11 +1481,11 @@ private fun PlayerPill(
         }
         Text(
             text = text,
-            color = if (isSkipButton) Color.Black else Color.White,
+            color = Color.White,
             style = if (isSkipButton) {
-                MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
             } else {
-                MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
             },
         )
     }
@@ -2020,8 +2020,8 @@ private fun NetflixActionPill(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
-            .clip(shape)
-            .background(if (focused) Color.White else Color.Transparent)
+            .background(if (focused) Color.White.copy(alpha = 0.16f) else Color.Transparent, shape)
+            .border(if (focused) 1.dp else 0.dp, if (focused) Color.White.copy(alpha = 0.28f) else Color.Transparent, shape)
             .onFocusChanged {
                 focused = it.isFocused
                 if (it.isFocused) onFocused()
@@ -2040,15 +2040,15 @@ private fun NetflixActionPill(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = if (focused) Color.Black else Color.White.copy(alpha = 0.88f),
+            tint = if (focused) Color.White else Color.White.copy(alpha = 0.88f),
             modifier = Modifier.size(18.dp),
         )
         Spacer(Modifier.width(8.dp))
         Text(
             text = text,
-            color = if (focused) Color.Black else Color.White.copy(alpha = 0.92f),
+            color = if (focused) Color.White else Color.White.copy(alpha = 0.92f),
             style = MaterialTheme.typography.labelLarge.copy(
-                fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
+                fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Medium,
             ),
             maxLines = 1,
         )

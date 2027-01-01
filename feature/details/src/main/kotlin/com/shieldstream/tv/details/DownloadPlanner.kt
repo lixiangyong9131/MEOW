@@ -18,6 +18,7 @@ import com.shieldstream.tv.model.StreamSource
 import com.shieldstream.tv.model.WatchProgress
 import com.shieldstream.tv.strings.R as StringsR
 import com.shieldstream.tv.strings.Texts
+import com.shieldstream.tv.strings.episodeLabel
 import com.shieldstream.tv.strings.shortEpisodeCode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -154,7 +155,7 @@ class DownloadPlanner @Inject constructor(
                                     itemId = item.id,
                                     type = item.type,
                                     title = item.title,
-                                    episodeLabel = episode?.let { "${texts.shortEpisodeCode(it)} · ${it.title}" },
+                                    episodeLabel = episode?.let { texts.episodeLabel(it) },
                                     season = episode?.season,
                                     episode = episode?.number,
                                     imdbId = item.imdbId,

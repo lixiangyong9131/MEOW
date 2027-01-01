@@ -34,12 +34,15 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import coil.compose.AsyncImage
 import coil.imageLoader
+import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import coil.size.Scale
@@ -270,13 +273,12 @@ fun AmbientBackdropImage(
 }
 
 /**
- * Renders the full-screen TV hero backdrop (ambient blurred wash + right-side sharp feathered
- * artwork + horizontal/vertical scrims) baked once on Coil's background thread into a single flat
- * opaque bitmap.
+ * Renders the full-screen TV hero backdrop as two pre-baked layers (small ARGB_8888 ambient wash
+ * with scrims + native-1080p ARGB_8888 feathered hero artwork with scrims baked pre-DST_IN).
  *
- * Drawing a single opaque bitmap eliminates runtime `CompositingStrategy.Offscreen` FBOs,
- * `BlendMode.DstIn` passes, and multi-layer alpha-blended scrims that saturate low-end TV GPUs
- * (such as Mali-G31 on 1080p Android TVs).
+ * Drawing two plain bitmaps eliminates runtime `CompositingStrategy.Offscreen` FBOs,
+ * `BlendMode.DstIn` passes, and multi-layer scrims while avoiding the 1.5x bilinear upscaling
+ * blur of a 720p full-screen bake on 1080p Android TVs.
  */
 @Composable
 fun BakedHeroBackdropImage(
@@ -317,53 +319,121 @@ fun BakedHeroBackdropImage(
         )
     }
     val memKey = "$url|${transformation.cacheKey}"
-    var settledBitmap by remember {
-        mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(getCachedHeroBitmap(memKey))
+    var settledAssets by remember {
+        mutableStateOf<BakedHeroAssets?>(getCachedHeroAssets(memKey))
     }
     LaunchedEffect(memKey, publishForRail, context) {
-        getCachedHeroBitmap(memKey)?.let { cached ->
-            settledBitmap = cached
-            if (publishForRail) {
-                getCachedRailStrips(url)?.let { HeroBackdropSync.publish(url, it) }
+        val cachedHero = getCachedHeroBitmap(memKey)
+        val cachedAmbient = getCachedAmbientBitmap(memKey)
+        val cachedStrips = if (publishForRail) getCachedRailStrips(url) else null
+        if (cachedHero != null && cachedAmbient != null && (!publishForRail || cachedStrips != null)) {
+            if (publishForRail && cachedStrips != null) {
+                HeroBackdropSync.publish(url, cachedStrips)
             }
+            settledAssets = BakedHeroAssets(ambient = cachedAmbient, hero = cachedHero)
             return@LaunchedEffect
         }
-        val request = ImageRequest.Builder(context)
-            .data(url)
-            // Keep vertical 2:3 posters at crisp native width (~640x960 FIT) without decoding oversized 960x1440.
-            .size(HeroInputWidth, HeroInputHeight)
-            .scale(Scale.FIT)
-            .allowHardware(false)
-            .transformations(transformation)
-            .crossfade(false)
-            .build()
-        val result = context.imageLoader.execute(request)
-        if (result is SuccessResult) {
-            val bmp = result.drawable.toBitmap().asImageBitmap()
-            putCachedHeroBitmap(memKey, bmp)
-            // Swap hero backdrop and left-rail strips on the exact same main-thread turn so there
-            // is never a visible split between the sidebar and main artwork.
-            if (publishForRail) {
-                getCachedRailStrips(url)?.let { HeroBackdropSync.publish(url, it) }
+        suspend fun loadHero(policy: CachePolicy): SuccessResult? {
+            val request = ImageRequest.Builder(context)
+                .data(url)
+                // Decode vertical 2:3 posters at >= 1:1 native 1080p hero width without upscaling.
+                .size(HeroInputWidth, HeroInputHeight)
+                .scale(Scale.FIT)
+                .allowHardware(false)
+                .memoryCachePolicy(policy)
+                .transformations(transformation)
+                .crossfade(false)
+                .build()
+            return context.imageLoader.execute(request) as? SuccessResult
+        }
+        var result = loadHero(CachePolicy.ENABLED)
+        if (result != null && (getCachedAmbientBitmap(memKey) == null || (publishForRail && getCachedRailStrips(url) == null))) {
+            // Coil returned a memory-cached hero after the bounded side caches evicted its companions.
+            result = loadHero(CachePolicy.WRITE_ONLY) ?: result
+        }
+        if (result != null) {
+            val heroBmp = result.drawable.toBitmap().asImageBitmap()
+            putCachedHeroBitmap(memKey, heroBmp)
+            val ambientBmp = getCachedAmbientBitmap(memKey)
+            if (ambientBmp != null) {
+                // Swap ambient backdrop, sharp hero, and left-rail strips on the exact same
+                // main-thread turn so there is never a visible split.
+                if (publishForRail) {
+                    getCachedRailStrips(url)?.let { HeroBackdropSync.publish(url, it) }
+                }
+                settledAssets = BakedHeroAssets(ambient = ambientBmp, hero = heroBmp)
             }
-            settledBitmap = bmp
         }
     }
-    val bmp = settledBitmap
-    if (bmp != null) {
-        Image(
-            bitmap = bmp,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = modifier,
-        )
+    val assets = settledAssets
+    if (assets != null) {
+        Box(modifier) {
+            Image(
+                bitmap = assets.ambient,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Image(
+                bitmap = assets.hero,
+                contentDescription = null,
+                contentScale = ContentScale.FillBounds,
+                modifier = Modifier.layout { measurable, constraints ->
+                    val rect = computeHeroLayoutRect(
+                        canvasW = constraints.maxWidth,
+                        canvasH = constraints.maxHeight,
+                        stageHeightFraction = stageHeightFraction,
+                        heroWidthFraction = heroWidthFraction,
+                        topPaddingFraction = topPaddingFraction,
+                        endPaddingFraction = endPaddingFraction,
+                    )
+                    val placeable = measurable.measure(Constraints.fixed(rect.width, rect.height))
+                    layout(constraints.maxWidth, constraints.maxHeight) {
+                        placeable.place(rect.left, rect.top)
+                    }
+                },
+            )
+        }
     }
 }
 
-private const val BakedHeroWidth = 1280
-private const val BakedHeroHeight = 720
-private const val HeroInputWidth = 640
-private const val HeroInputHeight = 960
+internal data class HeroLayoutRect(
+    val left: Int,
+    val top: Int,
+    val width: Int,
+    val height: Int,
+)
+
+internal fun computeHeroLayoutRect(
+    canvasW: Int,
+    canvasH: Int,
+    stageHeightFraction: Float,
+    heroWidthFraction: Float,
+    topPaddingFraction: Float,
+    endPaddingFraction: Float,
+): HeroLayoutRect {
+    val safeW = canvasW.coerceAtLeast(1)
+    val safeH = canvasH.coerceAtLeast(1)
+    val stageH = (safeH * stageHeightFraction).toInt().coerceIn(1, safeH)
+    val topPad = (safeH * topPaddingFraction).toInt().coerceIn(0, stageH - 1)
+    val endPad = (safeW * endPaddingFraction).toInt().coerceIn(0, safeW - 1)
+    val heroW = (safeW * heroWidthFraction).toInt().coerceIn(1, safeW)
+    val heroH = (stageH - topPad).coerceAtLeast(1)
+    val heroLeft = (safeW - endPad - heroW).coerceAtLeast(0)
+    return HeroLayoutRect(left = heroLeft, top = topPad, width = heroW, height = heroH)
+}
+
+private data class BakedHeroAssets(
+    val ambient: androidx.compose.ui.graphics.ImageBitmap,
+    val hero: androidx.compose.ui.graphics.ImageBitmap,
+)
+
+private const val NativeHeroCanvasWidth = 1920
+private const val NativeHeroCanvasHeight = 1080
+private const val HeroInputWidth = 960
+private const val HeroInputHeight = 1440
+private const val AmbientBakedWidth = 320
+private const val AmbientBakedHeight = 180
 private const val AmbientWidth = 160
 private const val AmbientHeight = 90
 private const val AmbientRadius = 9
@@ -389,12 +459,16 @@ object HeroBackdropSync {
 
 // Zero-overhead WeakReference indexes so revisiting a hero swaps on the exact same frame as the title
 // without holding extra memory (Coil's MemoryCache remains the single owner of hero bitmaps).
-private val bakedHeroWeakCache = object : LinkedHashMap<String, WeakReference<androidx.compose.ui.graphics.ImageBitmap>>(16, 0.75f, true) {
-    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, WeakReference<androidx.compose.ui.graphics.ImageBitmap>>?): Boolean = size > 16
+private val bakedHeroWeakCache = object : LinkedHashMap<String, WeakReference<androidx.compose.ui.graphics.ImageBitmap>>(12, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, WeakReference<androidx.compose.ui.graphics.ImageBitmap>>?): Boolean = size > 12
 }
 
-private val railStripsCache = object : LinkedHashMap<String, RailAmbientStrips>(12, 0.75f, true) {
-    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, RailAmbientStrips>?): Boolean = size > 12
+private val ambientBackdropCache = object : LinkedHashMap<String, androidx.compose.ui.graphics.ImageBitmap>(14, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, androidx.compose.ui.graphics.ImageBitmap>?): Boolean = size > 14
+}
+
+private val railStripsCache = object : LinkedHashMap<String, RailAmbientStrips>(14, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, RailAmbientStrips>?): Boolean = size > 14
 }
 
 private fun getCachedHeroBitmap(key: String): androidx.compose.ui.graphics.ImageBitmap? = synchronized(bakedHeroWeakCache) {
@@ -403,6 +477,20 @@ private fun getCachedHeroBitmap(key: String): androidx.compose.ui.graphics.Image
 
 private fun putCachedHeroBitmap(key: String, bitmap: androidx.compose.ui.graphics.ImageBitmap) = synchronized(bakedHeroWeakCache) {
     bakedHeroWeakCache[key] = WeakReference(bitmap)
+}
+
+private fun getCachedAmbientBitmap(key: String): androidx.compose.ui.graphics.ImageBitmap? = synchronized(ambientBackdropCache) {
+    ambientBackdropCache[key]
+}
+
+private fun putCachedAmbientBitmap(key: String, bitmap: androidx.compose.ui.graphics.ImageBitmap) = synchronized(ambientBackdropCache) {
+    ambientBackdropCache[key] = bitmap
+}
+
+private fun getCachedHeroAssets(key: String): BakedHeroAssets? {
+    val hero = getCachedHeroBitmap(key) ?: return null
+    val ambient = getCachedAmbientBitmap(key) ?: return null
+    return BakedHeroAssets(ambient = ambient, hero = hero)
 }
 
 private fun getCachedRailStrips(url: String): RailAmbientStrips? = synchronized(railStripsCache) {
@@ -427,7 +515,7 @@ private class BakedHeroBackdropTransformation(
     private val bottomScrimAlpha: Float,
 ) : Transformation {
     override val cacheKey: String =
-        "bakedHero-$BakedHeroWidth-$BakedHeroHeight-" +
+        "bakedHeroV2-$NativeHeroCanvasWidth-$NativeHeroCanvasHeight-" +
             "${fmtFrac(stageHeightFraction)}-${fmtFrac(heroWidthFraction)}-" +
             "${fmtFrac(topPaddingFraction)}-${fmtFrac(endPaddingFraction)}-" +
             "${fmtFrac(verticalBias)}-${fmtFrac(leftScrimAlpha)}-" +
@@ -441,83 +529,44 @@ private class BakedHeroBackdropTransformation(
         } else {
             input
         }
-        val out = Bitmap.createBitmap(BakedHeroWidth, BakedHeroHeight, Bitmap.Config.RGB_565)
-        val canvas = Canvas(out)
+        val fullCacheKey = "$sourceUrl|$cacheKey"
 
-        // 1. Blurred ambient wash computed at 160x90 (9x fewer pixels than 480x270) and bilinearly upscaled.
-        // Also derive both tiny (54x90, ~19 KB) pre-feathered rail strips from the same blur pass so
-        // NavRail updates atomically with the main backdrop with zero split loading.
+        // 1. Blurred ambient wash computed at 160x90 and cached with scrims baked at 320x180 ARGB_8888.
+        // Also derive 1:1 spatially matched pre-feathered rail strips using quintic smootherstep so
+        // NavRail keeps its frosted blurred panel look with zero Mach-band vertical divider seam.
         val ambient = buildAmbientBitmap(safeInput)
         val collapsedStrip = buildFeatheredRailStrip(
             ambient = ambient,
-            featherStartFraction = 54f / 136f,
+            cropFraction = 168f / 960f,
+            stripWidthPx = 64,
+            featherStartFraction = 40f / 168f,
             topScrimAlpha = 0.14f,
             midScrimAlpha = 0.44f,
             bottomScrimAlpha = 0.72f,
-            frostAlpha = 0.06f,
+            darkenAlpha = 0.16f,
+            frostAlpha = 0.03f,
         ).asImageBitmap()
         val expandedStrip = buildFeatheredRailStrip(
             ambient = ambient,
-            featherStartFraction = 216f / 316f,
+            cropFraction = 400f / 960f,
+            stripWidthPx = 128,
+            featherStartFraction = 196f / 400f,
             topScrimAlpha = 0.14f,
             midScrimAlpha = 0.44f,
             bottomScrimAlpha = 0.72f,
-            frostAlpha = 0.10f,
+            darkenAlpha = 0.28f,
+            frostAlpha = 0.06f,
         ).asImageBitmap()
         putCachedRailStrips(sourceUrl, RailAmbientStrips(collapsed = collapsedStrip, expanded = expandedStrip))
-        canvas.drawBitmap(ambient, null, Rect(0, 0, BakedHeroWidth, BakedHeroHeight), filterPaint)
+
+        val ambientWithScrims = Bitmap.createBitmap(AmbientBakedWidth, AmbientBakedHeight, Bitmap.Config.ARGB_8888)
+        val ambientCanvas = Canvas(ambientWithScrims)
+        ambientCanvas.drawBitmap(ambient, null, Rect(0, 0, AmbientBakedWidth, AmbientBakedHeight), filterPaint)
         ambient.recycle()
-
-        // 2. Right-side sharp hero artwork pre-feathered directly into an off-thread Bitmap (no runtime GPU FBO).
-        val stageH = (BakedHeroHeight * stageHeightFraction).toInt().coerceIn(1, BakedHeroHeight)
-        val topPad = (BakedHeroHeight * topPaddingFraction).toInt().coerceIn(0, stageH - 1)
-        val endPad = (BakedHeroWidth * endPaddingFraction).toInt().coerceIn(0, BakedHeroWidth - 1)
-        val heroW = (BakedHeroWidth * heroWidthFraction).toInt().coerceIn(1, BakedHeroWidth)
-        val heroH = (stageH - topPad).coerceAtLeast(1)
-        val heroLeft = (BakedHeroWidth - endPad - heroW).coerceAtLeast(0)
-
-        val heroBitmap = Bitmap.createBitmap(heroW, heroH, Bitmap.Config.ARGB_8888)
-        val heroCanvas = Canvas(heroBitmap)
-        val srcRect = centerCropRect(safeInput.width, safeInput.height, heroW, heroH, verticalBias)
-        heroCanvas.drawBitmap(safeInput, srcRect, Rect(0, 0, heroW, heroH), filterPaint)
-
-        val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
-            xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
-        }
-        maskPaint.shader = if (endPad > 0) {
-            LinearGradient(
-                0f, 0f, heroW.toFloat(), 0f,
-                intArrayOf(0x00FFFFFF, 0xA6FFFFFF.toInt(), 0xFFFFFFFF.toInt(), 0xFFFFFFFF.toInt(), 0x00FFFFFF),
-                floatArrayOf(0f, 0.28f, 0.45f, 0.78f, 1f),
-                Shader.TileMode.CLAMP,
-            )
-        } else {
-            LinearGradient(
-                0f, 0f, heroW.toFloat(), 0f,
-                intArrayOf(0x00FFFFFF, 0xA6FFFFFF.toInt(), 0xFFFFFFFF.toInt()),
-                floatArrayOf(0f, 0.26f, 0.44f),
-                Shader.TileMode.CLAMP,
-            )
-        }
-        heroCanvas.drawRect(0f, 0f, heroW.toFloat(), heroH.toFloat(), maskPaint)
-
-        val topColor = if (topPad > 0) 0x00FFFFFF else 0xFFFFFFFF.toInt()
-        maskPaint.shader = LinearGradient(
-            0f, 0f, 0f, heroH.toFloat(),
-            intArrayOf(topColor, 0xFFFFFFFF.toInt(), 0xFFFFFFFF.toInt(), 0x00FFFFFF),
-            floatArrayOf(0f, 0.14f, 0.68f, 1f),
-            Shader.TileMode.CLAMP,
-        )
-        heroCanvas.drawRect(0f, 0f, heroW.toFloat(), heroH.toFloat(), maskPaint)
-
-        canvas.drawBitmap(heroBitmap, heroLeft.toFloat(), topPad.toFloat(), filterPaint)
-        heroBitmap.recycle()
-
-        // 3. Bake left horizontal scrim and full vertical scrim directly into the opaque output bitmap.
         val scrimPaint = Paint(Paint.DITHER_FLAG)
         if (leftScrimAlpha > 0f) {
             scrimPaint.shader = LinearGradient(
-                0f, 0f, BakedHeroWidth.toFloat(), 0f,
+                0f, 0f, AmbientBakedWidth.toFloat(), 0f,
                 intArrayOf(
                     argbBlack(leftScrimAlpha),
                     argbBlack(leftScrimMidAlpha),
@@ -526,10 +575,10 @@ private class BakedHeroBackdropTransformation(
                 floatArrayOf(0f, 0.32f, 0.56f),
                 Shader.TileMode.CLAMP,
             )
-            canvas.drawRect(0f, 0f, BakedHeroWidth.toFloat(), BakedHeroHeight.toFloat(), scrimPaint)
+            ambientCanvas.drawRect(0f, 0f, AmbientBakedWidth.toFloat(), AmbientBakedHeight.toFloat(), scrimPaint)
         }
         scrimPaint.shader = LinearGradient(
-            0f, 0f, 0f, BakedHeroHeight.toFloat(),
+            0f, 0f, 0f, AmbientBakedHeight.toFloat(),
             intArrayOf(
                 argbBlack(0.14f),
                 argbBlack(0.44f),
@@ -538,10 +587,81 @@ private class BakedHeroBackdropTransformation(
             floatArrayOf(0f, 0.52f, 1f),
             Shader.TileMode.CLAMP,
         )
-        canvas.drawRect(0f, 0f, BakedHeroWidth.toFloat(), BakedHeroHeight.toFloat(), scrimPaint)
+        ambientCanvas.drawRect(0f, 0f, AmbientBakedWidth.toFloat(), AmbientBakedHeight.toFloat(), scrimPaint)
+        putCachedAmbientBitmap(fullCacheKey, ambientWithScrims.asImageBitmap())
+
+        // 2. Native-1080p right-side sharp hero artwork with matching scrims applied before DST_IN
+        // feathering (mathematically identical by distributive law to compositing scrims on top).
+        val rect = computeHeroLayoutRect(
+            canvasW = NativeHeroCanvasWidth,
+            canvasH = NativeHeroCanvasHeight,
+            stageHeightFraction = stageHeightFraction,
+            heroWidthFraction = heroWidthFraction,
+            topPaddingFraction = topPaddingFraction,
+            endPaddingFraction = endPaddingFraction,
+        )
+        val heroBitmap = Bitmap.createBitmap(rect.width, rect.height, Bitmap.Config.ARGB_8888)
+        val heroCanvas = Canvas(heroBitmap)
+        val srcRect = centerCropRect(safeInput.width, safeInput.height, rect.width, rect.height, verticalBias)
+        heroCanvas.drawBitmap(safeInput, srcRect, Rect(0, 0, rect.width, rect.height), filterPaint)
+
+        if (leftScrimAlpha > 0f) {
+            scrimPaint.shader = LinearGradient(
+                -rect.left.toFloat(), 0f, (NativeHeroCanvasWidth - rect.left).toFloat(), 0f,
+                intArrayOf(
+                    argbBlack(leftScrimAlpha),
+                    argbBlack(leftScrimMidAlpha),
+                    0x00000000,
+                ),
+                floatArrayOf(0f, 0.32f, 0.56f),
+                Shader.TileMode.CLAMP,
+            )
+            heroCanvas.drawRect(0f, 0f, rect.width.toFloat(), rect.height.toFloat(), scrimPaint)
+        }
+        scrimPaint.shader = LinearGradient(
+            0f, -rect.top.toFloat(), 0f, (NativeHeroCanvasHeight - rect.top).toFloat(),
+            intArrayOf(
+                argbBlack(0.14f),
+                argbBlack(0.44f),
+                argbBlack(bottomScrimAlpha),
+            ),
+            floatArrayOf(0f, 0.52f, 1f),
+            Shader.TileMode.CLAMP,
+        )
+        heroCanvas.drawRect(0f, 0f, rect.width.toFloat(), rect.height.toFloat(), scrimPaint)
+
+        val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+        }
+        val hasEndPad = endPaddingFraction > 0f
+        maskPaint.shader = if (hasEndPad) {
+            LinearGradient(
+                0f, 0f, rect.width.toFloat(), 0f,
+                intArrayOf(0x00FFFFFF, 0xB3FFFFFF.toInt(), 0xFFFFFFFF.toInt(), 0xFFFFFFFF.toInt(), 0x00FFFFFF),
+                floatArrayOf(0f, 0.16f, 0.28f, 0.86f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        } else {
+            LinearGradient(
+                0f, 0f, rect.width.toFloat(), 0f,
+                intArrayOf(0x00FFFFFF, 0xB3FFFFFF.toInt(), 0xFFFFFFFF.toInt()),
+                floatArrayOf(0f, 0.16f, 0.28f),
+                Shader.TileMode.CLAMP,
+            )
+        }
+        heroCanvas.drawRect(0f, 0f, rect.width.toFloat(), rect.height.toFloat(), maskPaint)
+
+        val topColor = if (rect.top > 0) 0x00FFFFFF else 0xFFFFFFFF.toInt()
+        maskPaint.shader = LinearGradient(
+            0f, 0f, 0f, rect.height.toFloat(),
+            intArrayOf(topColor, 0xFFFFFFFF.toInt(), 0xFFFFFFFF.toInt(), 0x00FFFFFF),
+            floatArrayOf(0f, 0.08f, 0.76f, 1f),
+            Shader.TileMode.CLAMP,
+        )
+        heroCanvas.drawRect(0f, 0f, rect.width.toFloat(), rect.height.toFloat(), maskPaint)
 
         if (safeInput !== input) safeInput.recycle()
-        return out
+        return heroBitmap
     }
 }
 
@@ -650,10 +770,13 @@ private class RailAmbientTransformation(
         val ambient = buildAmbientBitmap(input)
         return buildFeatheredRailStrip(
             ambient = ambient,
+            cropFraction = 400f / 960f,
+            stripWidthPx = 128,
             featherStartFraction = featherStartFraction,
             topScrimAlpha = topScrimAlpha,
             midScrimAlpha = midScrimAlpha,
             bottomScrimAlpha = bottomScrimAlpha,
+            darkenAlpha = 0.22f,
             frostAlpha = frostAlpha,
         ).also { ambient.recycle() }
     }
@@ -661,23 +784,28 @@ private class RailAmbientTransformation(
 
 private fun buildFeatheredRailStrip(
     ambient: Bitmap,
+    cropFraction: Float,
+    stripWidthPx: Int,
     featherStartFraction: Float,
     topScrimAlpha: Float,
     midScrimAlpha: Float,
     bottomScrimAlpha: Float,
+    darkenAlpha: Float,
     frostAlpha: Float,
 ): Bitmap {
-    val strip = Bitmap.createBitmap(RailStripWidth, AmbientHeight, Bitmap.Config.ARGB_8888)
+    val safeW = stripWidthPx.coerceAtLeast(2)
+    val srcW = (ambient.width * cropFraction).toInt().coerceIn(1, ambient.width)
+    val strip = Bitmap.createBitmap(safeW, AmbientHeight, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(strip)
     val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
     canvas.drawBitmap(
         ambient,
-        Rect(0, 0, RailStripWidth, AmbientHeight),
-        RectF(0f, 0f, RailStripWidth.toFloat(), AmbientHeight.toFloat()),
+        Rect(0, 0, srcW, AmbientHeight),
+        RectF(0f, 0f, safeW.toFloat(), AmbientHeight.toFloat()),
         paint,
     )
 
-    // Vertical darkening scrim + subtle white frost tint baked directly on CPU.
+    // Vertical darkening scrim + uniform dark tint + subtle white frost tint baked directly on CPU.
     val scrim = Paint(Paint.DITHER_FLAG)
     scrim.shader = LinearGradient(
         0f, 0f, 0f, AmbientHeight.toFloat(),
@@ -685,45 +813,52 @@ private fun buildFeatheredRailStrip(
         floatArrayOf(0f, 0.52f, 1f),
         Shader.TileMode.CLAMP,
     )
-    canvas.drawRect(0f, 0f, RailStripWidth.toFloat(), AmbientHeight.toFloat(), scrim)
+    canvas.drawRect(0f, 0f, safeW.toFloat(), AmbientHeight.toFloat(), scrim)
+
+    if (darkenAlpha > 0.001f) {
+        scrim.shader = null
+        scrim.color = argbBlack(darkenAlpha)
+        canvas.drawRect(0f, 0f, safeW.toFloat(), AmbientHeight.toFloat(), scrim)
+    }
 
     if (frostAlpha > 0.001f) {
         val peak = (frostAlpha * 255f).toInt().coerceIn(0, 255)
-        val mid = (frostAlpha * 0.5f * 255f).toInt().coerceIn(0, 255)
+        val mid = (frostAlpha * 0.45f * 255f).toInt().coerceIn(0, 255)
         scrim.shader = LinearGradient(
-            0f, 0f, RailStripWidth.toFloat(), 0f,
+            0f, 0f, safeW.toFloat(), 0f,
             intArrayOf((peak shl 24) or 0x00FFFFFF, (mid shl 24) or 0x00FFFFFF, 0x00FFFFFF),
-            floatArrayOf(0f, 0.65f, 1f),
+            floatArrayOf(0f, 0.55f, 1f),
             Shader.TileMode.CLAMP,
         )
-        canvas.drawRect(0f, 0f, RailStripWidth.toFloat(), AmbientHeight.toFloat(), scrim)
+        canvas.drawRect(0f, 0f, safeW.toFloat(), AmbientHeight.toFloat(), scrim)
     }
 
-    // Bake smooth horizontal alpha feather straight into pixels (zero runtime DstIn / FBO).
-    val rowPixels = IntArray(RailStripWidth * AmbientHeight)
-    strip.getPixels(rowPixels, 0, RailStripWidth, 0, 0, RailStripWidth, AmbientHeight)
+    // Bake quintic smootherstep horizontal alpha feather (C2 continuous: zero 1st & 2nd derivative
+    // at both ends so there is no Mach-band vertical divider line).
+    val rowPixels = IntArray(safeW * AmbientHeight)
+    strip.getPixels(rowPixels, 0, safeW, 0, 0, safeW, AmbientHeight)
     val start = featherStartFraction.coerceIn(0f, 0.99f)
     val span = (1f - start).coerceAtLeast(0.01f)
-    val alphaLut = IntArray(RailStripWidth) { x ->
-        val fx = x.toFloat() / (RailStripWidth - 1).coerceAtLeast(1)
+    val alphaLut = IntArray(safeW) { x ->
+        val fx = x.toFloat() / (safeW - 1).coerceAtLeast(1)
         val a = if (fx <= start) {
             1f
         } else {
             val t = ((fx - start) / span).coerceIn(0f, 1f)
-            val inv = 1f - t
-            inv * inv
+            val s = t * t * t * (t * (t * 6f - 15f) + 10f)
+            1f - s
         }
         (a * 255f).toInt().coerceIn(0, 255)
     }
     for (y in 0 until AmbientHeight) {
-        val base = y * RailStripWidth
-        for (x in 0 until RailStripWidth) {
+        val base = y * safeW
+        for (x in 0 until safeW) {
             val px = rowPixels[base + x]
             val outA = (((px ushr 24) * alphaLut[x]) + 127) / 255
             rowPixels[base + x] = (outA shl 24) or (px and 0x00FFFFFF)
         }
     }
-    strip.setPixels(rowPixels, 0, RailStripWidth, 0, 0, RailStripWidth, AmbientHeight)
+    strip.setPixels(rowPixels, 0, safeW, 0, 0, safeW, AmbientHeight)
     return strip
 }
 

@@ -417,13 +417,14 @@ private fun NetflixSettingsLayout(
                         .width(tabWidth)
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(50))
-                        .background(Color.White),
+                        .background(Color.White.copy(alpha = 0.16f))
+                        .border(1.dp, Color.White.copy(alpha = 0.26f), RoundedCornerShape(50)),
                 )
                 Row(Modifier.fillMaxSize()) {
                     SettingsSectionTab.entries.forEach { tab ->
                         val selected = tab == activeTab
                         val textColor by animateColorAsState(
-                            targetValue = if (selected) Color.Black else Color.White.copy(alpha = 0.78f),
+                            targetValue = if (selected) Color.White else Color.White.copy(alpha = 0.65f),
                             animationSpec = tween(160),
                             label = "mobileSettingsTabText",
                         )
@@ -440,7 +441,7 @@ private fun NetflixSettingsLayout(
                                 text = localizedStringResource(tab.labelRes),
                                 color = textColor,
                                 style = MaterialTheme.typography.labelLarge.copy(
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                 ),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -547,7 +548,7 @@ private fun NetflixSettingsLayout(
                         .width(3.dp)
                         .height(20.dp)
                         .clip(RoundedCornerShape(2.dp))
-                        .background(SettingsRed),
+                        .background(Color.White),
                 )
             }
             Spacer(Modifier.weight(1f))
@@ -608,15 +609,10 @@ private fun SettingsNavTabRow(
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
-        targetValue = if (focused) 1.02f else 1f,
-        animationSpec = tween(140),
-        label = "navTabScale",
-    )
     val bg by animateColorAsState(
         targetValue = when {
-            focused -> Color.White
-            selected -> Color.White.copy(alpha = 0.08f)
+            focused -> Color.White.copy(alpha = 0.16f)
+            selected -> Color.White.copy(alpha = 0.06f)
             else -> Color.Transparent
         },
         animationSpec = tween(140),
@@ -624,22 +620,19 @@ private fun SettingsNavTabRow(
     )
     val fg by animateColorAsState(
         targetValue = when {
-            focused -> Color.Black
-            selected -> Color.White
-            else -> Color.White.copy(alpha = 0.65f)
+            focused -> Color.White
+            selected -> Color.White.copy(alpha = 0.88f)
+            else -> Color.White.copy(alpha = 0.56f)
         },
         animationSpec = tween(140),
         label = "navTabFg",
     )
+    val rowShape = RoundedCornerShape(6.dp)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
             .height(48.dp)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
             .onFocusChanged {
                 focused = it.isFocused
                 if (it.isFocused) onFocused()
@@ -652,8 +645,12 @@ private fun SettingsNavTabRow(
                     false
                 }
             }
-            .clip(RoundedCornerShape(6.dp))
-            .background(bg)
+            .background(bg, rowShape)
+            .border(
+                width = if (focused) 1.dp else 0.dp,
+                color = if (focused) Color.White.copy(alpha = 0.24f) else Color.Transparent,
+                shape = rowShape,
+            )
             .tvClickable(onClick = onEnterPane)
             .padding(horizontal = 12.dp),
     ) {
@@ -662,7 +659,7 @@ private fun SettingsNavTabRow(
             text = label,
             color = fg,
             style = MaterialTheme.typography.titleSmall.copy(
-                fontWeight = if (focused || selected) FontWeight.Bold else FontWeight.Medium,
+                fontWeight = if (focused || selected) FontWeight.SemiBold else FontWeight.Medium,
             ),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

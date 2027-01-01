@@ -56,6 +56,24 @@ fun ProvidePivotScroll(leading: Dp, content: @Composable () -> Unit) {
 }
 
 @OptIn(ExperimentalFoundationApi::class)
+private class CenterPivotBringIntoViewSpec(private val leadingPx: Float) : BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+        val childSize = abs(size)
+        val visibleWidth = (containerSize - leadingPx).coerceAtLeast(childSize)
+        val target = leadingPx + (visibleWidth - childSize) / 2f
+        return offset - target
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun ProvideCenterPivotScroll(leading: Dp = 0.dp, content: @Composable () -> Unit) {
+    val px = with(LocalDensity.current) { leading.toPx() }
+    val spec = remember(px) { CenterPivotBringIntoViewSpec(px) }
+    CompositionLocalProvider(LocalBringIntoViewSpec provides spec, content = content)
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 private class MinimalBringIntoViewSpec(private val marginPx: Float) : BringIntoViewSpec {
     override fun calculateScrollDistance(offset: Float, rawSize: Float, containerSize: Float): Float {
         val offset = offset - marginPx

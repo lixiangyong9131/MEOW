@@ -37,4 +37,43 @@ class SoftBackdropTest {
         boxBlur(pixels, 3, 3, radius = 0)
         assertArrayEquals(expected, pixels)
     }
+
+    @Test
+    fun `computeHeroLayoutRect matches 1080p home geometry`() {
+        val rect = computeHeroLayoutRect(
+            canvasW = 1920,
+            canvasH = 1080,
+            stageHeightFraction = 0.78f,
+            heroWidthFraction = 0.40f,
+            topPaddingFraction = 0.022f,
+            endPaddingFraction = 0.075f,
+        )
+        assertEquals(HeroLayoutRect(left = 1008, top = 23, width = 768, height = 819), rect)
+    }
+
+    @Test
+    fun `computeHeroLayoutRect matches 1080p details geometry`() {
+        val rect = computeHeroLayoutRect(
+            canvasW = 1920,
+            canvasH = 1080,
+            stageHeightFraction = 0.96f,
+            heroWidthFraction = 0.43f,
+            topPaddingFraction = 0.030f,
+            endPaddingFraction = 0.075f,
+        )
+        assertEquals(HeroLayoutRect(left = 951, top = 32, width = 825, height = 1004), rect)
+    }
+
+    @Test
+    fun `computeHeroLayoutRect clamps extreme inputs safely`() {
+        val rect = computeHeroLayoutRect(
+            canvasW = 0,
+            canvasH = 0,
+            stageHeightFraction = 2f,
+            heroWidthFraction = 2f,
+            topPaddingFraction = 2f,
+            endPaddingFraction = 2f,
+        )
+        assertEquals(HeroLayoutRect(left = 0, top = 0, width = 1, height = 1), rect)
+    }
 }

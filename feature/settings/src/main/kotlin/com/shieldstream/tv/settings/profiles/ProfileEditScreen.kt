@@ -58,6 +58,7 @@ import kotlinx.coroutines.delay
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.shieldstream.tv.model.Category
 import com.shieldstream.tv.model.ProfileAvatars
+import com.shieldstream.tv.ui.theme.AppColors
 import com.shieldstream.tv.model.ProfileTheme
 import com.shieldstream.tv.model.SubtitlePreference
 import com.shieldstream.tv.settings.HomeCategoriesDialog
@@ -388,16 +389,20 @@ private fun NameField(value: String, onValueChange: (String) -> Unit, modifier: 
 @Composable
 private fun ThemeChoice(theme: ProfileTheme, selected: Boolean, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(50)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .background(
                 when {
-                    focused -> Color.White
-                    selected -> Color.White.copy(alpha = 0.2f)
-                    else -> Color.White.copy(alpha = 0.08f)
+                    focused -> Color.White.copy(alpha = 0.16f)
+                    selected -> Color.White.copy(alpha = 0.12f)
+                    else -> Color.White.copy(alpha = 0.06f)
                 },
-                RoundedCornerShape(50),
+                shape,
+            )
+            .then(
+                if (focused) Modifier.border(1.dp, Color.White.copy(alpha = 0.28f), shape) else Modifier,
             )
             .onFocusChanged { focused = it.isFocused }
             .tvClickable(onClick = onClick)
@@ -407,9 +412,9 @@ private fun ThemeChoice(theme: ProfileTheme, selected: Boolean, onClick: () -> U
         Spacer(Modifier.width(8.dp))
         Text(
             themeLabel(theme),
-            color = if (focused) Color.Black else Color.White,
+            color = Color.White,
             fontSize = 15.sp,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.SemiBold,
         )
     }
 }
@@ -532,19 +537,23 @@ private fun OptionChip(
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(50)
     Text(
         text,
-        color = if (focused) Color.Black else Color.White,
+        color = Color.White,
         fontSize = 16.sp,
-        fontWeight = FontWeight.Bold,
+        fontWeight = FontWeight.SemiBold,
         modifier = modifier
             .background(
                 when {
-                    focused -> Color.White
-                    highlighted -> Color.White.copy(alpha = 0.2f)
-                    else -> Color.White.copy(alpha = 0.08f)
+                    focused -> Color.White.copy(alpha = 0.16f)
+                    highlighted -> Color.White.copy(alpha = 0.12f)
+                    else -> Color.White.copy(alpha = 0.06f)
                 },
-                RoundedCornerShape(50),
+                shape,
+            )
+            .then(
+                if (focused) Modifier.border(1.dp, Color.White.copy(alpha = 0.28f), shape) else Modifier,
             )
             .onFocusChanged {
                 focused = it.isFocused

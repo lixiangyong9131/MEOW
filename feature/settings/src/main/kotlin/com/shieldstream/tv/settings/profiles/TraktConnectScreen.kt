@@ -119,7 +119,7 @@ fun TraktConnectScreen(onDone: () -> Unit, viewModel: TraktConnectViewModel = hi
                                 Modifier.size(40.dp).background(Color(0xFF46D369), RoundedCornerShape(50)),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(AppIcons.Check, contentDescription = null, tint = Color.Black, modifier = Modifier.size(28.dp))
+                                Icon(AppIcons.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
                             }
                             Spacer(Modifier.width(14.dp))
                             Text(

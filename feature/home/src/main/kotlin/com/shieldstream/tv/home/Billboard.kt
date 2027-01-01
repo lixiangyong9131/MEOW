@@ -111,7 +111,7 @@ internal fun FeaturedCarousel(
             .fillMaxWidth()
             .padding(horizontal = 28.dp)
             .clip(CardShape)
-            .border(if (focused) 3.dp else 0.dp, if (focused) Color.White else Color.Transparent, CardShape)
+            .border(if (focused) 2.5.dp else 0.dp, if (focused) Color.White else Color.Transparent, CardShape)
             .onFocusChanged { focused = it.isFocused }
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown || items.size < 2) return@onPreviewKeyEvent false
@@ -384,27 +384,22 @@ private fun CategoryChip(
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focused) 1.07f else 1f, label = "chipScale")
     val shape = RoundedCornerShape(10.dp)
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
             .height(48.dp)
             .widthIn(min = 132.dp)
             // Sin clip: el fondo se dibuja ya con la forma (ver TopBarItem).
             .background(
                 shape = shape,
                 brush = if (focused) {
-                    Brush.verticalGradient(listOf(Color.White, Color.White))
+                    Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.20f), Color.White.copy(alpha = 0.14f)))
                 } else {
                     Brush.verticalGradient(listOf(Color(0xFF2A2C3C), Color(0xFF17181F)))
                 },
             )
-            .border(1.dp, Color.White.copy(alpha = if (focused) 0f else 0.12f), shape)
+            .border(1.dp, if (focused) Color.White.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.10f), shape)
             .onFocusChanged {
                 focused = it.isFocused
                 if (it.isFocused) onFocused()
@@ -414,7 +409,7 @@ private fun CategoryChip(
     ) {
         androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
         if (icon != null) {
-            androidx.compose.material3.Icon(icon, null, tint = if (focused) Color.Black else Color.White, modifier = Modifier.size(22.dp))
+            androidx.compose.material3.Icon(icon, null, tint = Color.White, modifier = Modifier.size(22.dp))
             androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
         }
         Text(
@@ -422,7 +417,7 @@ private fun CategoryChip(
             fontFamily = DisplayFont,
             fontSize = 25.sp,
             letterSpacing = 0.6.sp,
-            color = if (focused) Color.Black else Color.White,
+            color = Color.White,
             maxLines = 1,
         )
         }

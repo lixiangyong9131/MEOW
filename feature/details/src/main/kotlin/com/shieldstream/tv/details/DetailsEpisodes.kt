@@ -382,25 +382,30 @@ private fun SeasonChip(
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
-    // Same filled style as the other chips: faint, brighter when selected, inverted on focus.
     val bg = when {
-        focused -> Color.White
-        selected -> Color.White.copy(alpha = 0.22f)
-        else -> Color.White.copy(alpha = 0.08f)
+        focused -> Color.White.copy(alpha = 0.18f)
+        selected -> Color.White.copy(alpha = 0.12f)
+        else -> Color.White.copy(alpha = 0.06f)
     }
     Text(
         text = label,
         color = when {
-            focused -> Color.Black
-            selected -> Color.White
-            else -> Color.White.copy(alpha = 0.75f)
+            focused || selected -> Color.White
+            else -> Color.White.copy(alpha = 0.72f)
         },
-        style = MaterialTheme.typography.titleSmall.copy(fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium),
+        style = MaterialTheme.typography.titleSmall.copy(fontWeight = if (focused || selected) FontWeight.SemiBold else FontWeight.Medium),
         modifier = modifier
             .onFocusChanged { focused = it.isFocused }
-            .clip(RoundedCornerShape(20.dp))
-            .background(bg)
-            .then(if (!focused && !selected) Modifier.border(1.dp, Color.White.copy(alpha = 0.3f), RoundedCornerShape(20.dp)) else Modifier)
+            .background(bg, RoundedCornerShape(20.dp))
+            .border(
+                width = 1.dp,
+                color = when {
+                    focused -> Color.White.copy(alpha = 0.32f)
+                    selected -> Color.White.copy(alpha = 0.22f)
+                    else -> Color.White.copy(alpha = 0.12f)
+                },
+                shape = RoundedCornerShape(20.dp),
+            )
             .tvClickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 7.dp),
     )
@@ -422,7 +427,6 @@ private fun EpisodeCard(
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focused) 1.06f else 1f, tween(100), label = "episodeScale")
     val shape = RoundedCornerShape(8.dp)
     val watched = progress?.isWatched == true
     val cardWidth = when {
@@ -453,14 +457,19 @@ private fun EpisodeCard(
                 }
             }
             .then(if (enabled) Modifier.tvClickable(onLongClick = onLongClick, onClick = onClick) else Modifier.tvClickable(enabled = false) {})
-            .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(shape)
-            .background(if (selected || focused) Color(0xFF2E2E34) else Color(0xFF1C1C20))
+            .background(
+                when {
+                    focused -> Color.White.copy(alpha = 0.20f)
+                    selected -> Color.White.copy(alpha = 0.11f)
+                    else -> Color.White.copy(alpha = 0.05f)
+                },
+            )
             .then(
                 when {
-                    focused -> Modifier.border(2.dp, Color.White, shape)
-                    selected -> Modifier.border(1.dp, Color.White.copy(alpha = 0.4f), shape)
-                    download?.isDone == true -> Modifier.border(1.dp, AppColors.Accent.copy(alpha = 0.72f), shape)
+                    focused -> Modifier.border(1.5.dp, Color.White.copy(alpha = 0.45f), shape)
+                    selected -> Modifier.border(1.dp, Color.White.copy(alpha = 0.26f), shape)
+                    download?.isDone == true -> Modifier.border(1.dp, Color.White.copy(alpha = 0.28f), shape)
                     else -> Modifier
                 },
             ),
@@ -476,9 +485,13 @@ private fun EpisodeCard(
             ) {
                 Text(
                     text = "${episode.number}",
-                    color = if (watched) Green else if (selected || focused) Color.White else Color.White.copy(alpha = 0.88f),
+                    color = when {
+                        watched -> Green
+                        focused || selected -> Color.White
+                        else -> Color.White.copy(alpha = 0.72f)
+                    },
                     style = (if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge)
-                        .copy(fontWeight = FontWeight.Bold),
+                        .copy(fontWeight = FontWeight.SemiBold),
                 )
                 if (watched) {
                     Spacer(Modifier.height(2.dp))

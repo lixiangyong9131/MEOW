@@ -1,5 +1,6 @@
 package com.shieldstream.tv.ui.component
 
+import com.shieldstream.tv.ui.theme.AppColors
 import com.shieldstream.tv.ui.theme.AppShapes
 import com.shieldstream.tv.ui.theme.LocalAdaptiveLayout
 import com.shieldstream.tv.ui.theme.LocalLightweightUi
@@ -59,32 +60,27 @@ fun TvButton(
     val duration = if (lightweight) 0 else 150
     val solidDefault = emphasis == TvButtonEmphasis.Primary && !adaptive.isTv
     val targetBg = when {
-        focused -> Color.White
-        solidDefault -> Color.White
-        emphasis == TvButtonEmphasis.Primary -> Color.White.copy(alpha = 0.26f)
-        else -> Color.White.copy(alpha = 0.14f)
+        focused || solidDefault -> Color.White.copy(alpha = 0.20f)
+        emphasis == TvButtonEmphasis.Primary -> Color.White.copy(alpha = 0.10f)
+        else -> Color.White.copy(alpha = 0.06f)
     }
-    val targetFg = when {
-        focused || solidDefault -> Color.Black
-        else -> Color.White
+    val targetFg = if (focused || solidDefault || emphasis == TvButtonEmphasis.Primary) Color.White else Color.White.copy(alpha = 0.82f)
+    val targetBorder = when {
+        focused || solidDefault -> Color.White.copy(alpha = 0.34f)
+        emphasis == TvButtonEmphasis.Primary && adaptive.isTv -> Color.White.copy(alpha = 0.18f)
+        else -> Color.White.copy(alpha = 0.10f)
     }
     val background by animateColorAsState(targetBg, tween(duration), label = "buttonBackground")
     val content by animateColorAsState(targetFg, tween(duration), label = "buttonContent")
+    val borderColor by animateColorAsState(targetBorder, tween(duration), label = "buttonBorder")
     val shape = RoundedCornerShape(8.dp)
 
     Row(
         modifier = modifier
             .onFocusChanged { focused = it.isFocused }
             .tvClickable(enabled = enabled, onClick = onClick)
-            .clip(shape)
-            .background(background)
-            .then(
-                if (emphasis == TvButtonEmphasis.Primary && !focused && adaptive.isTv) {
-                    Modifier.border(1.dp, Color.White.copy(alpha = 0.35f), shape)
-                } else {
-                    Modifier
-                },
-            )
+            .background(background, shape)
+            .border(1.dp, borderColor, shape)
             .padding(
                 start = if (adaptive.isPhone) 11.dp else 22.dp,
                 end = if (adaptive.isPhone) 15.dp else 22.dp,

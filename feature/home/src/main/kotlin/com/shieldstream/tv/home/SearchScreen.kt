@@ -796,11 +796,11 @@ fun SearchScreen(
                         }
                         .clip(RoundedCornerShape(8.dp))
                         .background(
-                            if (searchBoxFocused && !systemKeyboard) Color.White else Color(0xFF1C1C1F),
+                            if (searchBoxFocused && !systemKeyboard) Color.White.copy(alpha = 0.16f) else Color(0xFF1C1C1F),
                         )
                         .border(
                             width = 1.dp,
-                            color = if (systemKeyboard || searchBoxFocused) Color.White else Color.White.copy(alpha = 0.16f),
+                            color = if (systemKeyboard || searchBoxFocused) Color.White.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.12f),
                             shape = RoundedCornerShape(8.dp),
                         )
                         .trackLeftFocus(leftFocusTracker, searchBoxRequester)
@@ -838,7 +838,7 @@ fun SearchScreen(
                         .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    val iconTint = if (searchBoxFocused && !systemKeyboard) Color.Black else Color.White.copy(alpha = 0.7f)
+                    val iconTint = if (searchBoxFocused && !systemKeyboard) Color.White else Color.White.copy(alpha = 0.7f)
                     Icon(AppIcons.Search, contentDescription = null, tint = iconTint, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
@@ -854,7 +854,7 @@ fun SearchScreen(
                             readOnly = !systemKeyboard,
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                color = if (searchBoxFocused && !systemKeyboard) Color.Black else Color.White,
+                                color = Color.White,
                                 fontWeight = FontWeight.Medium,
                             ),
                             cursorBrush = SolidColor(Color.White),
@@ -920,7 +920,7 @@ fun SearchScreen(
                         if (query.isEmpty()) {
                             Text(
                                 text = localizedStringResource(StringsR.string.home_search_touch_hint),
-                                color = if (searchBoxFocused && !systemKeyboard) Color.Black.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.48f),
+                                color = if (searchBoxFocused && !systemKeyboard) Color.White.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.48f),
                                 style = MaterialTheme.typography.bodyMedium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -1374,32 +1374,23 @@ private fun FilterPillChip(
 ) {
     var focused by remember { mutableStateOf(false) }
     val bg = when {
-        focused -> Color.White
-        selected -> Color(0x4DE50914)
+        focused -> Color.White.copy(alpha = 0.16f)
+        selected -> Color.White.copy(alpha = 0.12f)
         subtle -> Color.White.copy(alpha = 0.04f)
-        else -> Color.White.copy(alpha = 0.08f)
+        else -> Color.White.copy(alpha = 0.06f)
     }
     val border = when {
-        focused && selected -> AppColors.Accent
-        focused -> Color.White
-        selected -> AppColors.Accent
-        else -> Color.White.copy(alpha = 0.16f)
+        focused -> Color.White.copy(alpha = 0.30f)
+        selected -> Color.White.copy(alpha = 0.22f)
+        else -> Color.White.copy(alpha = 0.10f)
     }
     val textColor = when {
-        focused && selected -> AppColors.Accent
-        focused -> Color.Black
-        selected -> Color.White
-        else -> Color.White.copy(alpha = 0.8f)
+        focused || selected -> Color.White
+        else -> Color.White.copy(alpha = 0.78f)
     }
     Box(
         modifier = modifier
-            .graphicsLayer {
-                val scale = if (focused) 1.05f else 1f
-                scaleX = scale
-                scaleY = scale
-            }
             .onFocusChanged { focused = it.isFocused }
-            .clip(CircleShape)
             .background(bg, CircleShape)
             .border(1.dp, border, CircleShape)
             .tvClickable(onLongClick = onLongClick, onClick = onClick)
@@ -1410,7 +1401,7 @@ private fun FilterPillChip(
             color = textColor,
             style = MaterialTheme.typography.bodySmall.copy(
                 fontSize = if (compact) 11.sp else 12.sp,
-                fontWeight = if (focused || selected) FontWeight.Bold else FontWeight.Medium,
+                fontWeight = if (focused || selected) FontWeight.SemiBold else FontWeight.Medium,
             ),
             maxLines = 1,
         )
@@ -1427,24 +1418,18 @@ private fun CompactActionChip(
 ) {
     var focused by remember { mutableStateOf(false) }
     val bg = when {
-        focused -> Color.White
-        primary -> AppColors.Accent
-        else -> Color.White.copy(alpha = 0.12f)
+        focused -> Color.White.copy(alpha = 0.16f)
+        primary -> Color.White.copy(alpha = 0.12f)
+        else -> Color.White.copy(alpha = 0.07f)
     }
-    val fg = if (focused) Color.Black else Color.White
+    val fg = Color.White
     Box(
         modifier = modifier
-            .graphicsLayer {
-                val scale = if (focused) 1.05f else 1f
-                scaleX = scale
-                scaleY = scale
-            }
             .onFocusChanged { focused = it.isFocused }
-            .clip(CircleShape)
             .background(bg, CircleShape)
             .border(
                 width = 1.dp,
-                color = if (focused) Color.White else if (primary) AppColors.Accent else Color.White.copy(alpha = 0.25f),
+                color = if (focused) Color.White.copy(alpha = 0.30f) else if (primary) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.12f),
                 shape = CircleShape,
             )
             .tvClickable(onClick = onClick)
@@ -1456,7 +1441,7 @@ private fun CompactActionChip(
             color = fg,
             style = MaterialTheme.typography.labelMedium.copy(
                 fontSize = if (compact) 11.sp else MaterialTheme.typography.labelMedium.fontSize,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
             ),
             maxLines = 1,
         )

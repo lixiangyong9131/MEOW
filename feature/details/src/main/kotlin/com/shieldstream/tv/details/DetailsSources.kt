@@ -6,6 +6,7 @@ import com.shieldstream.tv.strings.localizedStringResource
 import com.shieldstream.tv.domain.SourceProvider
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,12 +23,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,10 +39,17 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -222,14 +232,48 @@ internal fun SourcesPanel(
                     color = Grey,
                 )
             } else {
+                val listState = rememberLazyListState()
+                val fadeTop by remember(listState) { derivedStateOf { listState.canScrollBackward } }
+                val fadeBottom by remember(listState) { derivedStateOf { listState.canScrollForward } }
                 LazyColumn(
+                    state = listState,
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     contentPadding = PaddingValues(bottom = if (adaptive.isPhone) 8.dp else 32.dp),
-                    modifier = if (adaptive.isPhone) {
+                    modifier = (if (adaptive.isPhone) {
                         Modifier.fillMaxWidth().heightIn(max = (adaptive.screenHeightDp * 0.56f).dp)
                     } else {
                         Modifier
-                    },
+                    })
+                        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                        .drawWithContent {
+                            drawContent()
+                            if (fadeTop) {
+                                val h = 40.dp.toPx().coerceAtMost(size.height * 0.2f)
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        colors = listOf(Color.Transparent, Color.Black),
+                                        startY = 0f,
+                                        endY = h,
+                                    ),
+                                    topLeft = Offset.Zero,
+                                    size = Size(size.width, h),
+                                    blendMode = BlendMode.DstIn,
+                                )
+                            }
+                            if (fadeBottom) {
+                                val h = 40.dp.toPx().coerceAtMost(size.height * 0.2f)
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        colors = listOf(Color.Black, Color.Transparent),
+                                        startY = size.height - h,
+                                        endY = size.height,
+                                    ),
+                                    topLeft = Offset(0f, size.height - h),
+                                    size = Size(size.width, h),
+                                    blendMode = BlendMode.DstIn,
+                                )
+                            }
+                        },
                 ) {
                     val pick = autoPick?.takeIf { p -> sources.any { it.id == p.id } }
                     if (pick != null) {
@@ -396,15 +440,20 @@ private fun SourcePanelChip(text: String, highlighted: Boolean, onClick: () -> U
     var focused by remember { mutableStateOf(false) }
     Text(
         text = text,
-        color = if (focused) Color.Black else Color.White,
-        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+        color = Color.White,
+        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
         modifier = Modifier
             .background(
                 when {
-                    focused -> Color.White
-                    highlighted -> Color.White.copy(alpha = 0.22f)
-                    else -> Color.White.copy(alpha = 0.08f)
+                    focused -> Color.White.copy(alpha = 0.16f)
+                    highlighted -> Color.White.copy(alpha = 0.12f)
+                    else -> Color.White.copy(alpha = 0.06f)
                 },
+                RoundedCornerShape(50),
+            )
+            .border(
+                if (focused || highlighted) 1.dp else 0.dp,
+                if (focused) Color.White.copy(alpha = 0.28f) else if (highlighted) Color.White.copy(alpha = 0.20f) else Color.Transparent,
                 RoundedCornerShape(50),
             )
             .onFocusChanged { focused = it.isFocused }
@@ -416,18 +465,19 @@ private fun SourcePanelChip(text: String, highlighted: Boolean, onClick: () -> U
 @Composable
 private fun ProviderHeader(name: String, count: Int, cached: Int, expanded: Boolean, note: String?, onClick: () -> Unit, modifier: Modifier = Modifier) {
     var focused by remember { mutableStateOf(false) }
-    val color = if (focused) Color.Black else Color.White
+    val color = Color.White
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
-            .background(if (focused) Color.White else Color.White.copy(alpha = 0.10f), RoundedCornerShape(8.dp))
+            .background(if (focused) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.08f), RoundedCornerShape(8.dp))
+            .border(if (focused) 1.dp else 0.dp, if (focused) Color.White.copy(alpha = 0.28f) else Color.Transparent, RoundedCornerShape(8.dp))
             .onFocusChanged { focused = it.isFocused }
             .tvClickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
-        Text(name, color = color, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), modifier = Modifier.weight(1f))
-        val secondary = if (focused) Color.Black.copy(alpha = 0.7f) else Grey
+        Text(name, color = color, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), modifier = Modifier.weight(1f))
+        val secondary = if (focused) Color.White.copy(alpha = 0.78f) else Grey
         Text(
             note ?: localizedStringResource(StringsR.string.details_source_count, count),
             color = secondary,
@@ -439,7 +489,7 @@ private fun ProviderHeader(name: String, count: Int, cached: Int, expanded: Bool
             Icon(
                 AppIcons.Bolt,
                 contentDescription = localizedStringResource(StringsR.string.details_cached),
-                tint = if (focused) CachedFocused else Green,
+                tint = Green,
                 modifier = Modifier.size(16.dp),
             )
             Spacer(Modifier.width(3.dp))
@@ -462,20 +512,20 @@ private fun SourceRow(
         modifier = modifier
             .fillMaxWidth()
             .onFocusChanged { focused = it.isFocused }
-            .clip(RoundedCornerShape(6.dp))
-            .background(if (focused) Color.White else Color.White.copy(alpha = 0.06f))
+            .background(if (focused) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.05f), RoundedCornerShape(6.dp))
+            .border(if (focused) 1.dp else 0.dp, if (focused) Color.White.copy(alpha = 0.28f) else Color.Transparent, RoundedCornerShape(6.dp))
             .tvClickable(onLongClick = onLongClick, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val fg = when {
-            focused -> Color.Black
+            focused -> Color.White
             blocked -> Color.White.copy(alpha = 0.4f)
             else -> Color.White
         }
-        val sub = if (focused) Color.Black.copy(alpha = 0.65f) else Color.White.copy(alpha = if (blocked) 0.3f else 0.55f)
+        val sub = if (focused) Color.White.copy(alpha = 0.78f) else Color.White.copy(alpha = if (blocked) 0.3f else 0.55f)
         Box(Modifier.width(26.dp)) {
-            if (source.isCached) Icon(AppIcons.Bolt, contentDescription = localizedStringResource(StringsR.string.details_in_your_real_debrid), tint = if (focused) CachedFocused else Green)
+            if (source.isCached) Icon(AppIcons.Bolt, contentDescription = localizedStringResource(StringsR.string.details_in_your_real_debrid), tint = Green)
         }
         Column(Modifier.weight(1f)) {
             // Primary line: what the viewer chooses by (format, size, languages).
@@ -496,7 +546,7 @@ private fun SourceRow(
                         }
                     },
                     color = fg,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),

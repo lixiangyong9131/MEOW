@@ -146,12 +146,12 @@ internal fun ClearCacheCard(
     }
     val badgeColor = when {
         state.clearing -> Color.White.copy(alpha = 0.10f)
-        !hasClearableCache && freed != null -> SettingsGreen
+        !hasClearableCache && freed != null -> SettingsGreen.copy(alpha = 0.22f)
         !hasClearableCache -> Color.White.copy(alpha = 0.10f)
         else -> AppColors.Accent
     }
     val badgeTextColor = when {
-        !hasClearableCache && freed != null -> Color.Black
+        !hasClearableCache && freed != null -> SettingsGreen
         hasClearableCache -> Color.White
         else -> Color.White.copy(alpha = 0.72f)
     }
@@ -160,10 +160,10 @@ internal fun ClearCacheCard(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
-            .background(if (focused) Color(0xFF232327) else Color(0xFF141416), RoundedCornerShape(8.dp))
+            .background(if (focused) Color.White.copy(alpha = 0.11f) else Color(0xFF141416), RoundedCornerShape(8.dp))
             .border(
-                width = if (focused) 2.dp else 1.dp,
-                color = if (focused) Color.White else Color.White.copy(alpha = 0.08f),
+                width = 1.dp,
+                color = if (focused) Color.White.copy(alpha = 0.32f) else Color.White.copy(alpha = 0.08f),
                 shape = RoundedCornerShape(8.dp),
             )
             .onFocusChanged { focused = it.isFocused }
