@@ -131,14 +131,16 @@ class CmsStreamsTest {
     fun `single transient timeout does not cool down site until consecutive timeout`() {
         val base = "https://proxy.example/vod"
         val now = 1_000_000L
-        cms.recordSiteFailure(base, isTransientTimeout = true, nowMs = now)
-        assertEquals(false, cms.isSiteCoolingDown(base, nowMs = now))
+        repeat(3) { i ->
+            cms.recordSiteFailure(base, isTransientTimeout = true, nowMs = now + i * 1_000L)
+            assertEquals(false, cms.isSiteCoolingDown(base, nowMs = now + i * 1_000L))
+        }
 
-        cms.recordSiteFailure(base, isTransientTimeout = true, nowMs = now + 1_000L)
-        assertTrue(cms.isSiteCoolingDown(base, nowMs = now + 1_000L))
+        cms.recordSiteFailure(base, isTransientTimeout = true, nowMs = now + 3_000L)
+        assertTrue(cms.isSiteCoolingDown(base, nowMs = now + 3_000L))
 
         cms.clearSiteFailures(base)
-        assertEquals(false, cms.isSiteCoolingDown(base, nowMs = now + 2_000L))
+        assertEquals(false, cms.isSiteCoolingDown(base, nowMs = now + 4_000L))
     }
 
     @Test

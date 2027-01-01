@@ -952,7 +952,7 @@ class CmsStreams @Inject constructor(
 }
 
 private const val MAX_SEARCH_PAGES = 3
-private const val MAX_DETAIL_SEARCH_PAGES = 3
+private const val MAX_DETAIL_SEARCH_PAGES = 6
 private const val PAGE_CONTINUATION_THRESHOLD = 15
 private const val DETAIL_CANDIDATE_LIMIT = 4
 private val YEAR_4_REGEX = Regex("(19\\d{2}|20\\d{2})")
